@@ -230,16 +230,13 @@
     return `<span class="material-symbols-outlined ${cls}" aria-hidden="true">${name}</span>`;
   }
 
-  function logoSvg() {
-    return `<svg class="brand-logo" viewBox="0 0 40 40" aria-label="Macrit">
-      <rect x="1" y="1" width="38" height="38" rx="3" fill="var(--logo-bg)" stroke="var(--logo-border)"/>
-      <path d="M9 30V10h5.2l5.8 9.6L25.8 10H31v20h-4.6V17.6L20 27.4l-6.4-9.8V30H9z" fill="var(--logo-mark)"/>
-    </svg>`;
+  function logoMarkup() {
+    return `<img class="brand-logo" src="assets/logo.png" alt="Macrit" draggable="false" />`;
   }
 
   function brand(subtitle = t("app.subtitle")) {
     return `<div class="brand">
-      ${logoSvg()}
+      ${logoMarkup()}
       <div class="brand-copy">
         <span class="brand-name">MACRIT</span>
         <span class="brand-subtitle">${esc(subtitle)}</span>
@@ -1977,30 +1974,35 @@
           </section>
 
           <section class="editor-timeline-wrap">
-            <div class="timeline-head">
-              <h2>${esc(t("editor.heading"))}</h2>
-              <div class="timeline-toolbar">
-                <div class="menu-wrap">
-                  <button type="button" class="btn btn-primary btn-icon" id="plus-btn" aria-label="${esc(t("editor.addAction"))}" aria-haspopup="menu" aria-expanded="false">${icon("add")}</button>
-                  <div class="menu left" id="plus-menu" hidden>
-                    <button type="button" class="menu-item" data-add="record">${icon("fiber_manual_record")}<span>${esc(t("editor.addRecord"))}</span></button>
-                    <button type="button" class="menu-item" data-add="launch">${icon("launch")}<span>${esc(t("editor.addLaunch"))}</span></button>
-                    <button type="button" class="menu-item" data-add="system">${icon("settings_power")}<span style="flex:1">${esc(t("editor.addSystem"))}</span>${icon("chevron_right")}</button>
-                    <button type="button" class="menu-item" data-add="delay">${icon("timer")}<span style="flex:1">${esc(t("editor.addDelay"))}</span><span class="mono" style="font-size:10px;color:var(--on-surface-variant)">50ms</span></button>
-                  </div>
-                </div>
-                <button type="button" class="record-btn ${editor.recording ? "recording" : ""}" id="record-btn" tabindex="-1">
-                  <span class="rec-dot"></span>
-                  <span>${esc(editor.recording ? t("editor.stop") : t("editor.record"))}</span>
-                </button>
+            <div class="editor-timeline-top">
+              <div class="timeline-head">
+                <h2>${esc(t("editor.heading"))}</h2>
               </div>
-            </div>
 
-            <div class="fixed-delay-row">
-              <input type="checkbox" id="fixed-delay-toggle" aria-label="${esc(t("editor.fixedDelay"))}" ${editor.fixedDelay ? "checked" : ""} />
-              <span>${esc(t("editor.fixedDelay"))}</span>
-              <input id="fixed-delay-ms" class="step-delay-input" type="number" min="1" max="3600000" value="${Number(editor.fixedDelayMs) || 1}" aria-label="${esc(t("editor.fixedDelayAria"))}" ${editor.fixedDelay ? "" : "disabled"} />
-              <span class="step-unit">ms</span>
+              <div class="editor-controls-row">
+                <div class="fixed-delay-row">
+                  <input type="checkbox" id="fixed-delay-toggle" aria-label="${esc(t("editor.fixedDelay"))}" ${editor.fixedDelay ? "checked" : ""} />
+                  <span>${esc(t("editor.fixedDelay"))}</span>
+                  <input id="fixed-delay-ms" class="step-delay-input" type="number" min="1" max="3600000" value="${Number(editor.fixedDelayMs) || 1}" aria-label="${esc(t("editor.fixedDelayAria"))}" ${editor.fixedDelay ? "" : "disabled"} />
+                  <span class="step-unit">ms</span>
+                </div>
+
+                <div class="timeline-toolbar">
+                  <div class="menu-wrap">
+                    <button type="button" class="btn btn-primary btn-icon" id="plus-btn" aria-label="${esc(t("editor.addAction"))}" aria-haspopup="menu" aria-expanded="false">${icon("add")}</button>
+                    <div class="menu left" id="plus-menu" hidden>
+                      <button type="button" class="menu-item" data-add="record">${icon("fiber_manual_record")}<span>${esc(t("editor.addRecord"))}</span></button>
+                      <button type="button" class="menu-item" data-add="launch">${icon("launch")}<span>${esc(t("editor.addLaunch"))}</span></button>
+                      <button type="button" class="menu-item" data-add="system">${icon("settings_power")}<span style="flex:1">${esc(t("editor.addSystem"))}</span>${icon("chevron_right")}</button>
+                      <button type="button" class="menu-item" data-add="delay">${icon("timer")}<span style="flex:1">${esc(t("editor.addDelay"))}</span><span class="mono" style="font-size:10px;color:var(--on-surface-variant)">50ms</span></button>
+                    </div>
+                  </div>
+                  <button type="button" class="record-btn ${editor.recording ? "recording" : ""}" id="record-btn" tabindex="-1">
+                    <span class="rec-dot"></span>
+                    <span>${esc(editor.recording ? t("editor.stop") : t("editor.record"))}</span>
+                  </button>
+                </div>
+              </div>
             </div>
 
             <div class="timeline-box">

@@ -21,3 +21,15 @@ Antes de mudar qualquer comando:
 5. adicione testes e atualize a documentação do contrato.
 
 O estado persistido atual tem `AppData.version = 2`, perfis, macros e bindings. Cada perfil guarda suas preferências visuais de teclado em `keyboard_size` (`100`, `80` ou `60`) e `keyboard_layout` (`abnt2`, `usQwerty` ou `latinAmericanQwerty`); perfis antigos são migrados para `100`/`abnt2`. Os bindings atuais são associados a perfil + tipo genérico (`Keyboard`/`Mouse`) + `button_id`; não são associados a uma instância USB. Uma futura associação por dispositivo exige decisão explícita e migração compatível.
+
+## 16. Encerramento de alterações e commits
+
+Sempre que terminar qualquer alteração no código, ao final da resposta:
+- lembre o usuário de fazer um commit no git;
+- gere o nome do commit seguindo o padrão Conventional Commits, em português, curto e descritivo (ex.: `feat: adiciona atalho CTRL + SHIFT + M para pausar macros`);
+- mostre o comando pronto para copiar:
+  ```
+  git add .
+  git commit -m "<nome do commit>"
+  ```
+- se a alteração tiver várias partes independentes, sugira commits separados, cada um com seu nome.
