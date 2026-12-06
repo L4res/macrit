@@ -204,12 +204,10 @@
       const paused = !!event.payload;
       if (paused === S.enginePaused) return;
       S.enginePaused = paused;
-      if (!S.editor) {
-        render();
-        toast(
-          paused ? t("device.enginePausedEvent") : t("device.engineResumedEvent"),
-        );
-      }
+      if (!S.editor) render();
+      toast(
+        paused ? t("device.enginePausedEvent") : t("device.engineResumedEvent"),
+      );
     }).catch(() => {});
   }
 

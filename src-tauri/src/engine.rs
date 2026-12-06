@@ -98,6 +98,13 @@ pub struct EngineShared {
     pressed: Mutex<HashSet<String>>,
     paused: AtomicBool,
     pause_hotkey_down: AtomicBool,
+    // Modificadores do atalho rastreados pelo próprio hook. Complementam
+    // GetAsyncKeyState, que em alguns drivers não reflete o estado durante o
+    // callback de baixo nível.
+    hotkey_ctrl_left: AtomicBool,
+    hotkey_ctrl_right: AtomicBool,
+    hotkey_shift_left: AtomicBool,
+    hotkey_shift_right: AtomicBool,
     last_hotkey_toggle: Mutex<Option<Instant>>,
     hotkey_modifiers_until: Mutex<Option<Instant>>,
     app_hwnd: AtomicIsize,
@@ -120,6 +127,10 @@ impl Engine {
             pressed: Mutex::new(HashSet::new()),
             paused: AtomicBool::new(false),
             pause_hotkey_down: AtomicBool::new(false),
+            hotkey_ctrl_left: AtomicBool::new(false),
+            hotkey_ctrl_right: AtomicBool::new(false),
+            hotkey_shift_left: AtomicBool::new(false),
+            hotkey_shift_right: AtomicBool::new(false),
             last_hotkey_toggle: Mutex::new(None),
             hotkey_modifiers_until: Mutex::new(None),
             app_hwnd: AtomicIsize::new(app_hwnd),
@@ -235,22 +246,33 @@ impl EngineShared {
     }
 
     /// Both the low-level hook and `WM_HOTKEY` can observe the same physical
-    /// key press. Suppress a second toggle coming from the other path within a
-    /// short window so Ctrl+Shift+M never pauses and immediately resumes.
-    fn toggle_paused_from_hotkey(&self) {
+    /// key press. Only the first observation within the guard window toggles;
+    /// the other is ignored so Ctrl+Shift+M never pauses and immediately
+    /// resumes.
+    fn mark_hotkey_modifiers(&self) {
+        let until = Instant::now() + Duration::from_millis(1000);
+        *self.hotkey_modifiers_until.lock().unwrap() = Some(until);
+    }
+
+    fn request_pause_toggle(&self) {
+        // Mark the chord before doing any work so the recorder never stores
+        // its modifiers, even when the event arrives through `WM_HOTKEY`.
+        self.mark_hotkey_modifiers();
         let now = Instant::now();
-        *self.hotkey_modifiers_until.lock().unwrap() =
-            Some(now + Duration::from_millis(750));
         {
             let mut last = self.last_hotkey_toggle.lock().unwrap();
             if let Some(previous) = *last {
-                if now.duration_since(previous) < Duration::from_millis(300) {
+                if now.duration_since(previous) < Duration::from_millis(700) {
                     return;
                 }
             }
             *last = Some(now);
         }
-        self.toggle_paused();
+        // Stopping macros and emitting the frontend event must not run inside
+        // the low-level hook callback: a slow callback makes Windows silently
+        // remove the hook. The worker keeps the callback immediate.
+        let shared = self.clone_shared_for_thread();
+        thread::spawn(move || shared.toggle_paused());
     }
 
     fn hotkey_modifiers_suppressed(&self) -> bool {
@@ -363,6 +385,11 @@ impl EngineShared {
     }
 
     fn handle_keyboard(&self, vk: u16, down: bool) -> bool {
+        // O estado dos modificadores é atualizado antes de qualquer decisão.
+        // Isso cobre Ctrl/Shift da esquerda e da direita, mesmo que
+        // GetAsyncKeyState esteja atrasado dentro do hook.
+        self.track_hotkey_modifier(vk, down);
+
         // Read the flag before touching the recorder again: holding the mutex
         // guard across `halt_recording`/`record_key` would deadlock.
         let recording = self.recording.lock().unwrap().active;
@@ -372,12 +399,12 @@ impl EngineShared {
         // step and M must not reach the foreground application.
         if vk == PAUSE_HOTKEY_VK as u16 {
             if down {
-                if Self::pause_hotkey_modifiers_down() {
+                if self.pause_hotkey_modifiers_down() {
                     if !self.pause_hotkey_down.swap(true, Ordering::Relaxed) {
                         if recording {
                             self.drop_hotkey_modifier_actions();
                         }
-                        self.toggle_paused_from_hotkey();
+                        self.request_pause_toggle();
                     }
                     return true;
                 }
@@ -447,16 +474,44 @@ impl EngineShared {
         vk == VK_LWIN.0 || vk == VK_RWIN.0
     }
 
-    fn pause_hotkey_modifiers_down() -> bool {
-        // Consulta tanto as teclas genéricas quanto as variantes esquerda e
-        // direita. Em alguns teclados/drivers o estado de VK_CONTROL/VK_SHIFT
-        // não é atualizado durante o hook de baixo nível, o que fazia o
-        // atalho Ctrl+Shift+M falhar silenciosamente.
+    fn track_hotkey_modifier(&self, vk: u16, down: bool) {
+        let slot = match vk {
+            v if v == VK_LCONTROL.0 => &self.hotkey_ctrl_left,
+            v if v == VK_RCONTROL.0 => &self.hotkey_ctrl_right,
+            v if v == VK_LSHIFT.0 => &self.hotkey_shift_left,
+            v if v == VK_RSHIFT.0 => &self.hotkey_shift_right,
+            // Alguns drivers entregam os VKs genéricos em vez das variantes
+            // esquerda/direita; nesse caso os dois lados são atualizados.
+            v if v == VK_CONTROL.0 => {
+                self.hotkey_ctrl_left.store(down, Ordering::Relaxed);
+                self.hotkey_ctrl_right.store(down, Ordering::Relaxed);
+                return;
+            }
+            v if v == VK_SHIFT.0 => {
+                self.hotkey_shift_left.store(down, Ordering::Relaxed);
+                self.hotkey_shift_right.store(down, Ordering::Relaxed);
+                return;
+            }
+            _ => return,
+        };
+        slot.store(down, Ordering::Relaxed);
+    }
+
+    fn pause_hotkey_modifiers_down(&self) -> bool {
+        // Usa o estado rastreado pelo hook (confiável mesmo quando
+        // GetAsyncKeyState não foi atualizado) e confirma com as teclas
+        // genéricas e as variantes esquerda/direita.
+        let ctrl_tracked = self.hotkey_ctrl_left.load(Ordering::Relaxed)
+            || self.hotkey_ctrl_right.load(Ordering::Relaxed);
+        let shift_tracked = self.hotkey_shift_left.load(Ordering::Relaxed)
+            || self.hotkey_shift_right.load(Ordering::Relaxed);
         unsafe {
-            let ctrl = GetAsyncKeyState(VK_CONTROL.0 as i32) < 0
+            let ctrl = ctrl_tracked
+                || GetAsyncKeyState(VK_CONTROL.0 as i32) < 0
                 || GetAsyncKeyState(VK_LCONTROL.0 as i32) < 0
                 || GetAsyncKeyState(VK_RCONTROL.0 as i32) < 0;
-            let shift = GetAsyncKeyState(VK_SHIFT.0 as i32) < 0
+            let shift = shift_tracked
+                || GetAsyncKeyState(VK_SHIFT.0 as i32) < 0
                 || GetAsyncKeyState(VK_LSHIFT.0 as i32) < 0
                 || GetAsyncKeyState(VK_RSHIFT.0 as i32) < 0;
             ctrl && shift
@@ -972,6 +1027,20 @@ fn run_system_action(action: &SystemAction) {
     }
 }
 
+fn log_hotkey_failure(message: &str) {
+    use std::io::Write;
+    let dir = crate::store::data_dir();
+    let _ = std::fs::create_dir_all(&dir);
+    let path = dir.join("macrit.log");
+    if let Ok(mut file) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+    {
+        let _ = writeln!(file, "{message}");
+    }
+}
+
 fn run_hooks(shared: Arc<EngineShared>) {
     unsafe {
         let _ = timeBeginPeriod(1);
@@ -985,14 +1054,20 @@ fn run_hooks(shared: Arc<EngineShared>) {
             MOD_CONTROL | MOD_SHIFT | MOD_NOREPEAT,
             PAUSE_HOTKEY_VK,
         );
-        if hotkey.is_err() {
-            eprintln!("[macrit] não foi possível registrar o atalho Ctrl+Shift+M");
+        if let Err(err) = &hotkey {
+            let message = format!("[macrit] não foi possível registrar o atalho Ctrl+Shift+M: {err}");
+            eprintln!("{message}");
+            log_hotkey_failure(&message);
         }
         let keyboard = SetWindowsHookExW(WH_KEYBOARD_LL, Some(keyboard_proc), None, 0);
         let mouse = SetWindowsHookExW(WH_MOUSE_LL, Some(mouse_proc), None, 0);
         match (&keyboard, &mouse) {
             (Ok(_), Ok(_)) => eprintln!("[macrit] hooks de teclado e mouse ativos"),
-            _ => eprintln!("[macrit] falha ao instalar hooks do sistema"),
+            _ => {
+                let message = "[macrit] falha ao instalar hooks do sistema";
+                eprintln!("{message}");
+                log_hotkey_failure(message);
+            }
         }
         let _keep = (keyboard, mouse);
         let mut msg = MSG::default();
@@ -1006,7 +1081,7 @@ fn run_hooks(shared: Arc<EngineShared>) {
                     if recording {
                         shared.drop_hotkey_modifier_actions();
                     }
-                    shared.toggle_paused_from_hotkey();
+                    shared.request_pause_toggle();
                 }
                 continue;
             }
