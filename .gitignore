@@ -1,0 +1,28 @@
+# Rust
+/target/
+**/*.rs.bk
+
+# Cargo
+Cargo.lock
+
+# IDEs
+.idea/
+.vscode/
+*.swp
+*.swo
+
+# Sistema operacional
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Logs
+*.log
+
+# Ambiente e credenciais
+.env
+.env.*
+!.env.example
+
+# Tauri - artefatos gerados
+src-tauri/target/

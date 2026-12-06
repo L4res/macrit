@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="dark" />
+    <title>Macrit — Central de Macros</title>
+    <script>
+      (() => {
+        const themes = ["default", "flashbang", "brasa", "rubro", "pastel", "celta", "floresta", "night"];
+        const lightThemes = ["flashbang", "pastel"];
+        let theme = "default";
+        try {
+          const saved = localStorage.getItem("macrit.theme");
+          if (themes.includes(saved)) theme = saved;
+        } catch (_) {
+          /* localStorage indisponível */
+        }
+        document.documentElement.setAttribute("data-theme", theme);
+        const scheme = lightThemes.includes(theme) ? "light" : "dark";
+        document.documentElement.style.colorScheme = scheme;
+        document.querySelector('meta[name="color-scheme"]').setAttribute("content", scheme);
+      })();
+    </script>
+    <link rel="stylesheet" href="styles.css" />
+    <link rel="stylesheet" href="themes.css" />
+  </head>
+  <body>
+    <div id="app" class="app-shell"></div>
+    <div id="modal-root"></div>
+    <div id="toast-root" class="toast-root" aria-live="polite"></div>
+    <script src="i18n/pt-BR.js"></script>
+    <script src="i18n/es.js"></script>
+    <script src="i18n/en.js"></script>
+    <script src="app.js"></script>
+  </body>
+</html>

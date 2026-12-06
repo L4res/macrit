@@ -1,0 +1,2624 @@
+(() => {
+  "use strict";
+
+  const app = document.getElementById("app");
+  const modalRoot = document.getElementById("modal-root");
+  const toastRoot = document.getElementById("toast-root");
+
+  const I18N = window.MacritI18n || {};
+  const DEFAULT_LANGUAGE = "pt-BR";
+  const LANGUAGE_STORAGE_KEY = "macrit.language";
+  const SUPPORTED_LANGUAGES = [
+    { id: "pt-BR", flag: "br" },
+    { id: "es", flag: "es" },
+    { id: "en", flag: "us" },
+  ];
+  const FLAG_SVGS = {
+    br: `<svg viewBox="0 0 28 20" role="img" aria-hidden="true"><rect width="28" height="20" fill="#009c3b"/><path d="M14 2 26 10 14 18 2 10Z" fill="#ffdf00"/><circle cx="14" cy="10" r="4.4" fill="#002776"/><path d="M9.8 10c2.7-1.4 5.7-1.4 8.4 0" fill="none" stroke="#fff" stroke-width="1.1"/></svg>`,
+    es: `<svg viewBox="0 0 28 20" role="img" aria-hidden="true"><rect width="28" height="20" fill="#aa151b"/><rect y="5" width="28" height="10" fill="#f1bf00"/><rect x="7" y="7.4" width="3.2" height="5.2" rx="0.6" fill="#aa151b" stroke="#f1bf00" stroke-width="0.5"/></svg>`,
+    us: `<svg viewBox="0 0 28 20" role="img" aria-hidden="true"><rect width="28" height="20" fill="#fff"/><g fill="#b22234"><rect width="28" height="1.54"/><rect y="3.08" width="28" height="1.54"/><rect y="6.16" width="28" height="1.54"/><rect y="9.24" width="28" height="1.54"/><rect y="12.32" width="28" height="1.54"/><rect y="15.4" width="28" height="1.54"/><rect y="18.48" width="28" height="1.52"/></g><rect width="12" height="10.78" fill="#3c3b6e"/><g fill="#fff"><circle cx="2" cy="2" r="0.55"/><circle cx="5" cy="2" r="0.55"/><circle cx="8" cy="2" r="0.55"/><circle cx="11" cy="2" r="0.55"/><circle cx="3.5" cy="4.3" r="0.55"/><circle cx="6.5" cy="4.3" r="0.55"/><circle cx="9.5" cy="4.3" r="0.55"/><circle cx="2" cy="6.6" r="0.55"/><circle cx="5" cy="6.6" r="0.55"/><circle cx="8" cy="6.6" r="0.55"/><circle cx="11" cy="6.6" r="0.55"/><circle cx="3.5" cy="8.9" r="0.55"/><circle cx="6.5" cy="8.9" r="0.55"/><circle cx="9.5" cy="8.9" r="0.55"/></g></svg>`,
+  };
+
+  function readStoredLanguage() {
+    try {
+      const saved = localStorage.getItem(LANGUAGE_STORAGE_KEY);
+      if (SUPPORTED_LANGUAGES.some((language) => language.id === saved)) return saved;
+    } catch {
+      /* localStorage indisponível */
+    }
+    return DEFAULT_LANGUAGE;
+  }
+
+  function translateFor(language, key, vars) {
+    const dict = I18N[language] || {};
+    const fallback = I18N[DEFAULT_LANGUAGE] || {};
+    let text = dict[key];
+    if (text === undefined) text = fallback[key];
+    if (text === undefined) return key;
+    if (vars) {
+      text = text.replace(/\{(\w+)\}/g, (match, name) =>
+        Object.prototype.hasOwnProperty.call(vars, name) ? String(vars[name]) : match,
+      );
+    }
+    return text;
+  }
+
+  const tauri = window.__TAURI__;
+  if (!tauri) {
+    const language = readStoredLanguage();
+    app.innerHTML = `<div style="padding:40px;font-family:sans-serif;color:var(--on-surface)">${translateFor(language, "app.openInTauri")}</div>`;
+    return;
+  }
+  const invoke = tauri.core.invoke;
+
+  const MACRO_TYPES = {
+    once: {
+      labelKey: "macroType.once.label",
+      shortKey: "macroType.once.short",
+      icon: "arrow_forward",
+      descKey: "macroType.once.desc",
+    },
+    whilePressed: {
+      labelKey: "macroType.whilePressed.label",
+      shortKey: "macroType.whilePressed.short",
+      icon: "refresh",
+      descKey: "macroType.whilePressed.desc",
+    },
+    toggle: {
+      labelKey: "macroType.toggle.label",
+      shortKey: "macroType.toggle.short",
+      icon: "toggle_on",
+      descKey: "macroType.toggle.desc",
+    },
+    autoClick: {
+      labelKey: "macroType.autoClick.label",
+      shortKey: "macroType.autoClick.short",
+      icon: "ads_click",
+      descKey: "macroType.autoClick.desc",
+    },
+  };
+
+  const SYSTEM_ACTIONS = {
+    lock: { labelKey: "system.lock.label", icon: "lock", descKey: "system.lock.desc" },
+    shutdown: {
+      labelKey: "system.shutdown.label",
+      icon: "power_settings_new",
+      descKey: "system.shutdown.desc",
+    },
+    restart: { labelKey: "system.restart.label", icon: "restart_alt", descKey: "system.restart.desc" },
+    suspend: { labelKey: "system.suspend.label", icon: "bedtime", descKey: "system.suspend.desc" },
+    taskManager: {
+      labelKey: "system.taskManager.label",
+      icon: "task_alt",
+      descKey: "system.taskManager.desc",
+    },
+  };
+
+  const MOUSE_KEYS = { M1: "M1", M2: "M2", M3: "M3", M4: "M4", M5: "M5" };
+
+  function mouseKeyLabel(id) {
+    return t(`mouse.${id}`);
+  }
+
+  const MOUSE_EVENT_BUTTONS = {
+    0: "M1",
+    1: "M3",
+    2: "M2",
+    3: "M4",
+    4: "M5",
+  };
+
+  const THEMES = [
+    { id: "default", nameKey: "themes.default" },
+    { id: "flashbang", nameKey: "themes.flashbang" },
+    { id: "brasa", nameKey: "themes.brasa" },
+    { id: "rubro", nameKey: "themes.rubro" },
+    { id: "pastel", nameKey: "themes.pastel" },
+    { id: "celta", nameKey: "themes.celta" },
+    { id: "floresta", nameKey: "themes.floresta" },
+    { id: "night", nameKey: "themes.night" },
+  ];
+  const LIGHT_THEMES = ["flashbang", "pastel"];
+  const THEME_STORAGE_KEY = "macrit.theme";
+
+  const DEFAULT_KEYBOARD_SIZE = "100";
+  const DEFAULT_KEYBOARD_LAYOUT = "abnt2";
+
+  const KEYBOARD_SIZES = [
+    { id: "100", labelKey: "keyboardSize.100" },
+    { id: "80", labelKey: "keyboardSize.80" },
+    { id: "60", labelKey: "keyboardSize.60" },
+  ];
+
+  const KEYBOARD_LAYOUTS = [
+    { id: "abnt2", labelKey: "keyboardLayout.abnt2" },
+    { id: "usQwerty", labelKey: "keyboardLayout.usQwerty" },
+    { id: "latinAmericanQwerty", labelKey: "keyboardLayout.latinAmericanQwerty" },
+  ];
+
+  function themeLabel(theme) {
+    return t(theme.nameKey);
+  }
+
+  function t(key, vars) {
+    return translateFor(S.language, key, vars);
+  }
+
+  // The physical grid stays the same for every logical layout so macro
+  // bindings keep pointing at the same keys. Only the legends change.
+  const KEYBOARD_LEGENDS = {
+    abnt2: {
+      Backquote: "'",
+      BracketLeft: "´",
+      BracketRight: "[",
+      Backslash: "]",
+      Semicolon: "Ç",
+      Quote: "~",
+      Slash: ";",
+    },
+    usQwerty: {},
+    latinAmericanQwerty: {
+      Backquote: "|",
+      Minus: "'",
+      Equal: "¿",
+      BracketLeft: "´",
+      BracketRight: "+",
+      Backslash: "}",
+      Semicolon: "Ñ",
+      Quote: "{",
+      Slash: "-",
+    },
+  };
+
+  const S = {
+    theme: "default",
+    language: DEFAULT_LANGUAGE,
+    profiles: [],
+    activeProfileId: "default",
+    macros: [],
+    bindings: [],
+    enginePaused: false,
+    recording: false,
+    device: "mouse",
+    selectedType: "once",
+    search: "",
+    feedback: "",
+    dragMacroId: null,
+    suppressMacroClickUntil: 0,
+    suppressClickUntil: 0,
+    editor: null,
+  };
+
+  let recordingTimer = null;
+  let pauseCommandPending = false;
+
+  S.theme = readStoredTheme();
+  applyTheme(S.theme, false);
+  S.language = readStoredLanguage();
+  applyLanguage(S.language, false);
+
+  const listenEnginePaused = tauri.event?.listen;
+  if (typeof listenEnginePaused === "function") {
+    listenEnginePaused("engine-paused", (event) => {
+      if (pauseCommandPending) return;
+      const paused = !!event.payload;
+      if (paused === S.enginePaused) return;
+      S.enginePaused = paused;
+      if (!S.editor) {
+        render();
+        toast(
+          paused ? t("device.enginePausedEvent") : t("device.engineResumedEvent"),
+        );
+      }
+    }).catch(() => {});
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* Helpers                                                            */
+  /* ------------------------------------------------------------------ */
+
+  function esc(value) {
+    return String(value ?? "")
+      .replaceAll("&", "&amp;")
+      .replaceAll("<", "&lt;")
+      .replaceAll(">", "&gt;")
+      .replaceAll('"', "&quot;")
+      .replaceAll("'", "&#39;");
+  }
+
+  function icon(name, cls = "") {
+    return `<span class="material-symbols-outlined ${cls}" aria-hidden="true">${name}</span>`;
+  }
+
+  function logoSvg() {
+    return `<svg class="brand-logo" viewBox="0 0 40 40" aria-label="Macrit">
+      <rect x="1" y="1" width="38" height="38" rx="3" fill="var(--logo-bg)" stroke="var(--logo-border)"/>
+      <path d="M9 30V10h5.2l5.8 9.6L25.8 10H31v20h-4.6V17.6L20 27.4l-6.4-9.8V30H9z" fill="var(--logo-mark)"/>
+    </svg>`;
+  }
+
+  function brand(subtitle = t("app.subtitle")) {
+    return `<div class="brand">
+      ${logoSvg()}
+      <div class="brand-copy">
+        <span class="brand-name">MACRIT</span>
+        <span class="brand-subtitle">${esc(subtitle)}</span>
+      </div>
+    </div>`;
+  }
+
+  function activeProfile() {
+    return S.profiles.find((p) => p.id === S.activeProfileId) || null;
+  }
+
+  function keyboardSettings() {
+    const profile = activeProfile();
+    return {
+      size: KEYBOARD_SIZES.some((item) => item.id === profile?.keyboardSize)
+        ? profile.keyboardSize
+        : DEFAULT_KEYBOARD_SIZE,
+      layout: KEYBOARD_LAYOUTS.some((item) => item.id === profile?.keyboardLayout)
+        ? profile.keyboardLayout
+        : DEFAULT_KEYBOARD_LAYOUT,
+    };
+  }
+
+  function keyboardLegend(id, fallback, layout) {
+    return KEYBOARD_LEGENDS[layout]?.[id] ?? fallback;
+  }
+
+  function keyboardDisplayLabel(id, fallback, layout) {
+    if (id === "Space") return t("key.space");
+    return keyboardLegend(id, fallback, layout);
+  }
+
+  function macrosForDevice(device) {
+    return S.macros.filter((m) => m.device === device);
+  }
+
+  function macrosForCurrent() {
+    return macrosForDevice(S.device);
+  }
+
+  function macroById(id) {
+    return S.macros.find((m) => m.id === id) || null;
+  }
+
+  function bindingFor(device, key) {
+    return (
+      S.bindings.find(
+        (b) =>
+          b.device === device &&
+          b.buttonId === key &&
+          b.profileId === S.activeProfileId,
+      ) || null
+    );
+  }
+
+  function bindingState(device, key) {
+    const b = bindingFor(device, key);
+    if (!b) return { kind: "default" };
+    if (b.disabled) return { kind: "disabled", binding: b };
+    const macro = macroById(b.macroId);
+    if (!macro) return { kind: "default" };
+    return { kind: "macro", binding: b, macro };
+  }
+
+  function statusLabel(device) {
+    const activeBindings = S.bindings.filter(
+      (b) => !b.disabled && b.macroId && b.device === device,
+    ).length;
+    return `${(activeProfile()?.name || t("status.profile")).toUpperCase()} • ${activeBindings} ${
+      activeBindings === 1 ? t("status.buttonsActive.one") : t("status.buttonsActive.many")
+    }`;
+  }
+
+  function keyLabel(id) {
+    const map = {
+      Escape: "Esc",
+      Tab: "Tab",
+      CapsLock: "Caps",
+      ShiftLeft: "Shift",
+      ShiftRight: "Shift",
+      ControlLeft: "Ctrl",
+      ControlRight: "Ctrl",
+      AltLeft: "Alt",
+      AltRight: "Alt",
+      Space: t("key.space"),
+      Enter: "Enter",
+      Backspace: "Backspace",
+      Delete: "Del",
+      Insert: "Insert",
+      Home: "Home",
+      End: "End",
+      PageUp: "PgUp",
+      PageDown: "PgDn",
+      ArrowUp: "↑",
+      ArrowDown: "↓",
+      ArrowLeft: "←",
+      ArrowRight: "→",
+      Backquote: "`",
+      Minus: "-",
+      Equal: "=",
+      BracketLeft: "[",
+      BracketRight: "]",
+      Backslash: "\\",
+      Semicolon: ";",
+      Quote: "'",
+      Comma: ",",
+      Period: ".",
+      Slash: "/",
+      PrintScreen: "PrtSc",
+      ScrollLock: "Scroll",
+      Pause: "Pause",
+      NumLock: "Num",
+      MetaLeft: "Win",
+      MetaRight: "Win",
+      ContextMenu: "Menu",
+      NumpadAdd: "Num +",
+      NumpadSubtract: "Num -",
+      NumpadMultiply: "Num *",
+      NumpadDivide: "Num /",
+      NumpadDecimal: "Num .",
+    };
+    if (map[id]) return map[id];
+    if (id.startsWith("Key")) return id.slice(3);
+    if (id.startsWith("Digit")) return id.slice(5);
+    if (id.startsWith("Numpad")) return `Num ${id.slice(6)}`;
+    if (id.startsWith("vk")) return `VK ${id.slice(2)}`;
+    return id;
+  }
+
+  function basename(path) {
+    if (!path) return "";
+    const parts = String(path).split(/[\\/]/);
+    return parts[parts.length - 1] || path;
+  }
+
+  function truncateMiddle(value, max = 54) {
+    const text = String(value || "");
+    if (text.length <= max) return text;
+    const side = Math.floor((max - 1) / 2);
+    return `${text.slice(0, side)}…${text.slice(-side)}`;
+  }
+
+  function nav(hash) {
+    if (location.hash === hash) {
+      render();
+    } else {
+      location.hash = hash;
+    }
+  }
+
+  async function api(command, args = {}) {
+    try {
+      return await invoke(command, args);
+    } catch (error) {
+      const message = typeof error === "string" ? error : error?.message || t("error.unexpected");
+      toast(message, "error");
+      throw error;
+    }
+  }
+
+  function toast(message, type = "success") {
+    const el = document.createElement("div");
+    el.className = `toast ${type === "error" ? "error" : ""}`;
+    el.innerHTML = `${icon(type === "error" ? "error" : "check_circle")}<span>${esc(message)}</span>`;
+    toastRoot.appendChild(el);
+    setTimeout(() => {
+      el.style.opacity = "0";
+      el.style.transition = "opacity 160ms ease-out";
+      setTimeout(() => el.remove(), 180);
+    }, 3200);
+  }
+
+  function setFeedback(message) {
+    S.feedback = message;
+    const el = document.getElementById("feedback-pill");
+    if (el) {
+      el.innerHTML = `${icon("info")}<span>${esc(message)}</span>`;
+    }
+  }
+
+  function themeById(id) {
+    return THEMES.find((theme) => theme.id === id) || THEMES[0];
+  }
+
+  function readStoredTheme() {
+    try {
+      const saved = localStorage.getItem(THEME_STORAGE_KEY);
+      if (THEMES.some((theme) => theme.id === saved)) return saved;
+    } catch {
+      /* localStorage indisponível */
+    }
+    return "default";
+  }
+
+  function applyTheme(id, persist = true) {
+    const theme = themeById(id);
+    S.theme = theme.id;
+    document.documentElement.setAttribute("data-theme", theme.id);
+    const scheme = LIGHT_THEMES.includes(theme.id) ? "light" : "dark";
+    document.documentElement.style.colorScheme = scheme;
+    const meta = document.querySelector('meta[name="color-scheme"]');
+    if (meta) meta.setAttribute("content", scheme);
+    document
+      .querySelectorAll("[data-theme-current-preview]")
+      .forEach((el) => el.setAttribute("data-theme", theme.id));
+    document
+      .querySelectorAll("[data-theme-name]")
+      .forEach((el) => (el.textContent = themeLabel(theme)));
+    document.querySelectorAll("[data-theme-id]").forEach((btn) => {
+      btn.classList.toggle("active", btn.dataset.themeId === theme.id);
+    });
+    const button = document.getElementById("theme-menu-btn");
+    if (button) button.title = t("theme.tooltip", { name: themeLabel(theme) });
+    if (!persist) return;
+    try {
+      localStorage.setItem(THEME_STORAGE_KEY, theme.id);
+    } catch {
+      /* localStorage indisponível */
+    }
+  }
+
+  function themeSelectorMarkup() {
+    const active = themeById(S.theme);
+    const options = THEMES.map(
+      (theme) => `<button type="button" class="menu-item theme-option ${theme.id === active.id ? "active" : ""}" data-theme-id="${theme.id}">
+        <span class="theme-preview" data-theme="${theme.id}" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+        <span class="theme-name">${esc(themeLabel(theme))}</span>
+        <span class="material-symbols-outlined theme-check" aria-hidden="true">check</span>
+      </button>`,
+    ).join("");
+    return `<div class="menu-wrap theme-wrap">
+      <button type="button" class="btn theme-btn" id="theme-menu-btn" title="${esc(t("theme.tooltip", { name: themeLabel(active) }))}" aria-haspopup="menu" aria-expanded="false">
+        ${icon("palette")}
+        <span class="theme-preview" data-theme-current-preview data-theme="${active.id}" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+        <span class="theme-current-name" data-theme-name>${esc(themeLabel(active))}</span>
+        ${icon("expand_more")}
+      </button>
+      <div class="menu left theme-menu" id="theme-menu" hidden>
+        <div class="menu-label">${esc(t("theme.menuLabel"))}</div>
+        ${options}
+      </div>
+    </div>`;
+  }
+
+  function bindThemeSelector() {
+    const button = document.getElementById("theme-menu-btn");
+    const menu = document.getElementById("theme-menu");
+    if (!button || !menu) return;
+    button.addEventListener("click", (event) => {
+      event.stopPropagation();
+      menu.hidden = !menu.hidden;
+      button.setAttribute("aria-expanded", String(!menu.hidden));
+    });
+    menu.querySelectorAll("[data-theme-id]").forEach((option) => {
+      option.addEventListener("click", (event) => {
+        event.stopPropagation();
+        const theme = themeById(option.dataset.themeId);
+        applyTheme(theme.id);
+        menu.hidden = true;
+        button.setAttribute("aria-expanded", "false");
+        toast(t("theme.applied", { name: themeLabel(theme) }));
+      });
+    });
+  }
+
+  function languageById(id) {
+    return SUPPORTED_LANGUAGES.find((language) => language.id === id) || SUPPORTED_LANGUAGES[0];
+  }
+
+  function applyLanguage(id, persist = true) {
+    const language = languageById(id);
+    S.language = language.id;
+    document.documentElement.lang = language.id;
+    document.title = t("app.title");
+    if (!persist) return;
+    try {
+      localStorage.setItem(LANGUAGE_STORAGE_KEY, language.id);
+    } catch {
+      /* localStorage indisponível */
+    }
+    closeDialog();
+    render();
+    toast(t("language.applied", { name: t(`language.${language.id}`) }));
+  }
+
+  function languageSelectorMarkup() {
+    const active = languageById(S.language);
+    const options = SUPPORTED_LANGUAGES.map(
+      (language) => `<button type="button" class="menu-item language-option ${language.id === active.id ? "active" : ""}" data-language-id="${language.id}">
+        <span class="language-flag" aria-hidden="true">${FLAG_SVGS[language.flag]}</span>
+        <span class="language-name">${esc(t(`language.${language.id}`))}</span>
+        <span class="material-symbols-outlined language-check" aria-hidden="true">check</span>
+      </button>`,
+    ).join("");
+    const activeName = t(`language.${active.id}`);
+    return `<div class="menu-wrap language-wrap">
+      <button type="button" class="btn language-btn" id="language-menu-btn" title="${esc(t("language.tooltip", { name: activeName }))}" aria-label="${esc(t("language.tooltip", { name: activeName }))}" aria-haspopup="menu" aria-expanded="false">
+        <span class="language-flag" aria-hidden="true">${FLAG_SVGS[active.flag]}</span>
+        ${icon("expand_more")}
+      </button>
+      <div class="menu language-menu" id="language-menu" hidden>
+        <div class="menu-label">${esc(t("language.menuLabel"))}</div>
+        ${options}
+      </div>
+    </div>`;
+  }
+
+  function bindLanguageSelector() {
+    const button = document.getElementById("language-menu-btn");
+    const menu = document.getElementById("language-menu");
+    if (!button || !menu) return;
+    button.addEventListener("click", (event) => {
+      event.stopPropagation();
+      menu.hidden = !menu.hidden;
+      button.setAttribute("aria-expanded", String(!menu.hidden));
+    });
+    menu.querySelectorAll("[data-language-id]").forEach((option) => {
+      option.addEventListener("click", (event) => {
+        event.stopPropagation();
+        applyLanguage(option.dataset.languageId);
+      });
+    });
+  }
+
+  async function loadState() {
+    const state = await invoke("get_state");
+    S.profiles = state.profiles || [];
+    S.activeProfileId = state.activeProfileId || "default";
+    S.macros = state.macros || [];
+    S.bindings = state.bindings || [];
+    S.enginePaused = !!state.enginePaused;
+    S.recording = !!state.recording;
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* Dialogs                                                            */
+  /* ------------------------------------------------------------------ */
+
+  function openDialog({ title, subtitle = "", body = "", footer = "", wide = false }) {
+    modalRoot.innerHTML = `<div class="modal-backdrop" data-backdrop>
+      <div class="modal ${wide ? "wide" : ""}" role="dialog" aria-modal="true" aria-label="${esc(title)}">
+        <div class="modal-head">
+          <div>
+            <h2>${esc(title)}</h2>
+            ${subtitle ? `<p>${esc(subtitle)}</p>` : ""}
+          </div>
+          <button type="button" class="icon-btn modal-close" data-close-dialog aria-label="${esc(t("common.close"))}">
+            ${icon("close")}
+          </button>
+        </div>
+        <div class="modal-body">${body}</div>
+        <div class="modal-footer">${footer}</div>
+      </div>
+    </div>`;
+    const backdrop = modalRoot.querySelector("[data-backdrop]");
+    backdrop.addEventListener("mousedown", (event) => {
+      if (event.target === backdrop) closeDialog();
+    });
+    modalRoot
+      .querySelectorAll("[data-close-dialog]")
+      .forEach((el) => el.addEventListener("click", closeDialog));
+    return modalRoot.querySelector(".modal");
+  }
+
+  function closeDialog() {
+    modalRoot.innerHTML = "";
+  }
+
+  function errorBox(el, message) {
+    const box = el.querySelector(".modal-error");
+    if (!box) return;
+    box.textContent = message;
+    box.classList.add("show");
+  }
+
+  function openProfileDialog() {
+    const modal = openDialog({
+      title: t("profileDialog.title"),
+      subtitle: t("profileDialog.subtitle"),
+      body: `<div class="field">
+          <label class="field-label" for="new-profile-name">${esc(t("profileDialog.nameLabel"))}</label>
+          <input id="new-profile-name" class="input" maxlength="40" placeholder="${esc(t("profileDialog.namePlaceholder"))}" autocomplete="off" />
+        </div>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:14px">
+          <div class="field">
+            <label class="field-label" for="new-profile-keyboard-size">${esc(t("keyboard.profileSize"))}</label>
+            <select id="new-profile-keyboard-size" class="select">
+              ${KEYBOARD_SIZES.map((item) => `<option value="${esc(item.id)}" ${item.id === DEFAULT_KEYBOARD_SIZE ? "selected" : ""}>${esc(t(item.labelKey))}</option>`).join("")}
+            </select>
+          </div>
+          <div class="field">
+            <label class="field-label" for="new-profile-keyboard-layout">${esc(t("keyboard.profileLayout"))}</label>
+            <select id="new-profile-keyboard-layout" class="select">
+              ${KEYBOARD_LAYOUTS.map((item) => `<option value="${esc(item.id)}" ${item.id === DEFAULT_KEYBOARD_LAYOUT ? "selected" : ""}>${esc(t(item.labelKey))}</option>`).join("")}
+            </select>
+          </div>
+        </div>
+        <div class="modal-error" role="alert"></div>`,
+      footer: `<button type="button" class="btn btn-secondary" data-close-dialog>${esc(t("common.cancel"))}</button>
+        <button type="button" class="btn btn-primary" id="confirm-create-profile">${icon("add")} ${esc(t("profileDialog.create"))}</button>`,
+    });
+
+    const input = modal.querySelector("#new-profile-name");
+    const sizeSelect = modal.querySelector("#new-profile-keyboard-size");
+    const layoutSelect = modal.querySelector("#new-profile-keyboard-layout");
+    const submit = async () => {
+      const name = input.value.trim();
+      if (!name) {
+        errorBox(modal, t("profileDialog.nameRequired"));
+        input.focus();
+        return;
+      }
+      try {
+        await api("create_profile", {
+          name,
+          keyboardSize: sizeSelect.value,
+          keyboardLayout: layoutSelect.value,
+        });
+        closeDialog();
+        await loadState();
+        toast(t("profileDialog.created", { name }));
+        render();
+      } catch {
+        /* toast já exibido */
+      }
+    };
+    modal.querySelector("#confirm-create-profile").addEventListener("click", submit);
+    modal.querySelector("[data-close-dialog]").addEventListener("click", closeDialog);
+    input.addEventListener("keydown", (event) => {
+      if (event.key === "Enter") submit();
+    });
+    setTimeout(() => input.focus(), 30);
+  }
+
+  function confirmAction({ title, message, confirmLabel = t("common.confirm"), danger = false, onConfirm }) {
+    const modal = openDialog({
+      title,
+      body: `<p style="margin:0;font-size:13px;line-height:1.6;color:var(--on-surface-variant)">${esc(message)}</p>`,
+      footer: `<button type="button" class="btn btn-secondary" data-close-dialog>${esc(t("common.cancel"))}</button>
+        <button type="button" class="btn ${danger ? "btn-danger" : "btn-primary"}" id="confirm-action">${esc(confirmLabel)}</button>`,
+    });
+    modal.querySelector("[data-close-dialog]").addEventListener("click", closeDialog);
+    modal.querySelector("#confirm-action").addEventListener("click", async () => {
+      closeDialog();
+      await onConfirm();
+    });
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* Home                                                               */
+  /* ------------------------------------------------------------------ */
+
+  function profileMenuMarkup() {
+    const items = S.profiles
+      .map((profile) => {
+        const active = profile.id === S.activeProfileId;
+        return `<button type="button" class="menu-item ${active ? "active" : ""}" data-profile-id="${esc(profile.id)}">
+          ${icon("person")}
+          <span style="flex:1;min-width:0">
+            <span style="display:block;font-weight:600">${esc(profile.name)}</span>
+            <span class="menu-item-sub">${profile.isDefault ? t("device.defaultProfile") : t("device.customProfile")}</span>
+          </span>
+          ${active ? icon("check") : ""}
+        </button>`;
+      })
+      .join("");
+    return `<div class="menu" id="profile-menu" hidden>
+      <div class="menu-label">${esc(t("device.profileMenu"))}</div>
+      ${items}
+      <div class="menu-sep"></div>
+      <button type="button" class="menu-item" style="color:var(--primary)" data-open-profile>
+        ${icon("add")}<span style="font-weight:600">${esc(t("device.createNewProfile"))}</span>
+      </button>
+    </div>`;
+  }
+
+  function renderHome() {
+    const profile = activeProfile();
+    const name = profile?.name || "Default";
+    const macroCount = S.macros.length;
+    const boundCount = S.bindings.filter((b) => !b.disabled && b.macroId).length;
+    const boundText =
+      boundCount === 0
+        ? t("device.bound.none")
+        : boundCount === 1
+          ? t("device.bound.one")
+          : t("device.bound.many", { count: boundCount });
+
+    app.innerHTML = `<div class="screen">
+      <header class="topbar">
+        ${brand()}
+        <div class="topbar-actions">
+          ${languageSelectorMarkup()}
+          ${themeSelectorMarkup()}
+          <div class="menu-wrap">
+            <button type="button" class="btn" id="profile-menu-btn" aria-haspopup="menu" aria-expanded="false">
+              ${icon("person")}
+              <span>${esc(t("device.selectProfile"))} <strong style="color:var(--on-surface)">${esc(name)}</strong></span>
+              ${icon("expand_more")}
+            </button>
+            ${profileMenuMarkup()}
+          </div>
+          <button type="button" class="btn btn-primary" id="top-create-profile">
+            ${icon("add")} ${esc(t("device.createProfile"))}
+          </button>
+          <button type="button" class="btn btn-ghost btn-icon" id="open-data-folder" title="${esc(t("device.openDataFolder"))}" aria-label="${esc(t("device.openDataFolder"))}">
+            ${icon("folder_open")}
+          </button>
+        </div>
+      </header>
+
+      <main class="home-main">
+        <div class="home-inner">
+          <section class="home-hero">
+            <div>
+              <h1>${esc(t("device.choose"))}</h1>
+              <p>${esc(t("device.heroLead"))} ${esc(t("device.profilePrefix"))} <strong style="color:var(--on-surface)">${esc(name)}</strong>, ${esc(boundText)}</p>
+            </div>
+            <div class="status-pill">
+              <span class="status-dot live"></span>
+              <span>${esc(t("status.profile"))}: ${esc(name.toUpperCase())} • ${macroCount} ${esc(t("status.macros"))}</span>
+            </div>
+          </section>
+
+          <section class="device-grid">
+            <button type="button" class="device-card" data-nav="#/device/keyboard">
+              <div class="device-card-top">
+                <div class="device-icon-box">${icon("keyboard")}</div>
+                <span class="tag">${esc(t("device.anyKeyboard"))}</span>
+              </div>
+              <div>
+                <h2>${esc(t("device.keyboard"))}</h2>
+                <p>${esc(t("device.keyboardDescription"))}</p>
+                <div class="keycap-preview" style="margin-top:16px">
+                  <span class="keycap">CTRL</span>
+                  <span class="keycap">SHIFT</span>
+                  <span class="keycap hot">F1</span>
+                  <span class="keycap">F2</span>
+                  <span class="keycap">DEL</span>
+                </div>
+              </div>
+              <div class="device-card-foot">
+                <span>${esc(t("device.configureKeyboard"))}</span>
+                ${icon("arrow_forward")}
+              </div>
+            </button>
+
+            <button type="button" class="device-card" data-nav="#/device/mouse">
+              <div class="device-card-top">
+                <div class="device-icon-box">${icon("mouse")}</div>
+                <span class="tag">${esc(t("device.anyMouse"))}</span>
+              </div>
+              <div>
+                <h2>${esc(t("device.mouse"))}</h2>
+                <p>${esc(t("device.mouseDescription"))}</p>
+                <div class="keycap-preview" style="margin-top:16px">
+                  <span class="keycap">M1</span>
+                  <span class="keycap">M2</span>
+                  <span class="keycap">M3</span>
+                  <span class="keycap hot">M4</span>
+                  <span class="keycap">M5</span>
+                </div>
+              </div>
+              <div class="device-card-foot">
+                <span>${esc(t("device.configureMouse"))}</span>
+                ${icon("arrow_forward")}
+              </div>
+            </button>
+          </section>
+
+          <div class="home-note">
+            ${icon("info")}
+            <span>${esc(t("device.homeNote"))}</span>
+          </div>
+        </div>
+      </main>
+
+      <footer class="home-footer">
+        <span class="home-footer-text">${esc(t("app.footerNote"))}</span>
+      </footer>
+    </div>`;
+
+    bindLanguageSelector();
+    bindThemeSelector();
+    const menuBtn = document.getElementById("profile-menu-btn");
+    const menu = document.getElementById("profile-menu");
+    menuBtn.addEventListener("click", (event) => {
+      event.stopPropagation();
+      menu.hidden = !menu.hidden;
+      menuBtn.setAttribute("aria-expanded", String(!menu.hidden));
+    });
+    document.getElementById("top-create-profile").addEventListener("click", openProfileDialog);
+    document.getElementById("open-data-folder").addEventListener("click", async () => {
+      try {
+        await api("open_data_folder");
+        toast(t("device.dataFolderOpened"));
+      } catch {
+        /* toast já exibido */
+      }
+    });
+    document.querySelectorAll("[data-open-profile]").forEach((el) =>
+      el.addEventListener("click", openProfileDialog),
+    );
+    document.querySelectorAll("[data-profile-id]").forEach((el) =>
+      el.addEventListener("click", async () => {
+        const id = el.dataset.profileId;
+        if (id === S.activeProfileId) {
+          menu.hidden = true;
+          return;
+        }
+        try {
+          await api("select_profile", { profileId: id });
+          await loadState();
+          menu.hidden = true;
+          toast(t("device.profileSelected", { name: activeProfile()?.name || "Default" }));
+          render();
+        } catch {
+          /* toast já exibido */
+        }
+      }),
+    );
+    document.querySelectorAll("[data-nav]").forEach((el) =>
+      el.addEventListener("click", () => nav(el.dataset.nav)),
+    );
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* Device screen                                                      */
+  /* ------------------------------------------------------------------ */
+
+  function deviceName(device) {
+    return device === "keyboard" ? t("device.keyboard") : t("device.mouse");
+  }
+
+  function deviceIcon(device) {
+    return device === "keyboard" ? "keyboard" : "mouse";
+  }
+
+  function deviceButtonLabel(id) {
+    return S.device === "mouse" ? mouseKeyLabel(id) : keyLabel(id);
+  }
+
+  function macroItemMarkup(macro) {
+    const type = MACRO_TYPES[macro.macroType] || MACRO_TYPES.once;
+    const isAuto = macro.macroType === "autoClick";
+    const stepLabel = t(
+      macro.actions.length === 1 ? "macro.steps.one" : "macro.steps.many",
+      { count: macro.actions.length },
+    );
+    return `<div class="macro-item" draggable="false" data-macro-id="${esc(macro.id)}" title="${esc(t("macro.dragHint"))}">
+      <span class="macro-badge ${isAuto ? "green" : ""}">M</span>
+      <span class="macro-info">
+        <span class="macro-name">${esc(macro.name)}</span>
+        <span class="macro-meta">${esc(t(type.shortKey))} • ${esc(stepLabel)}</span>
+      </span>
+      <span class="macro-actions">
+        <button type="button" class="icon-btn" data-edit-macro="${esc(macro.id)}" title="${esc(t("macro.edit"))}" aria-label="${esc(t("macro.edit"))}">${icon("edit")}</button>
+        <button type="button" class="icon-btn danger" data-delete-macro="${esc(macro.id)}" title="${esc(t("macro.delete"))}" aria-label="${esc(t("macro.delete"))}">${icon("delete")}</button>
+      </span>
+    </div>`;
+  }
+
+  function renderMacroList() {
+    const list = document.getElementById("macro-list");
+    if (!list) return;
+    const query = S.search.trim().toLowerCase();
+    const macros = macrosForCurrent().filter((m) =>
+      m.name.toLowerCase().includes(query),
+    );
+    if (!macros.length) {
+      list.innerHTML = `<div class="empty-list">
+        ${icon("bolt")}
+        ${query ? esc(t("macro.emptySearch")) : t("macro.emptyDevice")}
+      </div>`;
+      bindMacroList();
+      return;
+    }
+    list.innerHTML = macros.map(macroItemMarkup).join("");
+    bindMacroList();
+  }
+
+  function beginMacroDrag(event, item) {
+    const macroId = item.dataset.macroId;
+    const macro = macroById(macroId);
+    if (!macro) return;
+
+    const startX = event.clientX;
+    const startY = event.clientY;
+    let dragging = false;
+    let ghost = null;
+    let hovered = null;
+
+    const clearHover = () => {
+      if (hovered) hovered.classList.remove("dragover");
+      hovered = null;
+    };
+
+    const finish = () => {
+      document.removeEventListener("pointermove", onMove);
+      document.removeEventListener("pointerup", onUp);
+      document.removeEventListener("pointercancel", onUp);
+      clearHover();
+      if (ghost) ghost.remove();
+      ghost = null;
+      item.classList.remove("dragging");
+      document.body.classList.remove("macro-dragging");
+      S.dragMacroId = null;
+    };
+
+    const onMove = (moveEvent) => {
+      if (!dragging) {
+        if (Math.hypot(moveEvent.clientX - startX, moveEvent.clientY - startY) < 6) {
+          return;
+        }
+        dragging = true;
+        S.dragMacroId = macroId;
+        item.classList.add("dragging");
+        document.body.classList.add("macro-dragging");
+        ghost = document.createElement("div");
+        ghost.className = "drag-ghost";
+        ghost.textContent = macro.name;
+        document.body.appendChild(ghost);
+      }
+      moveEvent.preventDefault();
+      if (ghost) {
+        ghost.style.left = `${moveEvent.clientX}px`;
+        ghost.style.top = `${moveEvent.clientY}px`;
+      }
+      const under = document.elementFromPoint(moveEvent.clientX, moveEvent.clientY);
+      const target = under ? under.closest("[data-device-key]") : null;
+      const valid =
+        target && !(S.device === "mouse" && target.dataset.deviceKey === "M1");
+      const next = valid ? target : null;
+      if (next !== hovered) {
+        clearHover();
+        hovered = next;
+        if (hovered) hovered.classList.add("dragover");
+      }
+    };
+
+    const onUp = async (upEvent) => {
+      const dropped = hovered;
+      const wasDragging = dragging;
+      finish();
+      if (!wasDragging) return;
+      // Evita que o clique disparado logo após soltar abra o editor da macro.
+      S.suppressMacroClickUntil = Date.now() + 250;
+      if (dropped) {
+        upEvent.preventDefault();
+        await bindMacroToKey(macroId, dropped.dataset.deviceKey);
+      }
+    };
+
+    try {
+      item.setPointerCapture(event.pointerId);
+    } catch {
+      /* captura opcional */
+    }
+    document.addEventListener("pointermove", onMove, { passive: false });
+    document.addEventListener("pointerup", onUp);
+    document.addEventListener("pointercancel", onUp);
+  }
+
+  function bindMacroList() {
+    document.querySelectorAll(".macro-item").forEach((item) => {
+      item.addEventListener("pointerdown", (event) => {
+        if (event.button !== 0) return;
+        if (event.target.closest("button")) return;
+        beginMacroDrag(event, item);
+      });
+      item.addEventListener("click", (event) => {
+        if (event.target.closest("button")) return;
+        if (Date.now() < S.suppressMacroClickUntil) return;
+        nav(`#/editor?device=${S.device}&id=${encodeURIComponent(item.dataset.macroId)}`);
+      });
+    });
+    document.querySelectorAll("[data-edit-macro]").forEach((btn) =>
+      btn.addEventListener("click", (event) => {
+        event.stopPropagation();
+        nav(`#/editor?device=${S.device}&id=${encodeURIComponent(btn.dataset.editMacro)}`);
+      }),
+    );
+    document.querySelectorAll("[data-delete-macro]").forEach((btn) =>
+      btn.addEventListener("click", (event) => {
+        event.stopPropagation();
+        const macro = macroById(btn.dataset.deleteMacro);
+        if (!macro) return;
+        confirmAction({
+          title: t("macro.deleteTitle"),
+          message: t("macro.deleteMessage", { name: macro.name }),
+          confirmLabel: t("common.delete"),
+          danger: true,
+          onConfirm: async () => {
+            try {
+              await api("delete_macro", { id: macro.id });
+              await loadState();
+              toast(t("macro.deletedToast"));
+              render();
+            } catch {
+              /* toast já exibido */
+            }
+          },
+        });
+      }),
+    );
+  }
+
+  function calloutClass(state, key) {
+    if (state.kind === "macro") return "bound";
+    if (state.kind === "disabled") return "disabled";
+    return "";
+  }
+
+  function calloutMarkup(key, baseLabel, extraClass = "") {
+    const state = bindingState("mouse", key);
+    const info =
+      state.kind === "macro"
+        ? state.macro.name
+        : state.kind === "disabled"
+          ? t("macro.infoDisabled")
+          : t("macro.infoNone");
+    return `<button type="button" class="callout ${extraClass} ${calloutClass(state, key)}" data-device-key="${key}" aria-label="${esc(baseLabel)} (${key}) — ${esc(info)}">
+      <span class="callout-label"><strong>${esc(baseLabel)} (${key})</strong><small>${esc(info)}</small></span>
+      <span class="callout-line"></span>
+      <span class="callout-dot"></span>
+    </button>`;
+  }
+
+  function topCalloutMarkup(key, baseLabel) {
+    const state = bindingState("mouse", key);
+    const info =
+      state.kind === "macro"
+        ? state.macro.name
+        : state.kind === "disabled"
+          ? t("macro.infoDisabled")
+          : t("macro.infoNone");
+    const cls = calloutClass(state, key);
+    return `<div class="mouse-top-callout ${cls}">
+      <button type="button" class="callout ${cls}" data-device-key="${key}" aria-label="${esc(baseLabel)} (${key}) — ${esc(info)}">
+        <span class="callout-label"><strong>${esc(baseLabel)} (${key})</strong><small>${esc(info)}</small></span>
+      </button>
+      <span class="callout-line" aria-hidden="true"></span>
+      <span class="callout-dot" aria-hidden="true"></span>
+    </div>`;
+  }
+
+  function mouseViewMarkup() {
+    const m4 = bindingState("mouse", "M4");
+    const m5 = bindingState("mouse", "M5");
+    const sideFill = (state) =>
+      state.kind === "macro"
+        ? "var(--svg-side-active)"
+        : state.kind === "disabled"
+          ? "var(--svg-side-disabled)"
+          : "var(--svg-side-default)";
+    const sideStroke = (state) =>
+      state.kind === "macro"
+        ? "var(--svg-side-active-stroke)"
+        : state.kind === "disabled"
+          ? "var(--svg-side-disabled-stroke)"
+          : "var(--svg-side-border)";
+    return `<div class="mouse-stage">
+      <svg viewBox="0 0 220 340" class="mouse-svg" aria-label="${esc(t("mouse.diagramAria"))}">
+        <line x1="110" y1="0" x2="110" y2="25" stroke="var(--svg-line)" stroke-width="3"/>
+        <rect x="35" y="25" width="150" height="290" rx="68" fill="var(--svg-body)" stroke="var(--svg-body-stroke)" stroke-width="2"/>
+        <path d="M 35 145 L 35 92 Q 35 42 73 31 L 110 25 L 110 145 Z" fill="var(--svg-m1)" stroke="var(--svg-stroke)" stroke-width="1.5" style="cursor:not-allowed">
+          <title>${esc(t("mouse.m1CannotModifyTitle"))}</title>
+        </path>
+        <path d="M 110 25 L 147 31 Q 185 42 185 92 L 185 145 L 110 145 Z" fill="var(--svg-m2)" stroke="var(--svg-stroke)" stroke-width="1.5" style="cursor:pointer" data-device-key="M2"/>
+        <rect x="98" y="65" width="24" height="48" rx="6" fill="var(--svg-wheel)" stroke="var(--svg-wheel-stroke)" stroke-width="2" style="cursor:pointer" data-device-key="M3"/>
+        <circle cx="110" cy="130" r="7" fill="var(--svg-wheel)" stroke="var(--svg-wheel-stroke)" stroke-width="2"/>
+        <rect x="27" y="135" width="8" height="36" rx="2" fill="${sideFill(m5)}" stroke="${sideStroke(m5)}" stroke-width="1.5"/>
+        <rect x="27" y="182" width="8" height="36" rx="2" fill="${sideFill(m4)}" stroke="${sideStroke(m4)}" stroke-width="1.5"/>
+        <rect x="20" y="128" width="18" height="50" fill="transparent" style="cursor:pointer" data-device-key="M5"/>
+        <rect x="20" y="175" width="18" height="50" fill="transparent" style="cursor:pointer" data-device-key="M4"/>
+      </svg>
+      <button type="button" class="m1-lock" data-tooltip="${esc(t("mouse.m1CannotModifyTitle"))}" aria-label="${esc(t("mouse.m1LockedAria"))}" tabindex="-1">
+        ${icon("lock")}
+      </button>
+      ${topCalloutMarkup("M3", mouseKeyLabel("M3"))}
+      ${calloutMarkup("M2", mouseKeyLabel("M2"), "callout-m2")}
+      ${calloutMarkup("M5", mouseKeyLabel("M5"), "callout-m5")}
+      ${calloutMarkup("M4", mouseKeyLabel("M4"), "callout-m4")}
+      <div class="mouse-legend">
+        <span>${t("mouse.legendM1")}</span>
+        <span>${t("mouse.legendSides")}</span>
+      </div>
+    </div>`;
+  }
+
+  // Layout 100% (104 teclas): bloco principal + cluster de navegação + numpad.
+  // Cada linha do bloco principal usa unidades (1u = largura de uma tecla).
+  const KEY_ROWS = [
+    [
+      ["Escape", "Esc", 1],
+      ["", "", 2 / 3],
+      ["F1", "F1", 1],
+      ["F2", "F2", 1],
+      ["F3", "F3", 1],
+      ["F4", "F4", 1],
+      ["", "", 2 / 3],
+      ["F5", "F5", 1],
+      ["F6", "F6", 1],
+      ["F7", "F7", 1],
+      ["F8", "F8", 1],
+      ["", "", 2 / 3],
+      ["F9", "F9", 1],
+      ["F10", "F10", 1],
+      ["F11", "F11", 1],
+      ["F12", "F12", 1],
+    ],
+    [
+      ["Backquote", "`", 1],
+      ["Digit1", "1", 1],
+      ["Digit2", "2", 1],
+      ["Digit3", "3", 1],
+      ["Digit4", "4", 1],
+      ["Digit5", "5", 1],
+      ["Digit6", "6", 1],
+      ["Digit7", "7", 1],
+      ["Digit8", "8", 1],
+      ["Digit9", "9", 1],
+      ["Digit0", "0", 1],
+      ["Minus", "-", 1],
+      ["Equal", "=", 1],
+      ["Backspace", "Backspace", 2],
+    ],
+    [
+      ["Tab", "Tab", 1.5],
+      ["KeyQ", "Q", 1],
+      ["KeyW", "W", 1],
+      ["KeyE", "E", 1],
+      ["KeyR", "R", 1],
+      ["KeyT", "T", 1],
+      ["KeyY", "Y", 1],
+      ["KeyU", "U", 1],
+      ["KeyI", "I", 1],
+      ["KeyO", "O", 1],
+      ["KeyP", "P", 1],
+      ["BracketLeft", "[", 1],
+      ["BracketRight", "]", 1],
+      ["Backslash", "\\", 1.5],
+    ],
+    [
+      ["CapsLock", "Caps", 1.75],
+      ["KeyA", "A", 1],
+      ["KeyS", "S", 1],
+      ["KeyD", "D", 1],
+      ["KeyF", "F", 1],
+      ["KeyG", "G", 1],
+      ["KeyH", "H", 1],
+      ["KeyJ", "J", 1],
+      ["KeyK", "K", 1],
+      ["KeyL", "L", 1],
+      ["Semicolon", ";", 1],
+      ["Quote", "'", 1],
+      ["Enter", "Enter", 2.25],
+    ],
+    [
+      ["ShiftLeft", "Shift", 2.25],
+      ["KeyZ", "Z", 1],
+      ["KeyX", "X", 1],
+      ["KeyC", "C", 1],
+      ["KeyV", "V", 1],
+      ["KeyB", "B", 1],
+      ["KeyN", "N", 1],
+      ["KeyM", "M", 1],
+      ["Comma", ",", 1],
+      ["Period", ".", 1],
+      ["Slash", "/", 1],
+      ["ShiftRight", "Shift", 2.75],
+    ],
+    [
+      ["ControlLeft", "Ctrl", 1.25],
+      ["MetaLeft", "Win", 1.25],
+      ["AltLeft", "Alt", 1.25],
+      ["Space", "Espaço", 6.25],
+      ["AltRight", "Alt", 1.25],
+      ["MetaRight", "Win", 1.25],
+      ["ContextMenu", "Menu", 1.25],
+      ["ControlRight", "Ctrl", 1.25],
+    ],
+  ];
+
+  // Cluster de navegação: [id, label, coluna, linha, colSpan, rowSpan].
+  const NAV_KEYS = [
+    ["PrintScreen", "PrtSc", 1, 1],
+    ["ScrollLock", "Scroll", 2, 1],
+    ["Pause", "Pause", 3, 1],
+    ["Insert", "Insert", 1, 2],
+    ["Home", "Home", 2, 2],
+    ["PageUp", "PgUp", 3, 2],
+    ["Delete", "Del", 1, 3],
+    ["End", "End", 2, 3],
+    ["PageDown", "PgDn", 3, 3],
+    ["ArrowUp", "↑", 2, 5],
+    ["ArrowLeft", "←", 1, 6],
+    ["ArrowDown", "↓", 2, 6],
+    ["ArrowRight", "→", 3, 6],
+  ];
+
+  // Numpad: [id, label, coluna, linha, colSpan, rowSpan].
+  const NUMPAD_KEYS = [
+    ["NumLock", "Num", 1, 1],
+    ["NumpadDivide", "/", 2, 1],
+    ["NumpadMultiply", "*", 3, 1],
+    ["NumpadSubtract", "-", 4, 1],
+    ["Numpad7", "7", 1, 2],
+    ["Numpad8", "8", 2, 2],
+    ["Numpad9", "9", 3, 2],
+    ["NumpadAdd", "+", 4, 2, 1, 2],
+    ["Numpad4", "4", 1, 3],
+    ["Numpad5", "5", 2, 3],
+    ["Numpad6", "6", 3, 3],
+    ["Numpad1", "1", 1, 4],
+    ["Numpad2", "2", 2, 4],
+    ["Numpad3", "3", 3, 4],
+    ["Enter", "Enter", 4, 4, 1, 2],
+    ["Numpad0", "0", 1, 5, 2, 1],
+    ["NumpadDecimal", ".", 3, 5],
+  ];
+
+  function keyboardKeyMarkup(id, label, style = "") {
+    const state = bindingState("keyboard", id);
+    const cls = state.kind === "macro" ? "bound" : state.kind === "disabled" ? "disabled" : "";
+    const macroName = state.kind === "macro" ? state.macro.name : "";
+    const title = `${label}${macroName ? ` — ${macroName}` : state.kind === "disabled" ? ` — ${t("macro.infoDisabled")}` : ""}`;
+    return `<button type="button" class="kb-key ${cls}" data-device-key="${esc(id)}" style="${style}" title="${esc(title)}">
+      <span class="key-main">${esc(label)}</span>
+      ${macroName ? `<span class="key-macro">${esc(macroName)}</span>` : ""}
+    </button>`;
+  }
+
+  function keyboardViewMarkup() {
+    const { size, layout } = keyboardSettings();
+    // 60% keyboards have no dedicated F-row, navigation cluster or numpad.
+    const visibleRows = size === "60" ? KEY_ROWS.slice(1) : KEY_ROWS;
+    const mainRows = visibleRows.map((row) => {
+      const keys = row
+        .map(([id, label, units]) => {
+          if (!id || label === "") {
+            return `<span class="kb-spacer" style="flex-grow:${units}" aria-hidden="true"></span>`;
+          }
+          return keyboardKeyMarkup(
+            id,
+            keyboardDisplayLabel(id, label, layout),
+            `flex-grow:${units}`,
+          );
+        })
+        .join("");
+      return `<div class="kb-row">${keys}</div>`;
+    }).join("");
+
+    const navKeys = NAV_KEYS.map(([id, label, col, row, colSpan = 1, rowSpan = 1]) =>
+      keyboardKeyMarkup(
+        id,
+        keyboardDisplayLabel(id, label, layout),
+        `grid-column:${col} / span ${colSpan};grid-row:${row} / span ${rowSpan}`,
+      ),
+    ).join("");
+
+    const numpadKeys = NUMPAD_KEYS.map(([id, label, col, row, colSpan = 1, rowSpan = 1]) =>
+      keyboardKeyMarkup(
+        id,
+        keyboardDisplayLabel(id, label, layout),
+        `grid-column:${col} / span ${colSpan};grid-row:${row} / span ${rowSpan}`,
+      ),
+    ).join("");
+
+    return `<div class="keyboard-wrap keyboard-${size}" style="grid-template-rows:repeat(${visibleRows.length},42px)">
+      <div class="kb-main">${mainRows}</div>
+      ${size === "60" ? "" : `<div class="kb-nav">${navKeys}</div>`}
+      ${size === "100" ? `<div class="kb-numpad">${numpadKeys}</div>` : ""}
+    </div>`;
+  }
+
+  function bindDeviceKeys() {
+    document.querySelectorAll("[data-device-key]").forEach((el) => {
+      el.addEventListener("dragover", (event) => {
+        if (S.device === "mouse" && el.dataset.deviceKey === "M1") return;
+        event.preventDefault();
+        event.dataTransfer.dropEffect = "copy";
+        el.classList.add("dragover");
+      });
+      el.addEventListener("dragleave", () => el.classList.remove("dragover"));
+      el.addEventListener("drop", async (event) => {
+        event.preventDefault();
+        el.classList.remove("dragover");
+        const macroId = event.dataTransfer.getData("text/plain") || S.dragMacroId;
+        if (!macroId) return;
+        await bindMacroToKey(macroId, el.dataset.deviceKey);
+      });
+      el.addEventListener("click", () => openButtonDialog(el.dataset.deviceKey));
+    });
+  }
+
+  async function bindMacroToKey(macroId, buttonId) {
+    if (S.device === "mouse" && buttonId === "M1") {
+      toast(t("device.m1CannotMacro"), "error");
+      return;
+    }
+    const macro = macroById(macroId);
+    if (!macro) return;
+    if (macro.device !== S.device) {
+      toast(t("device.wrongDevice"), "error");
+      return;
+    }
+    try {
+      await api("set_binding", { device: S.device, buttonId, macroId });
+      await loadState();
+      const label = deviceButtonLabel(buttonId);
+      setFeedback(t("device.boundFeedback", { macro: macro.name, label }));
+      toast(t("device.boundToast", { macro: macro.name, label }));
+      render();
+    } catch {
+      /* toast já exibido */
+    }
+  }
+
+  function openButtonDialog(buttonId) {
+    const label = deviceButtonLabel(buttonId);
+    const state = bindingState(S.device, buttonId);
+    const current =
+      state.kind === "macro"
+        ? state.macro.name
+        : state.kind === "disabled"
+          ? t("macro.infoDisabled")
+          : t("button.default");
+    const isM1 = S.device === "mouse" && buttonId === "M1";
+    const modal = openDialog({
+      title: `${buttonId} — ${label}`,
+      subtitle: t("button.current", { current }),
+      body: `<div class="choice-list">
+        <button type="button" class="choice" id="choice-select" ${isM1 ? "disabled" : ""}>
+          ${icon("bolt")}
+          <span><strong>${esc(t("button.selectMacro"))}</strong><small>${isM1 ? esc(t("button.selectMacroM1")) : esc(t("button.selectMacroDesc", { device: deviceName(S.device).toLowerCase() }))}</small></span>
+          ${icon("chevron_right")}
+        </button>
+        <button type="button" class="choice" id="choice-reset">
+          ${icon("restart_alt")}
+          <span><strong>${esc(t("button.reset"))}</strong><small>${esc(t("button.resetDesc"))}</small></span>
+        </button>
+        <button type="button" class="choice danger" id="choice-disable" ${isM1 ? "disabled" : ""}>
+          ${icon("block")}
+          <span><strong>${esc(t("button.disable"))}</strong><small>${isM1 ? esc(t("button.disableM1")) : esc(t("button.disableDesc"))}</small></span>
+        </button>
+      </div>`,
+      footer: `<button type="button" class="btn btn-secondary" data-close-dialog>${esc(t("common.close"))}</button>`,
+    });
+
+    modal.querySelector("[data-close-dialog]").addEventListener("click", closeDialog);
+    modal.querySelector("#choice-select").addEventListener("click", () => {
+      if (isM1) return;
+      openMacroPicker(buttonId);
+    });
+    modal.querySelector("#choice-reset").addEventListener("click", async () => {
+      try {
+        await api("reset_binding", { device: S.device, buttonId });
+        await loadState();
+        closeDialog();
+        setFeedback(t("device.resetFeedback", { label }));
+        toast(t("device.resetToast", { label }));
+        render();
+      } catch {
+        /* toast já exibido */
+      }
+    });
+    const disable = modal.querySelector("#choice-disable");
+    disable.addEventListener("click", async () => {
+      if (isM1) return;
+      try {
+        await api("disable_binding", { device: S.device, buttonId });
+        await loadState();
+        closeDialog();
+        setFeedback(t("device.disabledFeedback", { label }));
+        toast(t("device.disabledToast", { label }));
+        render();
+      } catch {
+        /* toast já exibido */
+      }
+    });
+  }
+
+  function openMacroPicker(buttonId) {
+    if (S.device === "mouse" && buttonId === "M1") {
+      toast(t("device.m1CannotMacro"), "error");
+      return;
+    }
+    const macros = macrosForCurrent();
+    const label = deviceButtonLabel(buttonId);
+    if (!macros.length) {
+      closeDialog();
+      const modal = openDialog({
+        title: t("button.pickerEmptyTitle"),
+        subtitle: t("button.pickerEmptySubtitle", {
+          device: deviceName(S.device).toLowerCase(),
+          label,
+        }),
+        body: `<div class="empty-list" style="border:0">${icon("bolt")}${esc(t("button.pickerEmptyBody"))}</div>`,
+        footer: `<button type="button" class="btn btn-secondary" data-close-dialog>${esc(t("common.cancel"))}</button>
+          <button type="button" class="btn btn-primary" id="go-create">${icon("add")} ${esc(t("button.createMacro"))}</button>`,
+      });
+      modal.querySelector("[data-close-dialog]").addEventListener("click", closeDialog);
+      modal.querySelector("#go-create").addEventListener("click", () => {
+        closeDialog();
+        nav(`#/editor?device=${S.device}&type=${S.selectedType}`);
+      });
+      return;
+    }
+    const modal = openDialog({
+      title: t("button.pickerTitle"),
+      subtitle: t("button.pickerSubtitle", { label }),
+      wide: true,
+      body: `<div class="choice-list">
+        ${macros
+          .map((macro) => {
+            const type = MACRO_TYPES[macro.macroType] || MACRO_TYPES.once;
+            const active = bindingState(S.device, buttonId);
+            const selected = active.kind === "macro" && active.macro.id === macro.id;
+            const stepLabel = t(
+              macro.actions.length === 1 ? "macro.steps.one" : "macro.steps.many",
+              { count: macro.actions.length },
+            );
+            return `<button type="button" class="choice ${selected ? "selected" : ""}" data-pick-macro="${esc(macro.id)}">
+              ${icon(type.icon)}
+              <span><strong>${esc(macro.name)}</strong><small>${esc(t(type.labelKey))} • ${esc(stepLabel)}</small></span>
+              <span class="choice-end">${selected ? esc(t("button.pickerLinked")) : ""}</span>
+            </button>`;
+          })
+          .join("")}
+      </div>`,
+      footer: `<button type="button" class="btn btn-secondary" data-close-dialog>${esc(t("common.cancel"))}</button>
+        <button type="button" class="btn btn-danger" id="unbind">${icon("link_off")} ${esc(t("button.unbind"))}</button>`,
+    });
+    modal.querySelector("[data-close-dialog]").addEventListener("click", closeDialog);
+    modal.querySelector("#unbind").addEventListener("click", async () => {
+      try {
+        await api("reset_binding", { device: S.device, buttonId });
+        await loadState();
+        closeDialog();
+        setFeedback(t("device.resetToDefaultFeedback", { label }));
+        render();
+      } catch {
+        /* toast já exibido */
+      }
+    });
+    modal.querySelectorAll("[data-pick-macro]").forEach((btn) =>
+      btn.addEventListener("click", async () => {
+        const macro = macroById(btn.dataset.pickMacro);
+        if (!macro) return;
+        try {
+          await api("set_binding", { device: S.device, buttonId, macroId: macro.id });
+          await loadState();
+          closeDialog();
+          setFeedback(t("device.boundFeedback", { macro: macro.name, label }));
+          toast(t("device.boundToast", { macro: macro.name, label }));
+          render();
+        } catch {
+          /* toast já exibido */
+        }
+      }),
+    );
+  }
+
+  function keyboardOptionsMarkup() {
+    const { size, layout } = keyboardSettings();
+    return `<div class="keyboard-options">
+      <label class="canvas-select">
+        <span>${esc(t("keyboard.size"))}</span>
+        <select id="keyboard-size-select" class="select" aria-label="${esc(t("keyboard.sizeAria"))}">
+          ${KEYBOARD_SIZES.map((item) => `<option value="${esc(item.id)}" ${item.id === size ? "selected" : ""}>${esc(t(item.labelKey))}</option>`).join("")}
+        </select>
+      </label>
+      <label class="canvas-select">
+        <span>${esc(t("keyboard.layout"))}</span>
+        <select id="keyboard-layout-select" class="select" aria-label="${esc(t("keyboard.layoutAria"))}">
+          ${KEYBOARD_LAYOUTS.map((item) => `<option value="${esc(item.id)}" ${item.id === layout ? "selected" : ""}>${esc(t(item.labelKey))}</option>`).join("")}
+        </select>
+      </label>
+    </div>`;
+  }
+
+  async function updateKeyboardSettings(patch) {
+    const current = keyboardSettings();
+    const next = {
+      size: patch.size || current.size,
+      layout: patch.layout || current.layout,
+    };
+    try {
+      await api("update_profile_keyboard", {
+        keyboardSize: next.size,
+        keyboardLayout: next.layout,
+      });
+      await loadState();
+      const sizeItem = KEYBOARD_SIZES.find((item) => item.id === next.size);
+      const layoutItem = KEYBOARD_LAYOUTS.find((item) => item.id === next.layout);
+      const sizeLabel = sizeItem ? t(sizeItem.labelKey) : next.size;
+      const layoutLabel = layoutItem ? t(layoutItem.labelKey) : next.layout;
+      S.feedback = t("device.keyboardSettingsFeedback", {
+        size: sizeLabel,
+        layout: layoutLabel,
+      });
+      render();
+    } catch {
+      /* toast já exibido */
+    }
+  }
+
+  function renderDevice() {
+    const device = S.device;
+    const profileName = activeProfile()?.name || "Default";
+    const macros = macrosForCurrent();
+    const bindingCount = S.bindings.filter(
+      (b) => b.device === device && !b.disabled && b.macroId,
+    ).length;
+
+    app.innerHTML = `<div class="screen">
+      <header class="topbar">
+        ${brand(`Macrit • ${deviceName(device)}`)}
+        <div class="topbar-actions">
+          ${languageSelectorMarkup()}
+          ${themeSelectorMarkup()}
+          <div class="device-tabs" style="display:flex;align-items:center;background:var(--surface-lowest);border:1px solid var(--outline-variant);border-radius:3px;padding:3px;gap:3px">
+            <button type="button" class="btn btn-sm ${device === "keyboard" ? "btn-secondary" : "btn-ghost"}" data-device-tab="keyboard" style="${device === "keyboard" ? "border-color:var(--outline)" : "border-color:transparent"}">${icon("keyboard")} ${esc(t("device.tabKeyboard"))}</button>
+            <button type="button" class="btn btn-sm ${device === "mouse" ? "btn-secondary" : "btn-ghost"}" data-device-tab="mouse" style="${device === "mouse" ? "border-color:var(--outline)" : "border-color:transparent"}">${icon("mouse")} ${esc(t("device.tabMouse"))}</button>
+          </div>
+          <div class="user-chip">${icon("person")}<span>${esc(t("device.profileChip", { name: profileName }))}</span></div>
+          <button type="button" class="btn" data-nav="#/home">${icon("arrow_back")} ${esc(t("device.backHome"))}</button>
+        </div>
+      </header>
+
+      <main class="device-layout">
+        <aside class="device-sidebar">
+          <button type="button" class="btn btn-primary" id="create-macro-btn" style="width:100%;text-transform:uppercase;letter-spacing:0.04em">
+            ${icon("add")} ${esc(t("device.createMacro"))}
+          </button>
+
+          <div class="search-row">
+            ${icon("search")}
+            <input id="macro-search" type="text" placeholder="${esc(t("device.searchPlaceholder"))}" value="${esc(S.search)}" autocomplete="off" />
+          </div>
+
+          <div id="macro-list" class="macro-list"></div>
+
+          <div class="sidebar-note">
+            <div class="sidebar-note-head">${icon("drag_indicator")}<span>${esc(t("device.sidebarHint", { device: deviceName(device).toLowerCase() }))}</span></div>
+          </div>
+        </aside>
+
+        <section class="device-canvas">
+          <div class="canvas-head">
+            <div class="canvas-title">${icon(deviceIcon(device))} ${esc(deviceName(device))}</div>
+            <div style="display:flex;align-items:center;gap:8px">
+              <span class="status-pill"><span class="status-dot ${S.enginePaused ? "default" : "live"}"></span>${esc(S.enginePaused ? t("status.macrosPaused") : t("status.macrosActive"))}</span>
+              <button type="button" class="btn btn-sm" id="toggle-pause" title="${esc(t("device.pauseTooltip"))}">${S.enginePaused ? icon("play_arrow") : icon("pause")} ${esc(S.enginePaused ? t("device.resume") : t("device.pause"))}</button>
+            </div>
+          </div>
+          <div class="canvas-hint">${esc(statusLabel(device))}${bindingCount ? ` • ${bindingCount} ${esc(t(bindingCount === 1 ? "status.links.one" : "status.links.many"))}` : ""}</div>
+
+          <div class="canvas-body">
+            ${device === "mouse" ? mouseViewMarkup() : keyboardViewMarkup()}
+          </div>
+
+          <div class="canvas-foot">
+            ${device === "keyboard" ? keyboardOptionsMarkup() : ""}
+            ${S.feedback ? `<div class="feedback-pill" id="feedback-pill">${icon("info")}<span>${esc(S.feedback)}</span></div>` : ""}
+          </div>
+        </section>
+      </main>
+    </div>`;
+
+    bindLanguageSelector();
+    bindThemeSelector();
+    document.querySelectorAll("[data-device-tab]").forEach((btn) =>
+      btn.addEventListener("click", () => {
+        const target = btn.dataset.deviceTab;
+        if (target !== S.device) {
+          S.device = target;
+          S.search = "";
+          S.feedback = "";
+          nav(`#/device/${target}`);
+        }
+      }),
+    );
+    document.querySelectorAll("[data-nav]").forEach((el) =>
+      el.addEventListener("click", () => nav(el.dataset.nav)),
+    );
+    document.getElementById("create-macro-btn").addEventListener("click", () => {
+      nav(`#/editor?device=${device}&type=once`);
+    });
+    const search = document.getElementById("macro-search");
+    search.addEventListener("input", () => {
+      S.search = search.value;
+      renderMacroList();
+    });
+    document.getElementById("toggle-pause").addEventListener("click", async () => {
+      pauseCommandPending = true;
+      try {
+        const state = await api("set_engine_paused", { paused: !S.enginePaused });
+        S.enginePaused = !!state.enginePaused;
+        toast(S.enginePaused ? t("device.macrosPausedToast") : t("device.macrosResumedToast"));
+        render();
+      } catch {
+        /* toast já exibido */
+      } finally {
+        pauseCommandPending = false;
+      }
+    });
+
+    if (device === "keyboard") {
+      document.getElementById("keyboard-size-select").addEventListener("change", (event) => {
+        updateKeyboardSettings({ size: event.target.value });
+      });
+      document.getElementById("keyboard-layout-select").addEventListener("change", (event) => {
+        updateKeyboardSettings({ layout: event.target.value });
+      });
+    }
+
+    renderMacroList();
+    bindDeviceKeys();
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* Editor                                                             */
+  /* ------------------------------------------------------------------ */
+
+  function ensureEditor(params) {
+    const id = params.get("id") || "";
+    const device = params.get("device") === "keyboard" ? "keyboard" : "mouse";
+    const type = MACRO_TYPES[params.get("type")] ? params.get("type") : "once";
+    const key = `${device}:${id || "new"}:${type}`;
+    if (S.editor && S.editor.key === key) return;
+
+    if (id) {
+      const macro = macroById(id);
+      if (macro) {
+        S.editor = {
+          key,
+          id: macro.id,
+          device: macro.device,
+          name: macro.name,
+          type: macro.macroType,
+          actions: JSON.parse(JSON.stringify(macro.actions)),
+          original: {
+            name: macro.name,
+            type: macro.macroType,
+            actions: JSON.parse(JSON.stringify(macro.actions)),
+          },
+          dirty: false,
+          recording: false,
+          capture: null,
+          fixedDelay: false,
+          fixedDelayMs: 1,
+          fixedDelayOriginal: new Map(),
+        };
+        return;
+      }
+    }
+    S.editor = {
+      key,
+      id: null,
+      device,
+      name: "",
+      type,
+      actions: [],
+      original: { name: "", type, actions: [] },
+      dirty: false,
+      recording: false,
+      capture: null,
+      fixedDelay: false,
+      fixedDelayMs: 1,
+      fixedDelayOriginal: new Map(),
+    };
+  }
+
+  function stepIcon(action) {
+    if (action.kind === "key") return "keyboard";
+    if (action.kind === "mouse") return "mouse";
+    if (action.kind === "delay") return "hourglass_empty";
+    if (action.kind === "launch") return "launch";
+    if (action.kind === "system") return "settings_power";
+    return "bolt";
+  }
+
+  function stepMarkup(action, index) {
+    let content = "";
+    const capturing = S.editor?.capture?.index === index;
+    if (action.kind === "key") {
+      const label = capturing ? t("editor.press") : action.label || keyLabel(action.id);
+      const direction = action.down ? t("editor.pressDown") : t("editor.release");
+      content = `<span class="step-icon">${icon("keyboard")}</span>
+        <button type="button" class="step-key ${capturing ? "capturing" : ""}" data-edit-key="${index}" title="${esc(t("editor.changeKeyTitle"))}">${esc(label)}</button>
+        <span class="step-dir" title="${esc(direction)}">${icon(action.down ? "south" : "north")}</span>
+        <span class="step-label" style="color:var(--on-surface-variant);font-size:10px">${esc(direction)}</span>`;
+    } else if (action.kind === "mouse") {
+      const label = capturing ? t("editor.press") : action.button || "M1";
+      const direction = action.down ? t("editor.pressDown") : t("editor.release");
+      content = `<span class="step-icon">${icon("mouse")}</span>
+        <button type="button" class="step-key ${capturing ? "capturing" : ""}" data-edit-key="${index}" title="${esc(t("editor.changeMouseTitle"))}">${esc(label)}</button>
+        <span class="step-dir" title="${esc(direction)}">${icon(action.down ? "south" : "north")}</span>
+        <span class="step-label" style="color:var(--on-surface-variant);font-size:10px">${esc(action.label || t("editor.click"))} • ${esc(direction)}</span>`;
+    } else if (action.kind === "delay") {
+      content = `<span class="step-icon">${icon("hourglass_empty")}</span>
+        <input class="step-delay-input" type="number" min="1" max="3600000" value="${Number(action.ms) || 50}" data-delay-index="${index}" aria-label="${esc(t("editor.delayAria"))}" />
+        <span class="step-unit">ms</span>
+        <span class="step-label" style="color:var(--on-surface-variant);font-size:10px">${esc(t("editor.delay"))}</span>`;
+    } else if (action.kind === "launch") {
+      content = `<span class="step-icon green">${icon("launch")}</span>
+        <span class="step-key static" style="min-width:0;max-width:330px;justify-content:flex-start;overflow:hidden;text-overflow:ellipsis" title="${esc(action.path)}">${esc(basename(action.path))}</span>
+        <span class="step-label" style="color:var(--on-surface-variant);font-size:10px" title="${esc(action.path)}">${esc(truncateMiddle(action.path, 40))}</span>`;
+    } else if (action.kind === "system") {
+      const sys = SYSTEM_ACTIONS[action.action] || { labelKey: "actions.system", icon: "settings_power" };
+      content = `<span class="step-icon">${icon(sys.icon)}</span>
+        <span class="step-label">${esc(t(sys.labelKey))}</span>`;
+    }
+    return `<div class="step" draggable="false" data-step-index="${index}">
+      <span class="step-no">${index + 1}</span>
+      <span class="drag-handle" title="${esc(t("editor.dragReorder"))}">${icon("drag_indicator")}</span>
+      <span class="step-content">${content}</span>
+      <span class="step-actions">
+        ${
+          action.kind === "launch"
+            ? `<button type="button" class="icon-btn" data-change-launch="${index}" title="${esc(t("editor.changeApp"))}">${icon("folder_open")}</button>`
+            : ""
+        }
+        <button type="button" class="icon-btn danger" data-remove-step="${index}" title="${esc(t("editor.removeStep"))}" aria-label="${esc(t("editor.removeStep"))}">${icon("delete")}</button>
+      </span>
+    </div>`;
+  }
+
+  function renderSteps() {
+    const timeline = document.getElementById("timeline");
+    if (!timeline) return;
+    const editor = S.editor;
+    if (!editor.actions.length) {
+      timeline.innerHTML = `<div class="timeline-empty">${icon("playlist_add")}${t("editor.emptyTimeline")}</div>`;
+      return;
+    }
+    timeline.innerHTML = editor.actions.map(stepMarkup).join("");
+    timeline.querySelectorAll("[data-remove-step]").forEach((btn) =>
+      btn.addEventListener("click", () => {
+        editor.actions.splice(Number(btn.dataset.removeStep), 1);
+        editor.dirty = true;
+        renderSteps();
+      }),
+    );
+    timeline.querySelectorAll("[data-delay-index]").forEach((input) =>
+      input.addEventListener("input", () => {
+        const index = Number(input.dataset.delayIndex);
+        const value = Math.max(1, Math.min(3_600_000, Number(input.value) || 1));
+        editor.actions[index].ms = value;
+        editor.dirty = true;
+      }),
+    );
+    timeline.querySelectorAll("[data-change-launch]").forEach((btn) =>
+      btn.addEventListener("click", async () => {
+        const index = Number(btn.dataset.changeLaunch);
+        const path = await api("pick_executable");
+        if (path) {
+          editor.actions[index].path = path;
+          editor.dirty = true;
+          renderSteps();
+        }
+      }),
+    );
+
+    timeline.querySelectorAll("[data-edit-key]").forEach((btn) =>
+      btn.addEventListener("click", () => startKeyCapture(Number(btn.dataset.editKey))),
+    );
+
+    timeline.querySelectorAll(".step").forEach((row) => {
+      row.addEventListener("pointerdown", (event) => beginStepReorder(event, row));
+    });
+  }
+
+  function startKeyCapture(index) {
+    const editor = S.editor;
+    if (!editor || editor.recording) return;
+    const action = editor.actions[index];
+    if (!action || (action.kind !== "key" && action.kind !== "mouse")) return;
+    editor.capture = { index };
+    renderSteps();
+    toast(t("editor.capturePrompt"));
+  }
+
+  function applyCapturedInput(id, label, isMouse) {
+    const editor = S.editor;
+    const capture = editor?.capture;
+    if (!editor || !capture) return;
+    const action = editor.actions[capture.index];
+    if (!action) {
+      editor.capture = null;
+      renderSteps();
+      return;
+    }
+    const down = !!action.down;
+    editor.actions[capture.index] = isMouse
+      ? { kind: "mouse", button: id, label, down }
+      : { kind: "key", id, label, down };
+    editor.capture = null;
+    editor.dirty = true;
+    renderSteps();
+    toast(t("editor.captureChanged", { step: capture.index + 1, label }));
+  }
+
+  function beginStepReorder(event, row) {
+    if (event.button !== 0) return;
+    if (event.target.closest("button, input, .step-actions")) return;
+    const editor = S.editor;
+    if (!editor) return;
+    const from = Number(row.dataset.stepIndex);
+    if (Number.isNaN(from)) return;
+
+    const startX = event.clientX;
+    const startY = event.clientY;
+    let dragging = false;
+    let ghost = null;
+    let hovered = null;
+    let targetIndex = null;
+
+    const clearHover = () => {
+      if (hovered) hovered.classList.remove("dragover");
+      hovered = null;
+      targetIndex = null;
+    };
+
+    const finish = () => {
+      document.removeEventListener("pointermove", onMove);
+      document.removeEventListener("pointerup", onUp);
+      document.removeEventListener("pointercancel", onUp);
+      clearHover();
+      if (ghost) ghost.remove();
+      ghost = null;
+      row.classList.remove("dragging");
+      document.body.classList.remove("step-dragging");
+    };
+
+    const onMove = (moveEvent) => {
+      if (!dragging) {
+        if (Math.hypot(moveEvent.clientX - startX, moveEvent.clientY - startY) < 6) {
+          return;
+        }
+        dragging = true;
+        row.classList.add("dragging");
+        document.body.classList.add("step-dragging");
+        ghost = document.createElement("div");
+        ghost.className = "drag-ghost";
+        ghost.textContent = t("editor.dragStep", { step: from + 1 });
+        document.body.appendChild(ghost);
+      }
+      moveEvent.preventDefault();
+      if (ghost) {
+        ghost.style.left = `${moveEvent.clientX}px`;
+        ghost.style.top = `${moveEvent.clientY}px`;
+      }
+      const under = document.elementFromPoint(moveEvent.clientX, moveEvent.clientY);
+      const target = under ? under.closest(".step") : null;
+      const next = target && target !== row ? target : null;
+      if (next !== hovered) {
+        clearHover();
+        hovered = next;
+        if (hovered) {
+          hovered.classList.add("dragover");
+          targetIndex = Number(hovered.dataset.stepIndex);
+        }
+      }
+    };
+
+    const onUp = () => {
+      const wasDragging = dragging;
+      const to = targetIndex;
+      finish();
+      if (!wasDragging || to === null || Number.isNaN(to) || to === from) return;
+      const [moved] = editor.actions.splice(from, 1);
+      editor.actions.splice(to, 0, moved);
+      editor.dirty = true;
+      renderSteps();
+    };
+
+    try {
+      row.setPointerCapture(event.pointerId);
+    } catch {
+      /* captura opcional */
+    }
+    document.addEventListener("pointermove", onMove, { passive: false });
+    document.addEventListener("pointerup", onUp);
+    document.addEventListener("pointercancel", onUp);
+  }
+
+  function editorTypeMarkup() {
+    return Object.entries(MACRO_TYPES)
+      .map(([key, type]) => {
+        const label = t(type.descKey || type.labelKey);
+        return `<button type="button" class="type-icon-btn ${S.editor.type === key ? "selected" : ""}" data-editor-type="${key}" title="${esc(label)}" aria-label="${esc(label)}">${icon(type.icon)}</button>`;
+      })
+      .join("");
+  }
+
+  function editorInfoMarkup() {
+    if (S.editor.type === "autoClick") {
+      return `<div class="editor-info warn">${icon("warning")}<span>${t("editor.autoClickInfo")}</span></div>`;
+    }
+    return "";
+  }
+
+  function renderEditor() {
+    const editor = S.editor;
+    const profileName = activeProfile()?.name || "Default";
+    const typeInfo = MACRO_TYPES[editor.type];
+    const isAuto = editor.type === "autoClick";
+
+    app.innerHTML = `<div class="screen">
+      <header class="topbar">
+        ${brand(t("editor.brand"))}
+        <div class="topbar-actions">
+          ${languageSelectorMarkup()}
+          ${themeSelectorMarkup()}
+          <div class="user-chip">${icon("person")}<span>${esc(t("device.profileChip", { name: profileName }))}</span></div>
+          <button type="button" class="btn" id="editor-back">${icon("arrow_back")} ${esc(t("editor.back"))}</button>
+        </div>
+      </header>
+
+      <main class="editor-main">
+        <div class="editor-inner">
+          <section class="editor-head">
+            <input id="macro-name" class="macro-name-input" type="text" maxlength="60" placeholder="${esc(t("editor.namePlaceholder"))}" value="${esc(editor.name)}" aria-label="${esc(t("editor.nameAria"))}" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" aria-autocomplete="none" />
+            <div class="type-switcher">
+              <span class="type-switcher-label">${esc(t("editor.typesLabel"))}</span>
+              <div class="type-icon-row" id="editor-types">${editorTypeMarkup()}</div>
+              <div class="type-caption">
+                <span class="type-caption-label" id="type-label">${esc(t(typeInfo.labelKey))}</span>
+                <span class="type-caption-desc" id="type-desc">${esc(t(typeInfo.descKey))}</span>
+              </div>
+            </div>
+          </section>
+
+          <section class="editor-timeline-wrap">
+            <div class="timeline-head">
+              <h2>${esc(t("editor.heading"))}</h2>
+              <div class="timeline-toolbar">
+                <div class="menu-wrap">
+                  <button type="button" class="btn btn-primary btn-icon" id="plus-btn" aria-label="${esc(t("editor.addAction"))}" aria-haspopup="menu" aria-expanded="false">${icon("add")}</button>
+                  <div class="menu left" id="plus-menu" hidden>
+                    <button type="button" class="menu-item" data-add="record">${icon("fiber_manual_record")}<span>${esc(t("editor.addRecord"))}</span></button>
+                    <button type="button" class="menu-item" data-add="launch">${icon("launch")}<span>${esc(t("editor.addLaunch"))}</span></button>
+                    <button type="button" class="menu-item" data-add="system">${icon("settings_power")}<span style="flex:1">${esc(t("editor.addSystem"))}</span>${icon("chevron_right")}</button>
+                    <button type="button" class="menu-item" data-add="delay">${icon("timer")}<span style="flex:1">${esc(t("editor.addDelay"))}</span><span class="mono" style="font-size:10px;color:var(--on-surface-variant)">50ms</span></button>
+                  </div>
+                </div>
+                <button type="button" class="record-btn ${editor.recording ? "recording" : ""}" id="record-btn" tabindex="-1">
+                  <span class="rec-dot"></span>
+                  <span>${esc(editor.recording ? t("editor.stop") : t("editor.record"))}</span>
+                </button>
+              </div>
+            </div>
+
+            <div class="fixed-delay-row">
+              <input type="checkbox" id="fixed-delay-toggle" aria-label="${esc(t("editor.fixedDelay"))}" ${editor.fixedDelay ? "checked" : ""} />
+              <span>${esc(t("editor.fixedDelay"))}</span>
+              <input id="fixed-delay-ms" class="step-delay-input" type="number" min="1" max="3600000" value="${Number(editor.fixedDelayMs) || 1}" aria-label="${esc(t("editor.fixedDelayAria"))}" ${editor.fixedDelay ? "" : "disabled"} />
+              <span class="step-unit">ms</span>
+            </div>
+
+            <div class="timeline-box">
+              <div id="recording-banner"></div>
+              <div class="timeline" id="timeline" tabindex="-1"></div>
+            </div>
+
+            <div id="editor-info-slot">${editorInfoMarkup()}</div>
+          </section>
+
+          <footer class="editor-footer">
+            <button type="button" class="btn btn-secondary" id="reset-macro">${esc(t("common.reset"))}</button>
+            <button type="button" class="btn btn-primary" id="save-macro">${esc(t("common.save"))}</button>
+          </footer>
+        </div>
+      </main>
+    </div>`;
+
+    bindLanguageSelector();
+    bindThemeSelector();
+    const nameInput = document.getElementById("macro-name");
+    nameInput.addEventListener("input", () => {
+      editor.name = nameInput.value;
+      editor.dirty = true;
+    });
+    nameInput.addEventListener("keydown", (event) => {
+      if (event.key === "Enter") {
+        event.preventDefault();
+        saveMacro();
+      }
+    });
+
+    document.querySelectorAll("[data-editor-type]").forEach((btn) =>
+      btn.addEventListener("click", () => {
+        editor.type = btn.dataset.editorType;
+        editor.dirty = true;
+        document.querySelectorAll("[data-editor-type]").forEach((el) =>
+          el.classList.toggle("selected", el === btn),
+        );
+        const typeLabel = document.getElementById("type-label");
+        if (typeLabel) typeLabel.textContent = t(MACRO_TYPES[editor.type].labelKey);
+        const typeDesc = document.getElementById("type-desc");
+        if (typeDesc) typeDesc.textContent = t(MACRO_TYPES[editor.type].descKey);
+        const infoSlot = document.getElementById("editor-info-slot");
+        if (infoSlot) infoSlot.innerHTML = editorInfoMarkup();
+      }),
+    );
+
+    const plusBtn = document.getElementById("plus-btn");
+    const plusMenu = document.getElementById("plus-menu");
+    plusBtn.addEventListener("click", (event) => {
+      event.stopPropagation();
+      plusMenu.hidden = !plusMenu.hidden;
+      plusBtn.setAttribute("aria-expanded", String(!plusMenu.hidden));
+    });
+
+    document.querySelectorAll("[data-add]").forEach((item) =>
+      item.addEventListener("click", async () => {
+        plusMenu.hidden = true;
+        const kind = item.dataset.add;
+        if (kind === "delay") {
+          const ms = editor.fixedDelay ? editor.fixedDelayMs : 50;
+          const action = { kind: "delay", ms };
+          editor.actions.push(action);
+          if (editor.fixedDelay) editor.fixedDelayOriginal.set(action, ms);
+          editor.dirty = true;
+          renderSteps();
+        } else if (kind === "launch") {
+          const path = await api("pick_executable");
+          if (path) {
+            editor.actions.push({ kind: "launch", path });
+            editor.dirty = true;
+            renderSteps();
+          }
+        } else if (kind === "system") {
+          openSystemDialog();
+        } else if (kind === "record") {
+          startRecording();
+        }
+      }),
+    );
+
+    const recordBtn = document.getElementById("record-btn");
+    // Impede que o botão Gravar/Parar receba foco. Caso ele ficasse focado,
+    // uma tecla pressionada durante a gravação poderia acioná-lo (Parar) e
+    // encerrar a captura logo na primeira tecla.
+    recordBtn.addEventListener("mousedown", (event) => event.preventDefault());
+    recordBtn.addEventListener("click", () => {
+      // The click that presses "Parar" is a UI interaction, so it must not
+      // become the last step of the macro. Keyboard stops (F9) keep every
+      // captured action.
+      if (editor.recording) stopRecording(true);
+      else startRecording();
+    });
+
+    document.getElementById("editor-back").addEventListener("click", leaveEditor);
+    document.getElementById("reset-macro").addEventListener("click", resetEditor);
+    document.getElementById("save-macro").addEventListener("click", saveMacro);
+
+    const fixedDelayToggle = document.getElementById("fixed-delay-toggle");
+    const fixedDelayInput = document.getElementById("fixed-delay-ms");
+    let lastFixedDelayMs = Math.max(1, Math.min(3_600_000, Number(editor.fixedDelayMs) || 1));
+    const readFixedDelay = () => {
+      const raw = fixedDelayInput.value.trim();
+      const value = Number(raw);
+      if (raw === "" || !Number.isFinite(value) || value < 1 || value > 3_600_000) {
+        return null;
+      }
+      return Math.round(value);
+    };
+    const applyFixedDelayToActions = (ms) => {
+      editor.actions.forEach((action) => {
+        if (action.kind === "delay") action.ms = ms;
+      });
+    };
+    const rememberFixedDelayOriginals = () => {
+      editor.fixedDelayOriginal = new Map();
+      editor.actions.forEach((action) => {
+        if (action.kind === "delay") {
+          editor.fixedDelayOriginal.set(action, Number(action.ms) || 1);
+        }
+      });
+    };
+    fixedDelayToggle.addEventListener("change", () => {
+      editor.fixedDelay = fixedDelayToggle.checked;
+      editor.dirty = true;
+      fixedDelayInput.disabled = !editor.fixedDelay;
+      if (editor.fixedDelay) {
+        const value = readFixedDelay() ?? lastFixedDelayMs;
+        lastFixedDelayMs = value;
+        editor.fixedDelayMs = value;
+        fixedDelayInput.value = String(value);
+        rememberFixedDelayOriginals();
+        applyFixedDelayToActions(value);
+      } else {
+        editor.actions.forEach((action) => {
+          if (action.kind === "delay" && editor.fixedDelayOriginal.has(action)) {
+            action.ms = editor.fixedDelayOriginal.get(action);
+          }
+        });
+        editor.fixedDelayOriginal = new Map();
+      }
+      renderSteps();
+    });
+    fixedDelayInput.addEventListener("input", () => {
+      const value = readFixedDelay();
+      if (value === null) return;
+      lastFixedDelayMs = value;
+      editor.fixedDelayMs = value;
+      editor.dirty = true;
+      if (editor.fixedDelay) applyFixedDelayToActions(value);
+      renderSteps();
+    });
+    fixedDelayInput.addEventListener("blur", () => {
+      const value = readFixedDelay();
+      if (value === null) {
+        fixedDelayInput.value = String(lastFixedDelayMs);
+        return;
+      }
+      lastFixedDelayMs = value;
+      editor.fixedDelayMs = value;
+      if (Number(fixedDelayInput.value) !== value) fixedDelayInput.value = String(value);
+      editor.dirty = true;
+      if (editor.fixedDelay) applyFixedDelayToActions(value);
+      renderSteps();
+    });
+
+    renderSteps();
+    renderRecordingBanner();
+    if (editor.recording) startRecordingPoll();
+  }
+
+  function openSystemDialog() {
+    const modal = openDialog({
+      title: t("editor.systemTitle"),
+      subtitle: t("editor.systemSubtitle"),
+      body: `<div class="choice-list">
+        ${Object.entries(SYSTEM_ACTIONS)
+          .map(
+            ([key, sys]) => `<button type="button" class="choice" data-system="${key}">
+              ${icon(sys.icon)}
+              <span><strong>${esc(t(sys.labelKey))}</strong><small>${esc(t(sys.descKey))}</small></span>
+            </button>`,
+          )
+          .join("")}
+      </div>`,
+      footer: `<button type="button" class="btn btn-secondary" data-close-dialog>${esc(t("common.cancel"))}</button>`,
+    });
+    modal.querySelector("[data-close-dialog]").addEventListener("click", closeDialog);
+    modal.querySelectorAll("[data-system]").forEach((btn) =>
+      btn.addEventListener("click", () => {
+        S.editor.actions.push({ kind: "system", action: btn.dataset.system });
+        S.editor.dirty = true;
+        closeDialog();
+        renderSteps();
+      }),
+    );
+  }
+
+  function focusRecordingSurface() {
+    // Mantém o foco fora de botões/inputs durante a gravação. A linha do
+    // tempo é focável (tabindex=-1) mas não é interativa, então teclas como
+    // Espaço/Enter não acionam nenhum controle da interface.
+    const timeline = document.getElementById("timeline");
+    if (timeline instanceof HTMLElement) {
+      timeline.focus({ preventScroll: true });
+    } else if (document.activeElement instanceof HTMLElement) {
+      document.activeElement.blur();
+    }
+  }
+
+  function renderRecordingBanner() {
+    const el = document.getElementById("recording-banner");
+    if (!el) return;
+    if (!S.editor?.recording) {
+      el.innerHTML = "";
+      return;
+    }
+    const countText = t("editor.captureCount.many", { count: 0 });
+    el.innerHTML = `<div class="recording-banner">${t("editor.recordingBanner", { count: countText })}</div>`;
+  }
+
+  function startRecordingPoll() {
+    clearInterval(recordingTimer);
+    recordingTimer = setInterval(async () => {
+      if (!S.editor?.recording) return;
+      try {
+        const status = await invoke("recording_status");
+        const el = document.getElementById("rec-count");
+        if (el) {
+          el.textContent = t(
+            status.count === 1 ? "editor.captureCount.one" : "editor.captureCount.many",
+            { count: status.count },
+          );
+        }
+        if (!status.active && S.editor.recording) {
+          await stopRecording();
+        }
+      } catch {
+        /* ignora falhas de polling */
+      }
+    }, 400);
+  }
+
+  async function startRecording() {
+    if (!S.editor || S.editor.recording) return;
+    try {
+      await api("start_recording");
+      S.editor.recording = true;
+      S.editor.capture = null;
+      // Remove o foco do botão que iniciou a gravação (que agora é "Parar"),
+      // para que Espaço/Enter não encerrem a captura sem querer.
+      focusRecordingSurface();
+      setTimeout(focusRecordingSurface, 0);
+      renderRecordingBanner();
+      const btn = document.getElementById("record-btn");
+      if (btn) {
+        btn.classList.add("recording");
+        btn.querySelector("span:last-child").textContent = t("editor.stop");
+      }
+      startRecordingPoll();
+      toast(t("editor.recordingStarted"));
+    } catch {
+      /* toast já exibido */
+    }
+  }
+
+  async function stopRecording(dropStopClick = false) {
+    if (!S.editor?.recording) return;
+    if (dropStopClick) {
+      // Give the webview mouse fallback time to deliver the final mouseup
+      // before the backend closes the recording.
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    try {
+      const actions = await api("stop_recording", { dropStopClick });
+      S.editor.recording = false;
+      clearInterval(recordingTimer);
+      recordingTimer = null;
+      if (actions.length) {
+        const editor = S.editor;
+        const incoming = editor.fixedDelay
+          ? actions.map((action) => {
+              if (action.kind !== "delay") return action;
+              const copy = { ...action, ms: editor.fixedDelayMs };
+              editor.fixedDelayOriginal.set(copy, editor.fixedDelayMs);
+              return copy;
+            })
+          : actions;
+        S.editor.actions.push(...incoming);
+        S.editor.dirty = true;
+      }
+      renderSteps();
+      renderRecordingBanner();
+      const btn = document.getElementById("record-btn");
+      if (btn) {
+        btn.classList.remove("recording");
+        btn.querySelector("span:last-child").textContent = t("editor.record");
+      }
+      toast(
+        actions.length
+          ? t(
+              actions.length === 1 ? "editor.actionsAdded.one" : "editor.actionsAdded.many",
+              { count: actions.length },
+            )
+          : t("editor.noActionsCaptured"),
+        actions.length ? "success" : "error",
+      );
+    } catch {
+      /* toast já exibido */
+    }
+  }
+
+  function resetEditor() {
+    const editor = S.editor;
+    if (!editor) return;
+    confirmAction({
+      title: t("editor.resetTitle"),
+      message: t("editor.resetMessage"),
+      confirmLabel: t("common.reset"),
+      onConfirm: async () => {
+        editor.name = editor.original.name;
+        editor.type = editor.original.type;
+        editor.actions = JSON.parse(JSON.stringify(editor.original.actions));
+        editor.dirty = false;
+        editor.capture = null;
+        editor.fixedDelay = false;
+        editor.fixedDelayMs = 1;
+        editor.fixedDelayOriginal = new Map();
+        renderEditor();
+        toast(t("editor.resetDone"));
+      },
+    });
+  }
+
+  function validateEditor() {
+    const editor = S.editor;
+    if (!editor.name.trim()) {
+      toast(t("editor.nameRequired"), "error");
+      document.getElementById("macro-name")?.focus();
+      return false;
+    }
+    if (!editor.actions.length && editor.type !== "autoClick") {
+      toast(t("editor.actionsRequired"), "error");
+      return false;
+    }
+    return true;
+  }
+
+  async function saveMacro() {
+    const editor = S.editor;
+    if (!editor || !validateEditor()) return;
+    if (editor.recording) {
+      toast(t("editor.stopBeforeSave"), "error");
+      return;
+    }
+    let actions = editor.actions;
+    if (editor.fixedDelay) {
+      const fixedMs = Math.max(1, Math.min(3_600_000, Number(editor.fixedDelayMs) || 1));
+      actions = actions.map((action) =>
+        action.kind === "delay" ? { ...action, ms: fixedMs } : action,
+      );
+      editor.actions = actions;
+      editor.fixedDelayMs = fixedMs;
+    }
+    try {
+      if (editor.id) {
+        await api("update_macro", {
+          id: editor.id,
+          name: editor.name.trim(),
+          macroType: editor.type,
+          actions,
+        });
+        toast(t("editor.updated", { name: editor.name.trim() }));
+      } else {
+        await api("create_macro", {
+          device: editor.device,
+          name: editor.name.trim(),
+          macroType: editor.type,
+          actions,
+        });
+        toast(t("editor.created", { name: editor.name.trim() }));
+      }
+      const device = editor.device;
+      S.feedback = t("editor.savedFeedback", { name: editor.name.trim() });
+      S.editor = null;
+      await loadState();
+      nav(`#/device/${device}`);
+    } catch {
+      /* toast já exibido */
+    }
+  }
+
+  async function leaveEditor() {
+    const editor = S.editor;
+    if (!editor) {
+      nav(`#/device/${S.device}`);
+      return;
+    }
+    if (editor.recording) {
+      try {
+        await api("stop_recording", { dropStopClick: false });
+      } catch {
+        /* ignora */
+      }
+      editor.recording = false;
+      clearInterval(recordingTimer);
+      recordingTimer = null;
+    }
+    const go = () => {
+      const device = editor.device;
+      S.editor = null;
+      nav(`#/device/${device}`);
+    };
+    if (editor.dirty) {
+      confirmAction({
+        title: t("editor.discardTitle"),
+        message: t("editor.discardMessage"),
+        confirmLabel: t("editor.discardConfirm"),
+        danger: true,
+        onConfirm: go,
+      });
+    } else {
+      go();
+    }
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* Router / lifecycle                                                 */
+  /* ------------------------------------------------------------------ */
+
+  function render() {
+    const hash = location.hash || "#/home";
+    if (hash.startsWith("#/device/")) {
+      const device = hash.endsWith("keyboard") ? "keyboard" : "mouse";
+      S.device = device;
+      renderDevice();
+      return;
+    }
+    if (hash.startsWith("#/editor")) {
+      const query = hash.split("?")[1] || "";
+      const params = new URLSearchParams(query);
+      if (S.device !== "keyboard" && S.device !== "mouse") S.device = "mouse";
+      ensureEditor(params);
+      if (S.device !== S.editor.device) S.device = S.editor.device;
+      renderEditor();
+      return;
+    }
+    renderHome();
+  }
+
+  document.addEventListener(
+    "mousedown",
+    (event) => {
+      // Durante a gravação, clicar em um botão não deve movê-lo para o foco:
+      // era isso que deixava o botão "Parar" selecionado e fazia a próxima
+      // tecla pressionada encerrar a gravação.
+      if (!S.editor?.recording) return;
+      if (event.target instanceof Element && event.target.closest("button")) {
+        event.preventDefault();
+      }
+    },
+    true,
+  );
+
+  document.addEventListener(
+    "click",
+    (event) => {
+      // The click that is being used to pick a new key/button must not also
+      // activate whatever element happens to be under the cursor.
+      if (Date.now() < S.suppressClickUntil) {
+        event.preventDefault();
+        event.stopPropagation();
+        event.stopImmediatePropagation();
+      }
+    },
+    true,
+  );
+
+  document.addEventListener("click", (event) => {
+    if (!event.target.closest(".menu-wrap")) {
+      document.querySelectorAll(".menu").forEach((menu) => {
+        menu.hidden = true;
+      });
+    }
+  });
+
+  document.addEventListener(
+    "keydown",
+    (event) => {
+      if (!S.editor?.capture) return;
+      event.preventDefault();
+      event.stopPropagation();
+      event.stopImmediatePropagation();
+      if (event.repeat) return;
+      if (event.key === "Escape") {
+        S.editor.capture = null;
+        renderSteps();
+        toast(t("editor.captureCanceled"), "error");
+        return;
+      }
+      const id = event.code || (event.keyCode ? `vk${event.keyCode}` : "");
+      if (!id) return;
+      applyCapturedInput(id, keyLabel(id), false);
+    },
+    true,
+  );
+
+  document.addEventListener(
+    "mousedown",
+    (event) => {
+      if (!S.editor?.capture) return;
+      const id = MOUSE_EVENT_BUTTONS[event.button];
+      if (!id) return;
+      event.preventDefault();
+      event.stopPropagation();
+      event.stopImmediatePropagation();
+      S.suppressClickUntil = Date.now() + 400;
+      applyCapturedInput(id, mouseKeyLabel(id), true);
+    },
+    true,
+  );
+
+  document.addEventListener(
+    "mousedown",
+    (event) => {
+      if (!S.editor?.recording) return;
+      const id = MOUSE_EVENT_BUTTONS[event.button];
+      if (!id) return;
+      invoke("record_ui_mouse", { button: id, down: true }).catch(() => {});
+    },
+    true,
+  );
+
+  document.addEventListener(
+    "mouseup",
+    (event) => {
+      if (!S.editor?.recording) return;
+      const id = MOUSE_EVENT_BUTTONS[event.button];
+      if (!id) return;
+      invoke("record_ui_mouse", { button: id, down: false }).catch(() => {});
+    },
+    true,
+  );
+
+  document.addEventListener(
+    "keydown",
+    (event) => {
+      if (!S.editor?.recording) return;
+      if (event.key === "F9") {
+        event.preventDefault();
+        stopRecording();
+        return;
+      }
+      // Fallback de captura via webview. O hook global normalmente registra
+      // a tecla, mas o WebView2 pode instalar um hook próprio que consome o
+      // evento quando o Macrit está em primeiro plano. O backend deduplica
+      // down/up iguais, então os dois caminhos podem coexistir.
+      if (!event.code) return;
+      invoke("record_ui_key", { id: event.code, down: true }).catch(() => {});
+    },
+    true,
+  );
+
+  document.addEventListener(
+    "keyup",
+    (event) => {
+      if (!S.editor?.recording || !event.code) return;
+      invoke("record_ui_key", { id: event.code, down: false }).catch(() => {});
+    },
+    true,
+  );
+
+  document.addEventListener(
+    "keydown",
+    (event) => {
+      // Durante a gravação, as teclas servem para montar a macro. Consome
+      // todas elas para não acionar botões, menus, campos de texto ou
+      // navegação por foco. A captura em si é feita pelo listener acima.
+      if (!S.editor?.recording) return;
+      event.preventDefault();
+      event.stopPropagation();
+    },
+    true,
+  );
+
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && modalRoot.childElementCount) {
+      closeDialog();
+    }
+    if (event.key === "Escape") {
+      document.querySelectorAll(".menu").forEach((menu) => {
+        menu.hidden = true;
+      });
+    }
+  });
+
+  window.addEventListener("hashchange", () => {
+    if (!location.hash.startsWith("#/editor")) {
+      if (S.editor?.recording) {
+        invoke("stop_recording", { dropStopClick: false }).catch(() => {});
+        S.editor.recording = false;
+        clearInterval(recordingTimer);
+        recordingTimer = null;
+      }
+      S.editor = null;
+    }
+    render();
+  });
+
+  (async () => {
+    try {
+      await loadState();
+      if (!location.hash) location.hash = "#/home";
+      render();
+    } catch (error) {
+      app.innerHTML = `<div style="padding:40px;font-family:sans-serif;color:var(--on-surface)">
+        <h1>Macrit</h1><p>${esc(t("app.loadError", { error }))}</p></div>`;
+    }
+  })();
+})();

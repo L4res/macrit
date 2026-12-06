@@ -1,0 +1,235 @@
+use serde::{Deserialize, Serialize};
+
+pub const DEFAULT_PROFILE_ID: &str = "default";
+pub const APP_DATA_VERSION: u32 = 2;
+pub const DEFAULT_KEYBOARD_SIZE: &str = "100";
+pub const DEFAULT_KEYBOARD_LAYOUT: &str = "abnt2";
+
+pub fn normalize_keyboard_size(value: &str) -> String {
+    match value {
+        "100" | "80" | "60" => value.to_string(),
+        _ => DEFAULT_KEYBOARD_SIZE.to_string(),
+    }
+}
+
+pub fn normalize_keyboard_layout(value: &str) -> String {
+    match value {
+        "abnt2" | "usQwerty" | "latinAmericanQwerty" => value.to_string(),
+        _ => DEFAULT_KEYBOARD_LAYOUT.to_string(),
+    }
+}
+
+fn default_keyboard_size() -> String {
+    DEFAULT_KEYBOARD_SIZE.to_string()
+}
+
+fn default_keyboard_layout() -> String {
+    DEFAULT_KEYBOARD_LAYOUT.to_string()
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum Device {
+    Keyboard,
+    Mouse,
+}
+
+impl Device {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Device::Keyboard => "keyboard",
+            Device::Mouse => "mouse",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum MacroType {
+    Once,
+    WhilePressed,
+    Toggle,
+    AutoClick,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum SystemAction {
+    Lock,
+    Shutdown,
+    Restart,
+    Suspend,
+    TaskManager,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum Action {
+    Key {
+        id: String,
+        label: String,
+        down: bool,
+    },
+    Mouse {
+        button: String,
+        label: String,
+        down: bool,
+    },
+    Delay {
+        ms: u64,
+    },
+    Launch {
+        path: String,
+    },
+    System {
+        action: SystemAction,
+    },
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Profile {
+    pub id: String,
+    pub name: String,
+    pub is_default: bool,
+    #[serde(default = "default_keyboard_size")]
+    pub keyboard_size: String,
+    #[serde(default = "default_keyboard_layout")]
+    pub keyboard_layout: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Macro {
+    pub id: String,
+    pub profile_id: String,
+    pub device: Device,
+    pub name: String,
+    pub macro_type: MacroType,
+    pub actions: Vec<Action>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Binding {
+    pub profile_id: String,
+    pub device: Device,
+    pub button_id: String,
+    #[serde(default)]
+    pub macro_id: Option<String>,
+    #[serde(default)]
+    pub disabled: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AppData {
+    pub version: u32,
+    pub profiles: Vec<Profile>,
+    pub active_profile_id: String,
+    pub macros: Vec<Macro>,
+    pub bindings: Vec<Binding>,
+}
+
+impl Default for AppData {
+    fn default() -> Self {
+        Self {
+            version: APP_DATA_VERSION,
+            profiles: vec![Profile {
+                id: DEFAULT_PROFILE_ID.to_string(),
+                name: "Default".to_string(),
+                is_default: true,
+                keyboard_size: default_keyboard_size(),
+                keyboard_layout: default_keyboard_layout(),
+            }],
+            active_profile_id: DEFAULT_PROFILE_ID.to_string(),
+            macros: Vec::new(),
+            bindings: Vec::new(),
+        }
+    }
+}
+
+impl AppData {
+    pub fn normalize(&mut self) {
+        if self.version < APP_DATA_VERSION {
+            self.version = APP_DATA_VERSION;
+        }
+        if !self.profiles.iter().any(|p| p.is_default) {
+            self.profiles.insert(
+                0,
+                Profile {
+                    id: DEFAULT_PROFILE_ID.to_string(),
+                    name: "Default".to_string(),
+                    is_default: true,
+                    keyboard_size: default_keyboard_size(),
+                    keyboard_layout: default_keyboard_layout(),
+                },
+            );
+        }
+        for profile in &mut self.profiles {
+            profile.keyboard_size = normalize_keyboard_size(&profile.keyboard_size);
+            profile.keyboard_layout = normalize_keyboard_layout(&profile.keyboard_layout);
+        }
+        if !self.profiles.iter().any(|p| p.id == self.active_profile_id) {
+            self.active_profile_id = DEFAULT_PROFILE_ID.to_string();
+        }
+        let profile_ids: Vec<String> = self.profiles.iter().map(|p| p.id.clone()).collect();
+        self.macros.retain(|m| profile_ids.contains(&m.profile_id));
+        let macro_ids: Vec<String> = self.macros.iter().map(|m| m.id.clone()).collect();
+        self.bindings.retain(|b| {
+            !(b.device == Device::Mouse && b.button_id == "M1")
+                && profile_ids.contains(&b.profile_id)
+                && b.macro_id
+                    .as_ref()
+                    .map(|id| macro_ids.contains(id))
+                    .unwrap_or(true)
+        });
+    }
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PublicState {
+    pub profiles: Vec<Profile>,
+    pub active_profile_id: String,
+    pub macros: Vec<Macro>,
+    pub bindings: Vec<Binding>,
+    pub engine_paused: bool,
+    pub recording: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RecordingStatus {
+    pub active: bool,
+    pub count: usize,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn normalizes_keyboard_options() {
+        assert_eq!(normalize_keyboard_size("80"), "80");
+        assert_eq!(normalize_keyboard_size("invalid"), "100");
+        assert_eq!(normalize_keyboard_layout("usQwerty"), "usQwerty");
+        assert_eq!(normalize_keyboard_layout("invalid"), "abnt2");
+    }
+
+    #[test]
+    fn migrates_profiles_without_keyboard_fields() {
+        let raw = r#"{
+            "version": 1,
+            "profiles": [{"id":"default","name":"Default","isDefault":true}],
+            "activeProfileId": "default",
+            "macros": [],
+            "bindings": []
+        }"#;
+        let mut data: AppData = serde_json::from_str(raw).unwrap();
+        data.normalize();
+        assert_eq!(data.version, APP_DATA_VERSION);
+        assert_eq!(data.profiles[0].keyboard_size, "100");
+        assert_eq!(data.profiles[0].keyboard_layout, "abnt2");
+    }
+}

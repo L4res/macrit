@@ -1,0 +1,180 @@
+# Macrit — Arquitetura atual e arquitetura-alvo
+
+## 1. Visão do produto
+
+Macrit é um aplicativo desktop para criar, gravar, organizar e executar macros associadas a teclas do teclado e botões do mouse. O projeto combina frontend Tauri, backend Rust e persistência local JSON.
+
+A evolução aprovada nesta etapa é adicionar reconhecimento de teclados USB com detecção automática e possibilidade de correção manual, sem quebrar o motor atual de macros.
+
+## 2. Estrutura verificada do repositório
+
+```text
+Macrit/
+├── AGENTS.md
+├── Cargo.toml
+├── Cargo.lock
+├── build.rs
+├── tauri.conf.json
+├── frontend/
+│   ├── index.html
+│   ├── app.js
+│   ├── styles.css
+│   └── fonts/
+└── src/
+    ├── lib.rs
+    ├── main.rs
+    ├── engine.rs
+    ├── keys.rs
+    ├── model.rs
+    └── store.rs
+```
+
+### Frontend
+
+- HTML/CSS/JavaScript vanilla, sem framework de componentes identificado.
+- `index.html` monta `#app`, `#modal-root` e `#toast-root`.
+- `app.js` é executado em uma IIFE e utiliza `window.__TAURI__.core.invoke`.
+- A interface possui seleção de perfil, seleção de teclado/mouse, configuração de teclas/botões, listagem e edição de macros, gravação e controles do motor.
+- Navegação principal observada: `#/device/keyboard` e `#/device/mouse`.
+- `styles.css` contém o tema visual e referências a fontes locais.
+
+### Backend
+
+- `src/lib.rs`: comandos Tauri, estado compartilhado e coordenação.
+- `src/engine.rs`: hooks globais de teclado/mouse do Windows, gravação, execução e injeção de eventos.
+- `src/keys.rs`: conversão entre IDs amigáveis e Windows Virtual-Key, além de rótulos.
+- `src/model.rs`: estruturas serializáveis de perfis, macros, bindings, ações e estado.
+- `src/store.rs`: carregamento e salvamento local de JSON.
+
+## 3. Contrato frontend ↔ backend
+
+Comandos invocados no frontend:
+- `get_state`
+- `set_engine_paused`
+- `create_profile`
+- `update_profile_keyboard`
+- `select_profile`
+- `create_macro`
+- `update_macro`
+- `delete_macro`
+- `set_binding`
+- `reset_binding`
+- `disable_binding`
+- `start_recording`
+- `stop_recording`
+- `recording_status`
+- `record_ui_key`
+- `record_ui_mouse`
+- `pick_executable`
+- `open_data_folder`
+
+Ao modificar qualquer comando, conferir o uso em `frontend/app.js`, assinatura e registro em `src/lib.rs`, tipos em `src/model.rs` e serialização Serde. O frontend espera nomes camelCase nos campos serializados.
+
+## 4. Modelo de domínio atual
+
+- `Device`: `Keyboard` ou `Mouse`.
+- `MacroType`: `Once`, `WhilePressed`, `Toggle`, `AutoClick`.
+- `SystemAction`: `Lock`, `Shutdown`, `Restart`, `Suspend`, `TaskManager`.
+- `Action`: `Key`, `Mouse`, `Delay`, `Launch`, `System`.
+- `Profile`: `id`, `name`, `is_default`, `keyboard_size`, `keyboard_layout`.
+- `Macro`: `id`, `profile_id`, `device`, `name`, `macro_type`, `actions`.
+- `Binding`: `profile_id`, `device`, `button_id`, `macro_id`, `disabled`.
+- `AppData`: `version`, `profiles`, `active_profile_id`, `macros`, `bindings`.
+
+`keyboard_size` aceita `100`, `80` ou `60`; `keyboard_layout` aceita `abnt2`, `usQwerty` ou `latinAmericanQwerty`. Perfis antigos recebem `100`/`abnt2` via `serde(default)` e normalização.
+
+Persistência atual: `%APPDATA%/Macrit/macrit.json` no Windows, com `AppData.version = 2`.
+
+**Limitação importante:** o modelo atual associa macros ao tipo genérico de dispositivo e ao ID de botão/tecla, não a um teclado USB individual. Não mudar essa semântica silenciosamente.
+
+## 5. Limites técnicos atuais
+
+- O motor usa APIs Windows e hooks globais de baixo nível.
+- `keys.rs` converte IDs para Virtual-Key do Windows.
+- Não existe descoberta USB/HID nesta versão recebida.
+- Não existe parser de descritores HID.
+- Não existe catálogo de VID/PID, fabricante/modelo ou geometrias.
+- Não existe base universal de layouts.
+- Não existe reconhecimento de ANSI/ISO/JIS ou layouts lógicos por dispositivo.
+- Não declarar suporte Linux/macOS funcional com a implementação atual.
+
+## 6. Arquitetura-alvo
+
+Manter o motor de macros e introduzir camadas separadas:
+
+```text
+Frontend (Tauri WebView)
+  ├── telas atuais de macros/perfis
+  └── futura tela de dispositivos e layout
+          │ invoke/events
+          ▼
+Tauri Application Layer
+  ├── comandos de perfil/macro existentes
+  ├── comandos de descoberta USB
+  └── comandos de reconhecimento/configuração
+          │
+          ├──────── Macro Engine (preservar)
+          │
+          ├──────── Input Abstraction
+          │            ├── eventos normalizados
+          │            ├── IDs internos estáveis
+          │            └── adaptador de eventos da plataforma
+          │
+          ├──────── USB/HID
+          │            ├── enumeração
+          │            ├── interfaces HID
+          │            ├── descritores e report descriptors
+          │            └── fingerprint
+          │
+          ├──────── Recognition Engine
+          │            ├── evidências
+          │            ├── candidatos
+          │            ├── nível/estado de confiança
+          │            └── correção manual
+          │
+          └──────── Keyboard Database
+                       ├── padrões físicos
+                       ├── geometrias
+                       ├── layouts lógicos
+                       ├── HID usages
+                       └── proveniência/licenças
+```
+
+## 7. Fronteiras de domínio
+
+### Dispositivo USB
+Identidade e propriedades informadas pelo dispositivo/host: VID, PID, revisão, fabricante, produto, interfaces e caminhos de instância.
+
+### Interface HID
+Uma unidade funcional de um dispositivo composto. Um teclado pode expor várias interfaces, por exemplo teclado, consumer control ou interfaces proprietárias.
+
+### Identidade de tecla
+Representação estável da função/posição, independente do caractere mostrado.
+
+### Layout físico
+Geometria e disposição das teclas. Exemplos: ANSI, ISO, JIS e variantes.
+
+### Layout lógico
+Relação entre posições/códigos de tecla, modificadores, caracteres e regras de composição. Exemplos: pt-BR, en-US, en-GB, de-DE.
+
+### Evento de entrada
+Evento recebido pelo sistema operacional ou por uma interface HID. Não assumir que HID Usage, scan code, Virtual-Key e caractere são intercambiáveis.
+
+## 8. Estratégia de compatibilidade
+
+Criar uma camada de adaptação entre o evento nativo atual e o modelo interno. Manter IDs atuais usados em macros persistidas, sempre que possível. Qualquer mudança no esquema de `macrit.json` exige migração explícita e testes de leitura de dados versão 1.
+
+A base de layouts deve ser versionada separadamente dos dados do usuário e atualizável sem reinstalar o aplicativo.
+
+## 9. Diretriz de interface futura
+
+A futura tela de dispositivos deve distinguir:
+- dispositivos USB detectados;
+- fabricante/modelo (quando conhecido);
+- interfaces;
+- padrão físico detectado ou desconhecido;
+- layout lógico ativo ou desconhecido;
+- evidências e incerteza;
+- correção manual independente para padrão físico e layout lógico.
+
+Não afirmar que o sistema identificou o padrão físico só porque identificou VID/PID.

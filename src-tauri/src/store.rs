@@ -1,0 +1,38 @@
+use crate::model::AppData;
+use std::fs;
+use std::path::{Path, PathBuf};
+
+pub fn data_dir() -> PathBuf {
+    if let Ok(appdata) = std::env::var("APPDATA") {
+        return PathBuf::from(appdata).join("Macrit");
+    }
+    PathBuf::from(".").join("MacritData")
+}
+
+pub fn data_file() -> PathBuf {
+    data_dir().join("macrit.json")
+}
+
+pub fn load() -> AppData {
+    let path = data_file();
+    let mut data = fs::read_to_string(&path)
+        .ok()
+        .and_then(|raw| serde_json::from_str::<AppData>(&raw).ok())
+        .unwrap_or_default();
+    data.normalize();
+    data
+}
+
+pub fn save(data: &AppData) -> Result<(), String> {
+    let path = data_file();
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).map_err(|e| format!("Não foi possível criar a pasta de dados: {e}"))?;
+    }
+    let json = serde_json::to_string_pretty(data).map_err(|e| format!("Erro ao serializar dados: {e}"))?;
+    let tmp = path.with_extension("json.tmp");
+    fs::write(&tmp, json).map_err(|e| format!("Erro ao salvar dados: {e}"))?;
+    if Path::new(&path).exists() {
+        let _ = fs::remove_file(&path);
+    }
+    fs::rename(&tmp, &path).map_err(|e| format!("Erro ao salvar dados: {e}"))
+}

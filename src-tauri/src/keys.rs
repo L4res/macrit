@@ -1,0 +1,234 @@
+//! Maps between friendly button ids used by the UI and Windows virtual keys.
+
+pub fn vk_from_id(id: &str) -> Option<u16> {
+    if let Some(rest) = id.strip_prefix("vk") {
+        return rest.parse::<u16>().ok();
+    }
+    if let Some(rest) = id.strip_prefix('F') {
+        if let Ok(n) = rest.parse::<u16>() {
+            if (1..=24).contains(&n) {
+                return Some(0x6F + n);
+            }
+        }
+        return None;
+    }
+    if let Some(ch) = id.strip_prefix("Key") {
+        let mut chars = ch.chars();
+        if let (Some(c), None) = (chars.next(), chars.next()) {
+            if c.is_ascii_alphabetic() {
+                return Some(c.to_ascii_uppercase() as u16);
+            }
+        }
+        return None;
+    }
+    if let Some(d) = id.strip_prefix("Digit") {
+        if d.len() == 1 {
+            if let Some(c) = d.chars().next() {
+                if c.is_ascii_digit() {
+                    return Some(0x30 + (c as u16 - '0' as u16));
+                }
+            }
+        }
+        return None;
+    }
+    if let Some(n) = id.strip_prefix("Numpad") {
+        return match n {
+            "0" => Some(0x60),
+            "1" => Some(0x61),
+            "2" => Some(0x62),
+            "3" => Some(0x63),
+            "4" => Some(0x64),
+            "5" => Some(0x65),
+            "6" => Some(0x66),
+            "7" => Some(0x67),
+            "8" => Some(0x68),
+            "9" => Some(0x69),
+            "Add" => Some(0x6B),
+            "Subtract" => Some(0x6D),
+            "Multiply" => Some(0x6A),
+            "Divide" => Some(0x6F),
+            "Decimal" => Some(0x6E),
+            "Enter" => Some(0x0D),
+            _ => None,
+        };
+    }
+    let vk = match id {
+        "Escape" => 0x1B,
+        "Tab" => 0x09,
+        "CapsLock" => 0x14,
+        "ShiftLeft" => 0xA0,
+        "ShiftRight" => 0xA1,
+        "ControlLeft" => 0xA2,
+        "ControlRight" => 0xA3,
+        "AltLeft" => 0xA4,
+        "AltRight" => 0xA5,
+        "Space" => 0x20,
+        "Enter" => 0x0D,
+        "Backspace" => 0x08,
+        "Delete" => 0x2E,
+        "Insert" => 0x2D,
+        "Home" => 0x24,
+        "End" => 0x23,
+        "PageUp" => 0x21,
+        "PageDown" => 0x22,
+        "ArrowUp" => 0x26,
+        "ArrowDown" => 0x28,
+        "ArrowLeft" => 0x25,
+        "ArrowRight" => 0x27,
+        "Backquote" => 0xC0,
+        "Minus" => 0xBD,
+        "Equal" => 0xBB,
+        "BracketLeft" => 0xDB,
+        "BracketRight" => 0xDD,
+        "Backslash" => 0xDC,
+        "Semicolon" => 0xBA,
+        "Quote" => 0xDE,
+        "Comma" => 0xBC,
+        "Period" => 0xBE,
+        "Slash" => 0xBF,
+        "PrintScreen" => 0x2C,
+        "ScrollLock" => 0x91,
+        "Pause" => 0x13,
+        "NumLock" => 0x90,
+        "MetaLeft" => 0x5B,
+        "MetaRight" => 0x5C,
+        "ContextMenu" => 0x5D,
+        _ => return None,
+    };
+    Some(vk)
+}
+
+pub fn id_from_vk(vk: u16) -> String {
+    match vk {
+        0x41..=0x5A => format!("Key{}", (b'A' + (vk - 0x41) as u8) as char),
+        0x30..=0x39 => format!("Digit{}", (b'0' + (vk - 0x30) as u8) as char),
+        0x60..=0x69 => format!("Numpad{}", vk - 0x60),
+        0x1B => "Escape".into(),
+        0x09 => "Tab".into(),
+        0x14 => "CapsLock".into(),
+        0xA0 => "ShiftLeft".into(),
+        0xA1 => "ShiftRight".into(),
+        0xA2 => "ControlLeft".into(),
+        0xA3 => "ControlRight".into(),
+        0xA4 => "AltLeft".into(),
+        0xA5 => "AltRight".into(),
+        0x20 => "Space".into(),
+        0x0D => "Enter".into(),
+        0x08 => "Backspace".into(),
+        0x2E => "Delete".into(),
+        0x2D => "Insert".into(),
+        0x24 => "Home".into(),
+        0x23 => "End".into(),
+        0x21 => "PageUp".into(),
+        0x22 => "PageDown".into(),
+        0x26 => "ArrowUp".into(),
+        0x28 => "ArrowDown".into(),
+        0x25 => "ArrowLeft".into(),
+        0x27 => "ArrowRight".into(),
+        0xC0 => "Backquote".into(),
+        0xBD => "Minus".into(),
+        0xBB => "Equal".into(),
+        0xDB => "BracketLeft".into(),
+        0xDD => "BracketRight".into(),
+        0xDC => "Backslash".into(),
+        0xBA => "Semicolon".into(),
+        0xDE => "Quote".into(),
+        0xBC => "Comma".into(),
+        0xBE => "Period".into(),
+        0xBF => "Slash".into(),
+        0x2C => "PrintScreen".into(),
+        0x91 => "ScrollLock".into(),
+        0x13 => "Pause".into(),
+        0x90 => "NumLock".into(),
+        0x5B => "MetaLeft".into(),
+        0x5C => "MetaRight".into(),
+        0x5D => "ContextMenu".into(),
+        0x6B => "NumpadAdd".into(),
+        0x6D => "NumpadSubtract".into(),
+        0x6A => "NumpadMultiply".into(),
+        0x6F => "NumpadDivide".into(),
+        0x6E => "NumpadDecimal".into(),
+        0x70..=0x87 => format!("F{}", vk - 0x6F),
+        _ => format!("vk{}", vk),
+    }
+}
+
+pub fn label_for_id(id: &str) -> String {
+    if let Some(label) = match id {
+        "Escape" => Some("Esc"),
+        "Tab" => Some("Tab"),
+        "CapsLock" => Some("Caps"),
+        "ShiftLeft" | "ShiftRight" => Some("Shift"),
+        "ControlLeft" | "ControlRight" => Some("Ctrl"),
+        "AltLeft" | "AltRight" => Some("Alt"),
+        "Space" => Some("Espaço"),
+        "Enter" => Some("Enter"),
+        "Backspace" => Some("Backspace"),
+        "Delete" => Some("Del"),
+        "Insert" => Some("Insert"),
+        "Home" => Some("Home"),
+        "End" => Some("End"),
+        "PageUp" => Some("PgUp"),
+        "PageDown" => Some("PgDn"),
+        "ArrowUp" => Some("↑"),
+        "ArrowDown" => Some("↓"),
+        "ArrowLeft" => Some("←"),
+        "ArrowRight" => Some("→"),
+        "Backquote" => Some("`"),
+        "Minus" => Some("-"),
+        "Equal" => Some("="),
+        "BracketLeft" => Some("["),
+        "BracketRight" => Some("]"),
+        "Backslash" => Some("\\"),
+        "Semicolon" => Some(";"),
+        "Quote" => Some("'"),
+        "Comma" => Some(","),
+        "Period" => Some("."),
+        "Slash" => Some("/"),
+        "PrintScreen" => Some("PrtSc"),
+        "ScrollLock" => Some("Scroll"),
+        "Pause" => Some("Pause"),
+        "NumLock" => Some("Num"),
+        "MetaLeft" => Some("Win"),
+        "MetaRight" => Some("Win"),
+        "ContextMenu" => Some("Menu"),
+        "NumpadAdd" => Some("Num +"),
+        "NumpadSubtract" => Some("Num -"),
+        "NumpadMultiply" => Some("Num *"),
+        "NumpadDivide" => Some("Num /"),
+        "NumpadDecimal" => Some("Num ."),
+        _ => None,
+    } {
+        return label.to_string();
+    }
+    if let Some(rest) = id.strip_prefix("Key") {
+        return rest.to_string();
+    }
+    if let Some(rest) = id.strip_prefix("Digit") {
+        return rest.to_string();
+    }
+    if let Some(rest) = id.strip_prefix("Numpad") {
+        return format!("Num {}", rest);
+    }
+    if let Some(rest) = id.strip_prefix("vk") {
+        return format!("VK {}", rest);
+    }
+    id.to_string()
+}
+
+pub fn mouse_label(button: &str) -> String {
+    match button {
+        "M1" => "Clique primário".into(),
+        "M2" => "Clique secundário".into(),
+        "M3" => "Clique do meio".into(),
+        "M4" => "Retroceder".into(),
+        "M5" => "Avançar".into(),
+        "ScrollUp" => "Scroll ↑".into(),
+        "ScrollDown" => "Scroll ↓".into(),
+        _ => button.to_string(),
+    }
+}
+
+pub fn is_mouse_button(id: &str) -> bool {
+    matches!(id, "M1" | "M2" | "M3" | "M4" | "M5")
+}

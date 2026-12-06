@@ -1,0 +1,380 @@
+mod engine;
+mod keys;
+mod model;
+mod store;
+
+use engine::Engine;
+use model::{
+    normalize_keyboard_layout, normalize_keyboard_size, Action, AppData, Binding, Device, Macro,
+    MacroType, Profile, PublicState, RecordingStatus, DEFAULT_KEYBOARD_LAYOUT,
+    DEFAULT_KEYBOARD_SIZE,
+};
+use std::sync::{Arc, Mutex};
+use tauri::Manager;
+
+pub struct AppState {
+    data: Arc<Mutex<AppData>>,
+    engine: Engine,
+}
+
+fn snapshot(state: &AppState) -> PublicState {
+    let data = state.data.lock().unwrap();
+    let active = data.active_profile_id.clone();
+    PublicState {
+        profiles: data.profiles.clone(),
+        active_profile_id: active.clone(),
+        macros: data
+            .macros
+            .iter()
+            .filter(|m| m.profile_id == active)
+            .cloned()
+            .collect(),
+        bindings: data
+            .bindings
+            .iter()
+            .filter(|b| b.profile_id == active)
+            .cloned()
+            .collect(),
+        engine_paused: state.engine.is_paused(),
+        recording: state.engine.recording_status().0,
+    }
+}
+
+fn save_locked(data: &AppData) -> Result<(), String> {
+    store::save(data)
+}
+
+#[tauri::command]
+fn get_state(state: tauri::State<'_, AppState>) -> PublicState {
+    snapshot(&state)
+}
+
+#[tauri::command]
+fn set_engine_paused(state: tauri::State<'_, AppState>, paused: bool) -> PublicState {
+    state.engine.set_paused(paused);
+    snapshot(&state)
+}
+
+#[tauri::command]
+fn create_profile(
+    state: tauri::State<'_, AppState>,
+    name: String,
+    keyboard_size: Option<String>,
+    keyboard_layout: Option<String>,
+) -> Result<Profile, String> {
+    let name = name.trim().to_string();
+    if name.is_empty() {
+        return Err("Informe um nome para o perfil.".into());
+    }
+    if name.chars().count() > 40 {
+        return Err("O nome do perfil deve ter no máximo 40 caracteres.".into());
+    }
+    let keyboard_size = normalize_keyboard_size(
+        keyboard_size
+            .as_deref()
+            .unwrap_or(DEFAULT_KEYBOARD_SIZE),
+    );
+    let keyboard_layout = normalize_keyboard_layout(
+        keyboard_layout
+            .as_deref()
+            .unwrap_or(DEFAULT_KEYBOARD_LAYOUT),
+    );
+    let mut data = state.data.lock().unwrap();
+    if data
+        .profiles
+        .iter()
+        .any(|p| p.name.eq_ignore_ascii_case(&name))
+    {
+        return Err("Já existe um perfil com esse nome.".into());
+    }
+    let profile = Profile {
+        id: uuid::Uuid::new_v4().to_string(),
+        name,
+        is_default: false,
+        keyboard_size,
+        keyboard_layout,
+    };
+    data.profiles.push(profile.clone());
+    data.active_profile_id = profile.id.clone();
+    save_locked(&data)?;
+    state.engine.stop_all();
+    Ok(profile)
+}
+
+#[tauri::command]
+fn update_profile_keyboard(
+    state: tauri::State<'_, AppState>,
+    keyboard_size: String,
+    keyboard_layout: String,
+) -> Result<PublicState, String> {
+    let keyboard_size = normalize_keyboard_size(&keyboard_size);
+    let keyboard_layout = normalize_keyboard_layout(&keyboard_layout);
+    let mut data = state.data.lock().unwrap();
+    let active = data.active_profile_id.clone();
+    let Some(profile) = data.profiles.iter_mut().find(|p| p.id == active) else {
+        return Err("Perfil ativo não encontrado.".into());
+    };
+    profile.keyboard_size = keyboard_size;
+    profile.keyboard_layout = keyboard_layout;
+    save_locked(&data)?;
+    drop(data);
+    Ok(snapshot(&state))
+}
+
+#[tauri::command]
+fn select_profile(state: tauri::State<'_, AppState>, profile_id: String) -> Result<PublicState, String> {
+    let mut data = state.data.lock().unwrap();
+    if !data.profiles.iter().any(|p| p.id == profile_id) {
+        return Err("Perfil não encontrado.".into());
+    }
+    data.active_profile_id = profile_id;
+    save_locked(&data)?;
+    drop(data);
+    state.engine.stop_all();
+    Ok(snapshot(&state))
+}
+
+#[tauri::command]
+fn create_macro(
+    state: tauri::State<'_, AppState>,
+    device: Device,
+    name: String,
+    macro_type: MacroType,
+    actions: Vec<Action>,
+) -> Result<Macro, String> {
+    let name = name.trim().to_string();
+    if name.is_empty() {
+        return Err("Informe um nome para a macro.".into());
+    }
+    if name.chars().count() > 60 {
+        return Err("O nome da macro deve ter no máximo 60 caracteres.".into());
+    }
+    let mut data = state.data.lock().unwrap();
+    let mac = Macro {
+        id: uuid::Uuid::new_v4().to_string(),
+        profile_id: data.active_profile_id.clone(),
+        device,
+        name,
+        macro_type,
+        actions,
+    };
+    data.macros.push(mac.clone());
+    save_locked(&data)?;
+    Ok(mac)
+}
+
+#[tauri::command]
+fn update_macro(
+    state: tauri::State<'_, AppState>,
+    id: String,
+    name: String,
+    macro_type: MacroType,
+    actions: Vec<Action>,
+) -> Result<Macro, String> {
+    let name = name.trim().to_string();
+    if name.is_empty() {
+        return Err("Informe um nome para a macro.".into());
+    }
+    if name.chars().count() > 60 {
+        return Err("O nome da macro deve ter no máximo 60 caracteres.".into());
+    }
+    let mut data = state.data.lock().unwrap();
+    let Some(mac) = data.macros.iter_mut().find(|m| m.id == id) else {
+        return Err("Macro não encontrada.".into());
+    };
+    mac.name = name;
+    mac.macro_type = macro_type;
+    mac.actions = actions;
+    let updated = mac.clone();
+    save_locked(&data)?;
+    drop(data);
+    state.engine.stop_all();
+    Ok(updated)
+}
+
+#[tauri::command]
+fn delete_macro(state: tauri::State<'_, AppState>, id: String) -> Result<(), String> {
+    let mut data = state.data.lock().unwrap();
+    data.macros.retain(|m| m.id != id);
+    data.bindings
+        .retain(|b| b.macro_id.as_deref() != Some(id.as_str()));
+    save_locked(&data)?;
+    drop(data);
+    state.engine.stop_all();
+    Ok(())
+}
+
+fn upsert_binding(data: &mut AppData, device: Device, button_id: String, macro_id: Option<String>, disabled: bool) {
+    let profile_id = data.active_profile_id.clone();
+    if let Some(existing) = data.bindings.iter_mut().find(|b| {
+        b.profile_id == profile_id && b.device == device && b.button_id == button_id
+    }) {
+        existing.macro_id = macro_id;
+        existing.disabled = disabled;
+        return;
+    }
+    data.bindings.push(Binding {
+        profile_id,
+        device,
+        button_id,
+        macro_id,
+        disabled,
+    });
+}
+
+#[tauri::command]
+fn set_binding(
+    state: tauri::State<'_, AppState>,
+    device: Device,
+    button_id: String,
+    macro_id: String,
+) -> Result<(), String> {
+    if device == Device::Mouse && button_id == "M1" {
+        return Err("O clique primário (M1) não pode receber macros.".into());
+    }
+    let mut data = state.data.lock().unwrap();
+    let profile_id = data.active_profile_id.clone();
+    let valid = data.macros.iter().any(|m| {
+        m.id == macro_id && m.profile_id == profile_id && m.device == device
+    });
+    if !valid {
+        return Err("A macro não pertence ao perfil ou dispositivo atual.".into());
+    }
+    upsert_binding(&mut data, device, button_id, Some(macro_id), false);
+    save_locked(&data)?;
+    drop(data);
+    state.engine.stop_all();
+    Ok(())
+}
+
+#[tauri::command]
+fn reset_binding(
+    state: tauri::State<'_, AppState>,
+    device: Device,
+    button_id: String,
+) -> Result<(), String> {
+    let mut data = state.data.lock().unwrap();
+    let profile_id = data.active_profile_id.clone();
+    data.bindings.retain(|b| {
+        !(b.profile_id == profile_id && b.device == device && b.button_id == button_id)
+    });
+    save_locked(&data)?;
+    drop(data);
+    state.engine.stop_all();
+    Ok(())
+}
+
+#[tauri::command]
+fn disable_binding(
+    state: tauri::State<'_, AppState>,
+    device: Device,
+    button_id: String,
+) -> Result<(), String> {
+    if device == Device::Mouse && button_id == "M1" {
+        return Err("O clique primário (M1) não pode ser desativado.".into());
+    }
+    let mut data = state.data.lock().unwrap();
+    upsert_binding(&mut data, device, button_id, None, true);
+    save_locked(&data)?;
+    drop(data);
+    state.engine.stop_all();
+    Ok(())
+}
+
+#[tauri::command]
+fn start_recording(state: tauri::State<'_, AppState>) -> RecordingStatus {
+    state.engine.start_recording();
+    let (active, count) = state.engine.recording_status();
+    RecordingStatus { active, count }
+}
+
+#[tauri::command]
+fn stop_recording(
+    state: tauri::State<'_, AppState>,
+    drop_stop_click: Option<bool>,
+) -> Result<Vec<Action>, String> {
+    Ok(state.engine.stop_recording(drop_stop_click.unwrap_or(false)))
+}
+
+#[tauri::command]
+fn recording_status(state: tauri::State<'_, AppState>) -> RecordingStatus {
+    let (active, count) = state.engine.recording_status();
+    RecordingStatus { active, count }
+}
+
+/// Fallback used by the webview to report keys while the Macrit window is
+/// focused. The global hook also records them when it is not preempted.
+#[tauri::command]
+fn record_ui_key(state: tauri::State<'_, AppState>, id: String, down: bool) {
+    state.engine.record_ui_key(&id, down);
+}
+
+/// Fallback used by the webview to report mouse buttons while the Macrit
+/// window is focused. The global hook also records them when possible.
+#[tauri::command]
+fn record_ui_mouse(state: tauri::State<'_, AppState>, button: String, down: bool) {
+    state.engine.record_ui_mouse(&button, down);
+}
+
+#[tauri::command]
+fn pick_executable() -> Option<String> {
+    rfd::FileDialog::new()
+        .add_filter("Aplicativos", &["exe"])
+        .set_title("Escolha o aplicativo")
+        .pick_file()
+        .map(|p| p.to_string_lossy().to_string())
+}
+
+#[tauri::command]
+fn open_data_folder() -> Result<(), String> {
+    let dir = store::data_dir();
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        std::process::Command::new("explorer.exe")
+            .arg(&dir)
+            .creation_flags(0x0800_0000)
+            .spawn()
+            .map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+pub fn run() {
+    tauri::Builder::default()
+        .setup(|app| {
+            let data = Arc::new(Mutex::new(store::load()));
+            let hwnd = app
+                .get_webview_window("main")
+                .and_then(|w| w.hwnd().ok())
+                .map(|h| h.0 as isize)
+                .unwrap_or(0);
+            let engine = Engine::new(data.clone(), hwnd, app.handle().clone());
+            engine.start();
+            app.manage(AppState { data, engine });
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            get_state,
+            set_engine_paused,
+            create_profile,
+            update_profile_keyboard,
+            select_profile,
+            create_macro,
+            update_macro,
+            delete_macro,
+            set_binding,
+            reset_binding,
+            disable_binding,
+            start_recording,
+            stop_recording,
+            recording_status,
+            record_ui_key,
+            record_ui_mouse,
+            pick_executable,
+            open_data_folder
+        ])
+        .run(tauri::generate_context!())
+        .expect("error while running Macrit");
+}

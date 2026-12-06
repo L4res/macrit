@@ -1,0 +1,23 @@
+# AGENTS.md — Macrit
+
+
+## 15. Frontend real e contratos confirmados
+
+O frontend entregue está em `frontend/`:
+- `index.html`: shell com `#app`, `#modal-root`, `#toast-root` e inclusão de `styles.css`/`app.js`.
+- `app.js`: JavaScript vanilla em IIFE; exige execução dentro do Tauri (`window.__TAURI__`).
+- `styles.css`: estilos da interface e fontes locais em `frontend/fonts/`.
+
+Comandos Tauri invocados pelo frontend nesta cópia:
+`get_state`, `set_engine_paused`, `create_profile`, `update_profile_keyboard`, `select_profile`, `create_macro`, `update_macro`, `delete_macro`, `set_binding`, `reset_binding`, `disable_binding`, `start_recording`, `stop_recording`, `recording_status`, `record_ui_key`, `record_ui_mouse`, `pick_executable`, `open_data_folder`.
+
+A navegação principal usa hashes `#/device/keyboard` e `#/device/mouse`. A tela inicial apresenta perfis e escolha entre teclado e mouse. Não introduza um framework frontend nem migre a UI inteira sem solicitação e justificativa.
+
+Antes de mudar qualquer comando:
+1. procure todos os usos em `frontend/app.js`;
+2. confira a assinatura e o registro em `src/lib.rs`;
+3. confira os tipos serializados em `src/model.rs`;
+4. mantenha os nomes de campos camelCase compatíveis com Serde;
+5. adicione testes e atualize a documentação do contrato.
+
+O estado persistido atual tem `AppData.version = 2`, perfis, macros e bindings. Cada perfil guarda suas preferências visuais de teclado em `keyboard_size` (`100`, `80` ou `60`) e `keyboard_layout` (`abnt2`, `usQwerty` ou `latinAmericanQwerty`); perfis antigos são migrados para `100`/`abnt2`. Os bindings atuais são associados a perfil + tipo genérico (`Keyboard`/`Mouse`) + `button_id`; não são associados a uma instância USB. Uma futura associação por dispositivo exige decisão explícita e migração compatível.

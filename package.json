@@ -1,0 +1,14 @@
+{
+  "name": "macrit",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Macrit - Central de Macros para teclado e mouse",
+  "scripts": {
+    "tauri": "tauri",
+    "dev": "tauri dev",
+    "build": "tauri build"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2.13.0"
+  }
+}
