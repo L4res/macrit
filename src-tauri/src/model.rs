@@ -150,6 +150,32 @@ impl Default for AppData {
 }
 
 impl AppData {
+    /// Removes a profile and everything that belongs to it. Returns whether the
+    /// removed profile was the active one. The default profile is protected at
+    /// this level so every caller is blocked, not only the UI.
+    pub fn delete_profile(&mut self, profile_id: &str) -> Result<bool, String> {
+        let Some(index) = self.profiles.iter().position(|p| p.id == profile_id) else {
+            return Err("Perfil não encontrado.".into());
+        };
+        if self.profiles[index].is_default || self.profiles[index].id == DEFAULT_PROFILE_ID {
+            return Err("O perfil padrão não pode ser apagado.".into());
+        }
+        let default_id = self
+            .profiles
+            .iter()
+            .find(|p| p.is_default)
+            .map(|p| p.id.clone())
+            .unwrap_or_else(|| DEFAULT_PROFILE_ID.to_string());
+        let was_active = self.active_profile_id == profile_id;
+        self.profiles.remove(index);
+        self.macros.retain(|m| m.profile_id != profile_id);
+        self.bindings.retain(|b| b.profile_id != profile_id);
+        if was_active {
+            self.active_profile_id = default_id;
+        }
+        Ok(was_active)
+    }
+
     pub fn normalize(&mut self) {
         if self.version < APP_DATA_VERSION {
             self.version = APP_DATA_VERSION;
@@ -215,6 +241,72 @@ mod tests {
         assert_eq!(normalize_keyboard_size("invalid"), "100");
         assert_eq!(normalize_keyboard_layout("usQwerty"), "usQwerty");
         assert_eq!(normalize_keyboard_layout("invalid"), "abnt2");
+    }
+
+    fn sample_data_with_extra_profile() -> AppData {
+        let mut data = AppData::default();
+        data.profiles.push(Profile {
+            id: "p1".into(),
+            name: "Game".into(),
+            is_default: false,
+            keyboard_size: "80".into(),
+            keyboard_layout: "usQwerty".into(),
+        });
+        data.macros.push(Macro {
+            id: "m1".into(),
+            profile_id: "p1".into(),
+            device: Device::Keyboard,
+            name: "Macro".into(),
+            macro_type: MacroType::Once,
+            actions: Vec::new(),
+        });
+        data.bindings.push(Binding {
+            profile_id: "p1".into(),
+            device: Device::Keyboard,
+            button_id: "F1".into(),
+            macro_id: Some("m1".into()),
+            disabled: false,
+        });
+        data
+    }
+
+    #[test]
+    fn default_profile_cannot_be_deleted() {
+        let mut data = sample_data_with_extra_profile();
+        assert!(data.delete_profile(DEFAULT_PROFILE_ID).is_err());
+        assert!(data
+            .profiles
+            .iter()
+            .any(|p| p.id == DEFAULT_PROFILE_ID && p.is_default));
+        assert_eq!(data.active_profile_id, DEFAULT_PROFILE_ID);
+    }
+
+    #[test]
+    fn deleting_inactive_profile_keeps_current_profile() {
+        let mut data = sample_data_with_extra_profile();
+        let was_active = data.delete_profile("p1").unwrap();
+        assert!(!was_active);
+        assert!(!data.profiles.iter().any(|p| p.id == "p1"));
+        assert!(data.macros.is_empty());
+        assert!(data.bindings.is_empty());
+        assert_eq!(data.active_profile_id, DEFAULT_PROFILE_ID);
+    }
+
+    #[test]
+    fn deleting_active_profile_switches_to_default() {
+        let mut data = sample_data_with_extra_profile();
+        data.active_profile_id = "p1".into();
+        let was_active = data.delete_profile("p1").unwrap();
+        assert!(was_active);
+        assert_eq!(data.active_profile_id, DEFAULT_PROFILE_ID);
+        assert!(data.macros.is_empty());
+        assert!(data.bindings.is_empty());
+    }
+
+    #[test]
+    fn deleting_unknown_profile_fails() {
+        let mut data = AppData::default();
+        assert!(data.delete_profile("missing").is_err());
     }
 
     #[test]

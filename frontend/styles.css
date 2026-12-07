@@ -517,6 +517,41 @@ button:disabled {
   color: var(--error);
 }
 
+.profile-row {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.profile-row:hover {
+  background: var(--surface-highest);
+}
+
+.profile-row .profile-select {
+  flex: 1 1 auto;
+  width: auto;
+  min-width: 0;
+  padding-right: 4px;
+}
+
+.profile-row .profile-select:hover {
+  background: transparent;
+}
+
+.profile-delete {
+  flex: 0 0 auto;
+  width: 34px;
+  height: 34px;
+  margin-right: 6px;
+}
+
+.profile-delete:focus-visible {
+  color: var(--error);
+  border-color: var(--danger-border-soft-2);
+  background: var(--danger-soft-2);
+  outline-color: var(--error);
+}
+
 .menu-sep {
   height: 1px;
   background: var(--outline-variant);

@@ -36,3 +36,13 @@ pub fn save(data: &AppData) -> Result<(), String> {
     }
     fs::rename(&tmp, &path).map_err(|e| format!("Erro ao salvar dados: {e}"))
 }
+
+/// Reads back the persisted file and tells whether a profile is still stored.
+/// Used to confirm that a deletion really reached the disk.
+pub fn profile_exists_on_disk(profile_id: &str) -> Result<bool, String> {
+    let raw = fs::read_to_string(data_file())
+        .map_err(|e| format!("Não foi possível conferir os dados salvos: {e}"))?;
+    let saved: AppData = serde_json::from_str(&raw)
+        .map_err(|e| format!("Não foi possível conferir os dados salvos: {e}"))?;
+    Ok(saved.profiles.iter().any(|p| p.id == profile_id))
+}

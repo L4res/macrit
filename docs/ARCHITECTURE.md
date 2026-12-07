@@ -54,6 +54,7 @@ Comandos invocados no frontend:
 - `create_profile`
 - `update_profile_keyboard`
 - `select_profile`
+- `delete_profile`
 - `create_macro`
 - `update_macro`
 - `delete_macro`
@@ -84,6 +85,8 @@ Ao modificar qualquer comando, conferir o uso em `frontend/app.js`, assinatura e
 `keyboard_size` aceita `100`, `80` ou `60`; `keyboard_layout` aceita `abnt2`, `usQwerty` ou `latinAmericanQwerty`. Perfis antigos recebem `100`/`abnt2` via `serde(default)` e normalização.
 
 Persistência atual: `%APPDATA%/Macrit/macrit.json` no Windows, com `AppData.version = 2`.
+
+Apagar um perfil remove também suas macros e bindings. O perfil Default é protegido na camada de domínio (`AppData::delete_profile`) e não pode ser removido pela interface nem por chamadas diretas ao comando. Se o perfil apagado estiver ativo, o motor é interrompido e o perfil Default passa a ser o ativo.
 
 **Limitação importante:** o modelo atual associa macros ao tipo genérico de dispositivo e ao ID de botão/tecla, não a um teclado USB individual. Não mudar essa semântica silenciosamente.
 

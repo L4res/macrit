@@ -573,7 +573,8 @@
   /* Dialogs                                                            */
   /* ------------------------------------------------------------------ */
 
-  function openDialog({ title, subtitle = "", body = "", footer = "", wide = false }) {
+  function openDialog({ title, subtitle = "", body = "", footer = "", wide = false, keepMenus = false }) {
+    modalRoot.dataset.keepMenus = keepMenus ? "true" : "false";
     modalRoot.innerHTML = `<div class="modal-backdrop" data-backdrop>
       <div class="modal ${wide ? "wide" : ""}" role="dialog" aria-modal="true" aria-label="${esc(title)}">
         <div class="modal-head">
@@ -590,7 +591,7 @@
       </div>
     </div>`;
     const backdrop = modalRoot.querySelector("[data-backdrop]");
-    backdrop.addEventListener("mousedown", (event) => {
+    backdrop.addEventListener("click", (event) => {
       if (event.target === backdrop) closeDialog();
     });
     modalRoot
@@ -601,6 +602,7 @@
 
   function closeDialog() {
     modalRoot.innerHTML = "";
+    delete modalRoot.dataset.keepMenus;
   }
 
   function errorBox(el, message) {
@@ -669,17 +671,49 @@
     setTimeout(() => input.focus(), 30);
   }
 
-  function confirmAction({ title, message, confirmLabel = t("common.confirm"), danger = false, onConfirm }) {
+  function confirmAction({
+    title,
+    message,
+    confirmLabel = t("common.confirm"),
+    danger = false,
+    focusCancel = false,
+    keepMenus = false,
+    onConfirm,
+  }) {
     const modal = openDialog({
       title,
       body: `<p style="margin:0;font-size:13px;line-height:1.6;color:var(--on-surface-variant)">${esc(message)}</p>`,
       footer: `<button type="button" class="btn btn-secondary" data-close-dialog>${esc(t("common.cancel"))}</button>
         <button type="button" class="btn ${danger ? "btn-danger" : "btn-primary"}" id="confirm-action">${esc(confirmLabel)}</button>`,
+      keepMenus,
     });
-    modal.querySelector("[data-close-dialog]").addEventListener("click", closeDialog);
+    const cancelButton = modal.querySelector(".modal-footer [data-close-dialog]");
+    cancelButton.addEventListener("click", closeDialog);
+    if (focusCancel) setTimeout(() => cancelButton.focus(), 30);
     modal.querySelector("#confirm-action").addEventListener("click", async () => {
       closeDialog();
       await onConfirm();
+    });
+  }
+
+  function openDeleteProfileDialog(profile) {
+    confirmAction({
+      title: t("profile.deleteTitle"),
+      message: t("profile.deleteMessage", { name: profile.name }),
+      confirmLabel: t("profile.delete"),
+      danger: true,
+      focusCancel: true,
+      keepMenus: true,
+      onConfirm: async () => {
+        try {
+          await api("delete_profile", { profileId: profile.id });
+          await loadState();
+          toast(t("profile.deletedToast"));
+          render();
+        } catch {
+          /* toast já exibido */
+        }
+      },
     });
   }
 
@@ -691,14 +725,23 @@
     const items = S.profiles
       .map((profile) => {
         const active = profile.id === S.activeProfileId;
-        return `<button type="button" class="menu-item ${active ? "active" : ""}" data-profile-id="${esc(profile.id)}">
-          ${icon("person")}
-          <span style="flex:1;min-width:0">
-            <span style="display:block;font-weight:600">${esc(profile.name)}</span>
-            <span class="menu-item-sub">${profile.isDefault ? t("device.defaultProfile") : t("device.customProfile")}</span>
-          </span>
-          ${active ? icon("check") : ""}
-        </button>`;
+        const protectedProfile = profile.isDefault || profile.id === "default";
+        const deleteButton = protectedProfile
+          ? ""
+          : `<button type="button" class="icon-btn danger profile-delete" data-delete-profile="${esc(profile.id)}" title="${esc(t("profile.deleteTooltip"))}" aria-label="${esc(t("profile.deleteTooltip"))}">
+              ${icon("delete")}
+            </button>`;
+        return `<div class="profile-row">
+          <button type="button" class="menu-item profile-select ${active ? "active" : ""}" data-profile-id="${esc(profile.id)}">
+            ${icon("person")}
+            <span style="flex:1;min-width:0">
+              <span style="display:block;font-weight:600">${esc(profile.name)}</span>
+              <span class="menu-item-sub">${profile.isDefault ? t("device.defaultProfile") : t("device.customProfile")}</span>
+            </span>
+            ${active ? icon("check") : ""}
+          </button>
+          ${deleteButton}
+        </div>`;
       })
       .join("");
     return `<div class="menu" id="profile-menu" hidden>
@@ -854,6 +897,14 @@
         } catch {
           /* toast já exibido */
         }
+      }),
+    );
+    document.querySelectorAll("[data-delete-profile]").forEach((el) =>
+      el.addEventListener("click", (event) => {
+        event.stopPropagation();
+        const profile = S.profiles.find((p) => p.id === el.dataset.deleteProfile);
+        if (!profile || profile.isDefault || profile.id === "default") return;
+        openDeleteProfileDialog(profile);
       }),
     );
     document.querySelectorAll("[data-nav]").forEach((el) =>
@@ -2480,7 +2531,22 @@
     true,
   );
 
+  let keepMenusForClick = false;
+  document.addEventListener(
+    "click",
+    () => {
+      // Recorded during capture so a confirmation dialog that closes itself in
+      // its click handler can still keep the profile menu open after Cancel.
+      keepMenusForClick = modalRoot.dataset.keepMenus === "true";
+    },
+    true,
+  );
+
   document.addEventListener("click", (event) => {
+    if (keepMenusForClick) {
+      keepMenusForClick = false;
+      return;
+    }
     if (!event.target.closest(".menu-wrap")) {
       document.querySelectorAll(".menu").forEach((menu) => {
         menu.hidden = true;
@@ -2589,7 +2655,9 @@
 
   document.addEventListener("keydown", (event) => {
     if (event.key === "Escape" && modalRoot.childElementCount) {
+      const keepMenus = modalRoot.dataset.keepMenus === "true";
       closeDialog();
+      if (keepMenus) return;
     }
     if (event.key === "Escape") {
       document.querySelectorAll(".menu").forEach((menu) => {

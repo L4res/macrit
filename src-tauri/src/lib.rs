@@ -135,6 +135,29 @@ fn select_profile(state: tauri::State<'_, AppState>, profile_id: String) -> Resu
 }
 
 #[tauri::command]
+fn delete_profile(
+    state: tauri::State<'_, AppState>,
+    profile_id: String,
+) -> Result<PublicState, String> {
+    // Stop any running macro before touching the active profile so a deleted
+    // profile cannot keep executing in the background.
+    state.engine.stop_all();
+    let mut data = state.data.lock().unwrap();
+    let mut next = data.clone();
+    next.delete_profile(&profile_id)?;
+    save_locked(&next)?;
+    // The store persists a single JSON document; read it back to confirm the
+    // profile and its dependent data are really gone from disk.
+    if store::profile_exists_on_disk(&profile_id).unwrap_or(true) {
+        let _ = save_locked(&data);
+        return Err("Não foi possível confirmar a remoção do perfil.".into());
+    }
+    *data = next;
+    drop(data);
+    Ok(snapshot(&state))
+}
+
+#[tauri::command]
 fn create_macro(
     state: tauri::State<'_, AppState>,
     device: Device,
@@ -361,6 +384,7 @@ pub fn run() {
             create_profile,
             update_profile_keyboard,
             select_profile,
+            delete_profile,
             create_macro,
             update_macro,
             delete_macro,
