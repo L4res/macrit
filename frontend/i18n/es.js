@@ -17,9 +17,9 @@ window.MacritI18n.es = {
 
   "language.menuLabel": "Idioma",
   "language.tooltip": "Idioma: {name}",
-  "language.pt-BR": "Brasil (Portugués)",
-  "language.es": "España (Español)",
-  "language.en": "Estados Unidos (Inglés)",
+  "language.pt-BR": "Portugués",
+  "language.es": "Español",
+  "language.en": "Inglés",
   "language.applied": "Idioma cambiado a {name}.",
 
   "theme.menuLabel": "Tema",
