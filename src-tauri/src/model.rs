@@ -27,6 +27,17 @@ fn default_keyboard_layout() -> String {
     DEFAULT_KEYBOARD_LAYOUT.to_string()
 }
 
+fn default_language() -> String {
+    "pt-BR".to_string()
+}
+
+pub fn normalize_language(value: &str) -> String {
+    match value {
+        "pt-BR" | "es" | "en" => value.to_string(),
+        _ => default_language(),
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum Device {
@@ -129,6 +140,14 @@ pub struct AppData {
     pub active_profile_id: String,
     pub macros: Vec<Macro>,
     pub bindings: Vec<Binding>,
+    #[serde(default = "default_language")]
+    pub language: String,
+    #[serde(default)]
+    pub close_to_tray: bool,
+    #[serde(default)]
+    pub start_with_windows: bool,
+    #[serde(default)]
+    pub tray_notice_shown: bool,
 }
 
 impl Default for AppData {
@@ -145,6 +164,10 @@ impl Default for AppData {
             active_profile_id: DEFAULT_PROFILE_ID.to_string(),
             macros: Vec::new(),
             bindings: Vec::new(),
+            language: default_language(),
+            close_to_tray: false,
+            start_with_windows: false,
+            tray_notice_shown: false,
         }
     }
 }
@@ -180,6 +203,7 @@ impl AppData {
         if self.version < APP_DATA_VERSION {
             self.version = APP_DATA_VERSION;
         }
+        self.language = normalize_language(&self.language);
         if !self.profiles.iter().any(|p| p.is_default) {
             self.profiles.insert(
                 0,
@@ -222,6 +246,9 @@ pub struct PublicState {
     pub bindings: Vec<Binding>,
     pub engine_paused: bool,
     pub recording: bool,
+    pub language: String,
+    pub close_to_tray: bool,
+    pub start_with_windows: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -323,5 +350,16 @@ mod tests {
         assert_eq!(data.version, APP_DATA_VERSION);
         assert_eq!(data.profiles[0].keyboard_size, "100");
         assert_eq!(data.profiles[0].keyboard_layout, "abnt2");
+        assert_eq!(data.language, "pt-BR");
+        assert!(!data.close_to_tray);
+        assert!(!data.start_with_windows);
+        assert!(!data.tray_notice_shown);
+    }
+
+    #[test]
+    fn normalizes_ui_language() {
+        assert_eq!(normalize_language("en"), "en");
+        assert_eq!(normalize_language("es"), "es");
+        assert_eq!(normalize_language("fr"), "pt-BR");
     }
 }

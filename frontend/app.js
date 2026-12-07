@@ -187,6 +187,8 @@
     suppressMacroClickUntil: 0,
     suppressClickUntil: 0,
     editor: null,
+    closeToTray: false,
+    startWithWindows: false,
   };
 
   let recordingTimer = null;
@@ -196,6 +198,7 @@
   applyTheme(S.theme, false);
   S.language = readStoredLanguage();
   applyLanguage(S.language, false);
+  invoke("set_ui_language", { language: S.language }).catch(() => {});
 
   const listenEnginePaused = tauri.event?.listen;
   if (typeof listenEnginePaused === "function") {
@@ -446,8 +449,6 @@
     document.querySelectorAll("[data-theme-id]").forEach((btn) => {
       btn.classList.toggle("active", btn.dataset.themeId === theme.id);
     });
-    const button = document.getElementById("theme-menu-btn");
-    if (button) button.title = t("theme.tooltip", { name: themeLabel(theme) });
     if (!persist) return;
     try {
       localStorage.setItem(THEME_STORAGE_KEY, theme.id);
@@ -456,48 +457,117 @@
     }
   }
 
-  function themeSelectorMarkup() {
-    const active = themeById(S.theme);
-    const options = THEMES.map(
-      (theme) => `<button type="button" class="menu-item theme-option ${theme.id === active.id ? "active" : ""}" data-theme-id="${theme.id}">
+  function settingsButtonMarkup() {
+    return `<button type="button" class="btn btn-icon" id="open-settings" title="${esc(t("settings.open"))}" aria-label="${esc(t("settings.open"))}" aria-haspopup="dialog">
+      ${icon("settings")}
+    </button>`;
+  }
+
+  function settingsBodyMarkup() {
+    const activeTheme = themeById(S.theme);
+    const themeOptions = THEMES.map(
+      (theme) => `<button type="button" class="settings-theme-option ${theme.id === activeTheme.id ? "active" : ""}" data-theme-id="${theme.id}">
         <span class="theme-preview" data-theme="${theme.id}" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
         <span class="theme-name">${esc(themeLabel(theme))}</span>
         <span class="material-symbols-outlined theme-check" aria-hidden="true">check</span>
       </button>`,
     ).join("");
-    return `<div class="menu-wrap theme-wrap">
-      <button type="button" class="btn theme-btn" id="theme-menu-btn" title="${esc(t("theme.tooltip", { name: themeLabel(active) }))}" aria-haspopup="menu" aria-expanded="false">
-        ${icon("palette")}
-        <span class="theme-preview" data-theme-current-preview data-theme="${active.id}" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
-        <span class="theme-current-name" data-theme-name>${esc(themeLabel(active))}</span>
-        ${icon("expand_more")}
-      </button>
-      <div class="menu left theme-menu" id="theme-menu" hidden>
-        <div class="menu-label">${esc(t("theme.menuLabel"))}</div>
-        ${options}
+
+    const activeLanguage = languageById(S.language);
+    const languageOptions = SUPPORTED_LANGUAGES.map(
+      (language) => `<button type="button" class="settings-language-option ${language.id === activeLanguage.id ? "active" : ""}" data-language-id="${language.id}">
+        <span class="language-flag" aria-hidden="true">${FLAG_SVGS[language.flag]}</span>
+        <span class="language-name">${esc(t(`language.${language.id}`))}</span>
+        <span class="material-symbols-outlined language-check" aria-hidden="true">check</span>
+      </button>`,
+    ).join("");
+
+    const toggle = (key, titleKey, descKey, enabled) => `<div class="settings-toggle">
+      <div class="settings-toggle-copy">
+        <span class="settings-toggle-title">${esc(t(titleKey))}</span>
+        <span class="settings-toggle-desc">${esc(t(descKey))}</span>
       </div>
+      <button type="button" class="switch" role="switch" aria-checked="${enabled ? "true" : "false"}" data-setting-toggle="${key}" aria-label="${esc(t(titleKey))}"></button>
+    </div>`;
+
+    return `<div class="settings-panel">
+      <section class="settings-section">
+        <h3 class="settings-section-title">${esc(t("settings.appearance"))}</h3>
+        <div class="settings-theme-grid">${themeOptions}</div>
+      </section>
+      <section class="settings-section">
+        <h3 class="settings-section-title">${esc(t("settings.language"))}</h3>
+        <div class="settings-language-row">${languageOptions}</div>
+      </section>
+      <section class="settings-section">
+        <h3 class="settings-section-title">${esc(t("settings.system"))}</h3>
+        <div class="settings-toggle-list">
+          ${toggle("startWithWindows", "settings.startWithWindows.title", "settings.startWithWindows.desc", S.startWithWindows)}
+          ${toggle("closeToTray", "settings.closeToTray.title", "settings.closeToTray.desc", S.closeToTray)}
+        </div>
+      </section>
     </div>`;
   }
 
-  function bindThemeSelector() {
-    const button = document.getElementById("theme-menu-btn");
-    const menu = document.getElementById("theme-menu");
-    if (!button || !menu) return;
-    button.addEventListener("click", (event) => {
-      event.stopPropagation();
-      menu.hidden = !menu.hidden;
-      button.setAttribute("aria-expanded", String(!menu.hidden));
+  function openSettingsDialog() {
+    const modal = openDialog({
+      title: t("settings.title"),
+      subtitle: t("settings.subtitle"),
+      body: settingsBodyMarkup(),
+      footer: `<button type="button" class="btn" data-close-dialog>${esc(t("common.close"))}</button>`,
+      wide: true,
     });
-    menu.querySelectorAll("[data-theme-id]").forEach((option) => {
-      option.addEventListener("click", (event) => {
-        event.stopPropagation();
+    bindSettingsDialog(modal);
+  }
+
+  function bindSettingsButton() {
+    const button = document.getElementById("open-settings");
+    if (button) button.addEventListener("click", openSettingsDialog);
+  }
+
+  function bindSettingsDialog(modal) {
+    modal.querySelectorAll("[data-theme-id]").forEach((option) => {
+      option.addEventListener("click", () => {
         const theme = themeById(option.dataset.themeId);
         applyTheme(theme.id);
-        menu.hidden = true;
-        button.setAttribute("aria-expanded", "false");
         toast(t("theme.applied", { name: themeLabel(theme) }));
       });
     });
+    modal.querySelectorAll("[data-language-id]").forEach((option) => {
+      option.addEventListener("click", () => applyLanguage(option.dataset.languageId));
+    });
+    modal.querySelectorAll("[data-setting-toggle]").forEach((button) => {
+      button.addEventListener("click", () => toggleSystemSetting(button.dataset.settingToggle));
+    });
+  }
+
+  function syncSettingsToggles() {
+    document.querySelectorAll("[data-setting-toggle]").forEach((button) => {
+      const enabled =
+        button.dataset.settingToggle === "startWithWindows"
+          ? S.startWithWindows
+          : S.closeToTray;
+      button.setAttribute("aria-checked", enabled ? "true" : "false");
+    });
+  }
+
+  async function toggleSystemSetting(key) {
+    const next = {
+      closeToTray: S.closeToTray,
+      startWithWindows: S.startWithWindows,
+    };
+    next[key] = !next[key];
+    try {
+      const state = await api("set_settings", {
+        closeToTray: next.closeToTray,
+        startWithWindows: next.startWithWindows,
+      });
+      S.closeToTray = !!state.closeToTray;
+      S.startWithWindows = !!state.startWithWindows;
+    } catch {
+      /* o toast de erro já foi exibido */
+    }
+    syncSettingsToggles();
   }
 
   function languageById(id) {
@@ -515,48 +585,12 @@
     } catch {
       /* localStorage indisponível */
     }
+    const reopenSettings = Boolean(document.querySelector(".settings-panel"));
     closeDialog();
     render();
+    if (reopenSettings) openSettingsDialog();
+    invoke("set_ui_language", { language: language.id }).catch(() => {});
     toast(t("language.applied", { name: t(`language.${language.id}`) }));
-  }
-
-  function languageSelectorMarkup() {
-    const active = languageById(S.language);
-    const options = SUPPORTED_LANGUAGES.map(
-      (language) => `<button type="button" class="menu-item language-option ${language.id === active.id ? "active" : ""}" data-language-id="${language.id}">
-        <span class="language-flag" aria-hidden="true">${FLAG_SVGS[language.flag]}</span>
-        <span class="language-name">${esc(t(`language.${language.id}`))}</span>
-        <span class="material-symbols-outlined language-check" aria-hidden="true">check</span>
-      </button>`,
-    ).join("");
-    const activeName = t(`language.${active.id}`);
-    return `<div class="menu-wrap language-wrap">
-      <button type="button" class="btn language-btn" id="language-menu-btn" title="${esc(t("language.tooltip", { name: activeName }))}" aria-label="${esc(t("language.tooltip", { name: activeName }))}" aria-haspopup="menu" aria-expanded="false">
-        <span class="language-flag" aria-hidden="true">${FLAG_SVGS[active.flag]}</span>
-        ${icon("expand_more")}
-      </button>
-      <div class="menu language-menu" id="language-menu" hidden>
-        <div class="menu-label">${esc(t("language.menuLabel"))}</div>
-        ${options}
-      </div>
-    </div>`;
-  }
-
-  function bindLanguageSelector() {
-    const button = document.getElementById("language-menu-btn");
-    const menu = document.getElementById("language-menu");
-    if (!button || !menu) return;
-    button.addEventListener("click", (event) => {
-      event.stopPropagation();
-      menu.hidden = !menu.hidden;
-      button.setAttribute("aria-expanded", String(!menu.hidden));
-    });
-    menu.querySelectorAll("[data-language-id]").forEach((option) => {
-      option.addEventListener("click", (event) => {
-        event.stopPropagation();
-        applyLanguage(option.dataset.languageId);
-      });
-    });
   }
 
   async function loadState() {
@@ -567,6 +601,8 @@
     S.bindings = state.bindings || [];
     S.enginePaused = !!state.enginePaused;
     S.recording = !!state.recording;
+    S.closeToTray = !!state.closeToTray;
+    S.startWithWindows = !!state.startWithWindows;
   }
 
   /* ------------------------------------------------------------------ */
@@ -770,8 +806,7 @@
       <header class="topbar">
         ${brand()}
         <div class="topbar-actions">
-          ${languageSelectorMarkup()}
-          ${themeSelectorMarkup()}
+          ${settingsButtonMarkup()}
           <div class="menu-wrap">
             <button type="button" class="btn" id="profile-menu-btn" aria-haspopup="menu" aria-expanded="false">
               ${icon("person")}
@@ -860,8 +895,7 @@
       </footer>
     </div>`;
 
-    bindLanguageSelector();
-    bindThemeSelector();
+    bindSettingsButton();
     const menuBtn = document.getElementById("profile-menu-btn");
     const menu = document.getElementById("profile-menu");
     menuBtn.addEventListener("click", (event) => {
@@ -1606,8 +1640,7 @@
       <header class="topbar">
         ${brand(`Macrit • ${deviceName(device)}`)}
         <div class="topbar-actions">
-          ${languageSelectorMarkup()}
-          ${themeSelectorMarkup()}
+          ${settingsButtonMarkup()}
           <div class="device-tabs" style="display:flex;align-items:center;background:var(--surface-lowest);border:1px solid var(--outline-variant);border-radius:3px;padding:3px;gap:3px">
             <button type="button" class="btn btn-sm ${device === "keyboard" ? "btn-secondary" : "btn-ghost"}" data-device-tab="keyboard" style="${device === "keyboard" ? "border-color:var(--outline)" : "border-color:transparent"}">${icon("keyboard")} ${esc(t("device.tabKeyboard"))}</button>
             <button type="button" class="btn btn-sm ${device === "mouse" ? "btn-secondary" : "btn-ghost"}" data-device-tab="mouse" style="${device === "mouse" ? "border-color:var(--outline)" : "border-color:transparent"}">${icon("mouse")} ${esc(t("device.tabMouse"))}</button>
@@ -1657,8 +1690,7 @@
       </main>
     </div>`;
 
-    bindLanguageSelector();
-    bindThemeSelector();
+    bindSettingsButton();
     document.querySelectorAll("[data-device-tab]").forEach((btn) =>
       btn.addEventListener("click", () => {
         const target = btn.dataset.deviceTab;
@@ -2001,8 +2033,7 @@
       <header class="topbar">
         ${brand(t("editor.brand"))}
         <div class="topbar-actions">
-          ${languageSelectorMarkup()}
-          ${themeSelectorMarkup()}
+          ${settingsButtonMarkup()}
           <div class="user-chip">${icon("person")}<span>${esc(t("device.profileChip", { name: profileName }))}</span></div>
           <button type="button" class="btn" id="editor-back">${icon("arrow_back")} ${esc(t("editor.back"))}</button>
         </div>
@@ -2070,8 +2101,7 @@
       </main>
     </div>`;
 
-    bindLanguageSelector();
-    bindThemeSelector();
+    bindSettingsButton();
     const nameInput = document.getElementById("macro-name");
     nameInput.addEventListener("input", () => {
       editor.name = nameInput.value;

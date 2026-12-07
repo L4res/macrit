@@ -1,13 +1,15 @@
+mod autostart;
 mod engine;
 mod keys;
 mod model;
 mod store;
+mod tray;
 
 use engine::Engine;
 use model::{
-    normalize_keyboard_layout, normalize_keyboard_size, Action, AppData, Binding, Device, Macro,
-    MacroType, Profile, PublicState, RecordingStatus, DEFAULT_KEYBOARD_LAYOUT,
-    DEFAULT_KEYBOARD_SIZE,
+    normalize_keyboard_layout, normalize_keyboard_size, normalize_language, Action, AppData,
+    Binding, Device, Macro, MacroType, Profile, PublicState, RecordingStatus,
+    DEFAULT_KEYBOARD_LAYOUT, DEFAULT_KEYBOARD_SIZE,
 };
 use std::sync::{Arc, Mutex};
 use tauri::Manager;
@@ -37,6 +39,9 @@ fn snapshot(state: &AppState) -> PublicState {
             .collect(),
         engine_paused: state.engine.is_paused(),
         recording: state.engine.recording_status().0,
+        language: data.language.clone(),
+        close_to_tray: data.close_to_tray,
+        start_with_windows: data.start_with_windows,
     }
 }
 
@@ -69,11 +74,8 @@ fn create_profile(
     if name.chars().count() > 40 {
         return Err("O nome do perfil deve ter no máximo 40 caracteres.".into());
     }
-    let keyboard_size = normalize_keyboard_size(
-        keyboard_size
-            .as_deref()
-            .unwrap_or(DEFAULT_KEYBOARD_SIZE),
-    );
+    let keyboard_size =
+        normalize_keyboard_size(keyboard_size.as_deref().unwrap_or(DEFAULT_KEYBOARD_SIZE));
     let keyboard_layout = normalize_keyboard_layout(
         keyboard_layout
             .as_deref()
@@ -122,7 +124,10 @@ fn update_profile_keyboard(
 }
 
 #[tauri::command]
-fn select_profile(state: tauri::State<'_, AppState>, profile_id: String) -> Result<PublicState, String> {
+fn select_profile(
+    state: tauri::State<'_, AppState>,
+    profile_id: String,
+) -> Result<PublicState, String> {
     let mut data = state.data.lock().unwrap();
     if !data.profiles.iter().any(|p| p.id == profile_id) {
         return Err("Perfil não encontrado.".into());
@@ -227,11 +232,19 @@ fn delete_macro(state: tauri::State<'_, AppState>, id: String) -> Result<(), Str
     Ok(())
 }
 
-fn upsert_binding(data: &mut AppData, device: Device, button_id: String, macro_id: Option<String>, disabled: bool) {
+fn upsert_binding(
+    data: &mut AppData,
+    device: Device,
+    button_id: String,
+    macro_id: Option<String>,
+    disabled: bool,
+) {
     let profile_id = data.active_profile_id.clone();
-    if let Some(existing) = data.bindings.iter_mut().find(|b| {
-        b.profile_id == profile_id && b.device == device && b.button_id == button_id
-    }) {
+    if let Some(existing) = data
+        .bindings
+        .iter_mut()
+        .find(|b| b.profile_id == profile_id && b.device == device && b.button_id == button_id)
+    {
         existing.macro_id = macro_id;
         existing.disabled = disabled;
         return;
@@ -257,9 +270,10 @@ fn set_binding(
     }
     let mut data = state.data.lock().unwrap();
     let profile_id = data.active_profile_id.clone();
-    let valid = data.macros.iter().any(|m| {
-        m.id == macro_id && m.profile_id == profile_id && m.device == device
-    });
+    let valid = data
+        .macros
+        .iter()
+        .any(|m| m.id == macro_id && m.profile_id == profile_id && m.device == device);
     if !valid {
         return Err("A macro não pertence ao perfil ou dispositivo atual.".into());
     }
@@ -316,7 +330,9 @@ fn stop_recording(
     state: tauri::State<'_, AppState>,
     drop_stop_click: Option<bool>,
 ) -> Result<Vec<Action>, String> {
-    Ok(state.engine.stop_recording(drop_stop_click.unwrap_or(false)))
+    Ok(state
+        .engine
+        .stop_recording(drop_stop_click.unwrap_or(false)))
 }
 
 #[tauri::command]
@@ -364,10 +380,106 @@ fn open_data_folder() -> Result<(), String> {
     Ok(())
 }
 
+#[tauri::command]
+fn set_settings(
+    state: tauri::State<'_, AppState>,
+    close_to_tray: bool,
+    start_with_windows: bool,
+) -> Result<PublicState, String> {
+    // Só mexe no registro quando o valor realmente muda. Assim, alternar
+    // "fechar para a bandeja" não reativa uma inicialização desligada no
+    // Gerenciador de Tarefas.
+    if start_with_windows != autostart::is_enabled() {
+        autostart::set_enabled(start_with_windows)?;
+    }
+    let mut data = state.data.lock().unwrap();
+    data.close_to_tray = close_to_tray;
+    data.start_with_windows = autostart::is_enabled();
+    save_locked(&data)?;
+    drop(data);
+    Ok(snapshot(&state))
+}
+
+#[tauri::command]
+fn set_ui_language(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, AppState>,
+    language: String,
+) -> Result<(), String> {
+    let language = normalize_language(&language);
+    {
+        let mut data = state.data.lock().unwrap();
+        if data.language != language {
+            data.language = language.clone();
+            save_locked(&data)?;
+        }
+    }
+    tray::refresh_language(&app, &language)
+}
+
+#[cfg(windows)]
+fn claim_single_instance() -> bool {
+    use std::sync::atomic::{AtomicIsize, Ordering};
+    use windows::core::w;
+    use windows::Win32::Foundation::{GetLastError, ERROR_ALREADY_EXISTS};
+    use windows::Win32::System::Threading::CreateMutexW;
+
+    static MUTEX_HANDLE: AtomicIsize = AtomicIsize::new(0);
+    unsafe {
+        match CreateMutexW(None, true, w!("Local\\MacritSingleInstance")) {
+            Ok(handle) => {
+                if GetLastError() == ERROR_ALREADY_EXISTS {
+                    return false;
+                }
+                MUTEX_HANDLE.store(handle.0 as isize, Ordering::SeqCst);
+                true
+            }
+            // Se a criação falhar, não bloqueie o aplicativo.
+            Err(_) => true,
+        }
+    }
+}
+
+#[cfg(windows)]
+fn focus_existing_instance() {
+    use std::time::Duration;
+    use windows::core::w;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        FindWindowW, SetForegroundWindow, ShowWindow, SW_RESTORE,
+    };
+
+    for _ in 0..20 {
+        unsafe {
+            if let Ok(hwnd) = FindWindowW(None, w!("Macrit")) {
+                let _ = ShowWindow(hwnd, SW_RESTORE);
+                let _ = SetForegroundWindow(hwnd);
+                return;
+            }
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
 pub fn run() {
+    #[cfg(windows)]
+    {
+        if !claim_single_instance() {
+            focus_existing_instance();
+            return;
+        }
+    }
+
     tauri::Builder::default()
         .setup(|app| {
-            let data = Arc::new(Mutex::new(store::load()));
+            let mut loaded = store::load();
+            // O registro é a fonte de verdade para a inicialização automática.
+            let startup_enabled = autostart::is_enabled();
+            if loaded.start_with_windows != startup_enabled {
+                loaded.start_with_windows = startup_enabled;
+                let _ = store::save(&loaded);
+            }
+            let language = loaded.language.clone();
+            let data = Arc::new(Mutex::new(loaded));
             let hwnd = app
                 .get_webview_window("main")
                 .and_then(|w| w.hwnd().ok())
@@ -376,7 +488,28 @@ pub fn run() {
             let engine = Engine::new(data.clone(), hwnd, app.handle().clone());
             engine.start();
             app.manage(AppState { data, engine });
+            tray::create(app.handle(), &language)?;
             Ok(())
+        })
+        .on_window_event(|window, event| {
+            if window.label() != "main" {
+                return;
+            }
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                if tray::exit_allowed() {
+                    return;
+                }
+                let app = window.app_handle();
+                let state = app.state::<AppState>();
+                let close_to_tray = state.data.lock().unwrap().close_to_tray;
+                if close_to_tray {
+                    api.prevent_close();
+                    let _ = window.hide();
+                    maybe_show_tray_notice(app, &state);
+                } else {
+                    state.engine.stop_all();
+                }
+            }
         })
         .invoke_handler(tauri::generate_handler![
             get_state,
@@ -397,8 +530,26 @@ pub fn run() {
             record_ui_key,
             record_ui_mouse,
             pick_executable,
-            open_data_folder
+            open_data_folder,
+            set_settings,
+            set_ui_language
         ])
         .run(tauri::generate_context!())
         .expect("error while running Macrit");
+}
+
+fn maybe_show_tray_notice(app: &tauri::AppHandle, state: &AppState) {
+    let (show, language) = {
+        let mut data = state.data.lock().unwrap();
+        if data.tray_notice_shown {
+            return;
+        }
+        data.tray_notice_shown = true;
+        let language = data.language.clone();
+        let _ = save_locked(&data);
+        (true, language)
+    };
+    if show {
+        tray::show_notice(app, &language);
+    }
 }

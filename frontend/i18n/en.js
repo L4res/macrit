@@ -34,6 +34,17 @@ window.MacritI18n.en = {
   "themes.floresta": "Forest",
   "themes.night": "Night",
 
+  "settings.title": "Settings",
+  "settings.subtitle": "Customize Macrit's appearance, language and behavior.",
+  "settings.open": "Open settings",
+  "settings.appearance": "Appearance",
+  "settings.language": "Language",
+  "settings.system": "System",
+  "settings.startWithWindows.title": "Open with Windows",
+  "settings.startWithWindows.desc": "Starts Macrit automatically when you sign in to Windows.",
+  "settings.closeToTray.title": "Minimize to tray when closing",
+  "settings.closeToTray.desc": "Keeps running in the tray with macros active.",
+
   "macroType.once.label": "Once",
   "macroType.once.short": "1x",
   "macroType.once.desc": "Runs once when pressed",
