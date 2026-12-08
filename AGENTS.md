@@ -9,7 +9,7 @@ O frontend entregue está em `frontend/`:
 - `styles.css`: estilos da interface e fontes locais em `frontend/fonts/`.
 
 Comandos Tauri invocados pelo frontend nesta cópia:
-`get_state`, `set_engine_paused`, `create_profile`, `update_profile_keyboard`, `select_profile`, `create_macro`, `update_macro`, `delete_macro`, `set_binding`, `reset_binding`, `disable_binding`, `start_recording`, `stop_recording`, `recording_status`, `record_ui_key`, `record_ui_mouse`, `pick_executable`, `open_data_folder`, `set_settings`, `set_ui_language`.
+`get_state`, `set_engine_paused`, `create_profile`, `update_profile_keyboard`, `rename_profile`, `select_profile`, `delete_profile`, `create_macro`, `update_macro`, `delete_macro`, `set_binding`, `reset_binding`, `disable_binding`, `start_recording`, `stop_recording`, `recording_status`, `record_ui_key`, `record_ui_mouse`, `pick_executable`, `open_data_folder`, `set_settings`, `set_ui_language`.
 
 A navegação principal usa hashes `#/device/keyboard` e `#/device/mouse`. A tela inicial apresenta perfis e escolha entre teclado e mouse. Não introduza um framework frontend nem migre a UI inteira sem solicitação e justificativa.
 
@@ -22,7 +22,16 @@ Antes de mudar qualquer comando:
 4. mantenha os nomes de campos camelCase compatíveis com Serde;
 5. adicione testes e atualize a documentação do contrato.
 
-O estado persistido atual tem `AppData.version = 3`, perfis, macros e bindings. Cada perfil guarda suas preferências visuais de teclado em `keyboard_size` (`100`, `80` ou `60`) e `keyboard_layout` (`abnt2`, `usQwerty` ou `latinAmericanQwerty`); perfis antigos são migrados para `100`/`abnt2`. As macros pertencem apenas ao perfil e aparecem na mesma lista nas abas Teclado e Mouse; o campo `device` de macros antigas é ignorado na migração para a versão 3. Os bindings são associados a perfil + tipo genérico (`Keyboard`/`Mouse`) + `button_id` e podem apontar para qualquer macro do perfil; a mesma macro pode estar em um botão do teclado e em um do mouse ao mesmo tempo, mas só em um botão de cada dispositivo. Bindings não são associados a uma instância USB. Uma futura associação por dispositivo exige decisão explícita e migração compatível.
+A persistência atual é dividida em `%APPDATA%\Macrit`:
+- `settings.json` é o índice: `version`, `activeProfileId`, `profileOrder`, `language`, `closeToTray`, `startWithWindows` e `trayNoticeShown`.
+- `profiles\<id>.json` guarda um perfil por arquivo: `version`, `id`, `name`, `isDefault`, `keyboardSize`, `keyboardLayout`, `macros` e `bindings`.
+- `backups\` guarda as cópias criadas pela migração do antigo `macrit.json`.
+
+O ID é único e estável (UUID, exceto `default`), é o nome do arquivo e nunca muda ao renomear. O nome exibido fica somente dentro do JSON do perfil. Nomes repetidos são permitidos; a interface avisa antes de criar/renomear para um nome existente. O perfil `default` tem ID reservado e não pode ser apagado (`AppData::delete_profile`). Cada arquivo de perfil possui apenas macros/bindings daquele perfil; o carregamento força o vínculo ao próprio ID e o motor só resolve bindings do `activeProfileId`.
+
+Cada perfil guarda suas preferências visuais de teclado em `keyboard_size` (`100`, `80` ou `60`) e `keyboard_layout` (`abnt2`, `usQwerty` ou `latinAmericanQwerty`); perfis antigos são migrados para `100`/`abnt2`. As macros pertencem apenas ao perfil e aparecem na mesma lista nas abas Teclado e Mouse. Os bindings são associados a perfil + tipo genérico (`Keyboard`/`Mouse`) + `button_id` e podem apontar para qualquer macro do perfil; a mesma macro pode estar em um botão do teclado e em um do mouse ao mesmo tempo, mas só em um botão de cada dispositivo. Bindings não são associados a uma instância USB. Uma futura associação por dispositivo exige decisão explícita e migração compatível.
+
+Gravações são atômicas (arquivo temporário + `sync_all` + `rename`). Arquivos de perfil inválidos são copiados para `<id>.bak`, removidos da pasta ativa e reportados ao frontend via `warnings` em `PublicState`. Na primeira abertura de uma instalação antiga, `macrit.json` é migrado automaticamente: uma cópia vai para `backups\`, o novo formato é gravado e relido para validação, e só então o arquivo antigo é removido.
 
 ## 16. Encerramento de alterações e commits
 

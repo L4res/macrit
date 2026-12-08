@@ -8,7 +8,7 @@ mod tray;
 use engine::Engine;
 use model::{
     normalize_keyboard_layout, normalize_keyboard_size, normalize_language, Action, AppData,
-    Binding, Device, Macro, MacroType, Profile, PublicState, RecordingStatus,
+    Binding, Device, Macro, MacroType, Profile, PublicState, RecordingStatus, StartupWarning,
     DEFAULT_KEYBOARD_LAYOUT, DEFAULT_KEYBOARD_SIZE,
 };
 use std::sync::{Arc, Mutex};
@@ -17,6 +17,9 @@ use tauri::Manager;
 pub struct AppState {
     data: Arc<Mutex<AppData>>,
     engine: Engine,
+    /// Non-fatal problems found while opening the data folder. Reported to the
+    /// frontend once so it can show a translated warning.
+    warnings: Mutex<Vec<StartupWarning>>,
 }
 
 fn snapshot(state: &AppState) -> PublicState {
@@ -42,6 +45,7 @@ fn snapshot(state: &AppState) -> PublicState {
         language: data.language.clone(),
         close_to_tray: data.close_to_tray,
         start_with_windows: data.start_with_windows,
+        warnings: state.warnings.lock().unwrap().clone(),
     }
 }
 
@@ -82,13 +86,8 @@ fn create_profile(
             .unwrap_or(DEFAULT_KEYBOARD_LAYOUT),
     );
     let mut data = state.data.lock().unwrap();
-    if data
-        .profiles
-        .iter()
-        .any(|p| p.name.eq_ignore_ascii_case(&name))
-    {
-        return Err("Já existe um perfil com esse nome.".into());
-    }
+    // Repeat names are allowed because every profile is identified by its own
+    // ID/file. The frontend warns before creating a duplicate name.
     let profile = Profile {
         id: uuid::Uuid::new_v4().to_string(),
         name,
@@ -124,6 +123,31 @@ fn update_profile_keyboard(
 }
 
 #[tauri::command]
+fn rename_profile(
+    state: tauri::State<'_, AppState>,
+    profile_id: String,
+    name: String,
+) -> Result<Profile, String> {
+    let name = name.trim().to_string();
+    if name.is_empty() {
+        return Err("Informe um nome para o perfil.".into());
+    }
+    if name.chars().count() > 40 {
+        return Err("O nome do perfil deve ter no máximo 40 caracteres.".into());
+    }
+    let mut data = state.data.lock().unwrap();
+    let Some(profile) = data.profiles.iter_mut().find(|p| p.id == profile_id) else {
+        return Err("Perfil não encontrado.".into());
+    };
+    // Renaming only touches the display name inside the profile file; the ID
+    // and the file name stay the same.
+    profile.name = name;
+    let updated = profile.clone();
+    save_locked(&data)?;
+    Ok(updated)
+}
+
+#[tauri::command]
 fn select_profile(
     state: tauri::State<'_, AppState>,
     profile_id: String,
@@ -151,8 +175,8 @@ fn delete_profile(
     let mut next = data.clone();
     next.delete_profile(&profile_id)?;
     save_locked(&next)?;
-    // The store persists a single JSON document; read it back to confirm the
-    // profile and its dependent data are really gone from disk.
+    // Each profile has its own file; read it back to confirm the profile file
+    // is really gone from disk before accepting the deletion in memory.
     if store::profile_exists_on_disk(&profile_id).unwrap_or(true) {
         let _ = save_locked(&data);
         return Err("Não foi possível confirmar a remoção do perfil.".into());
@@ -478,7 +502,7 @@ pub fn run() {
 
     tauri::Builder::default()
         .setup(|app| {
-            let mut loaded = store::load();
+            let (mut loaded, warnings) = store::load();
             // O registro é a fonte de verdade para a inicialização automática.
             let startup_enabled = autostart::is_enabled();
             if loaded.start_with_windows != startup_enabled {
@@ -494,7 +518,11 @@ pub fn run() {
                 .unwrap_or(0);
             let engine = Engine::new(data.clone(), hwnd, app.handle().clone());
             engine.start();
-            app.manage(AppState { data, engine });
+            app.manage(AppState {
+                data,
+                engine,
+                warnings: Mutex::new(warnings),
+            });
             tray::create(app.handle(), &language)?;
             Ok(())
         })
@@ -523,6 +551,7 @@ pub fn run() {
             set_engine_paused,
             create_profile,
             update_profile_keyboard,
+            rename_profile,
             select_profile,
             delete_profile,
             create_macro,

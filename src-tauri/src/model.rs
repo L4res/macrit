@@ -1,9 +1,24 @@
 use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
 
 pub const DEFAULT_PROFILE_ID: &str = "default";
-pub const APP_DATA_VERSION: u32 = 3;
+/// Internal aggregate version kept in memory. The on-disk formats have their
+/// own versions (`SETTINGS_FILE_VERSION` and `PROFILE_FILE_VERSION`).
+pub const APP_DATA_VERSION: u32 = 4;
+pub const SETTINGS_FILE_VERSION: u32 = 1;
+pub const PROFILE_FILE_VERSION: u32 = 1;
 pub const DEFAULT_KEYBOARD_SIZE: &str = "100";
 pub const DEFAULT_KEYBOARD_LAYOUT: &str = "abnt2";
+
+/// A profile ID becomes part of a file name, so only characters that are safe
+/// on every supported filesystem are accepted.
+pub fn is_valid_profile_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 64
+        && id
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+}
 
 pub fn normalize_keyboard_size(value: &str) -> String {
     match value {
@@ -148,6 +163,79 @@ pub struct AppData {
     pub tray_notice_shown: bool,
 }
 
+/// Small index stored in `settings.json`. It deliberately does not duplicate
+/// profile names: the display name lives only inside the profile file.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SettingsFile {
+    pub version: u32,
+    pub active_profile_id: String,
+    #[serde(default)]
+    pub profile_order: Vec<String>,
+    #[serde(default = "default_language")]
+    pub language: String,
+    #[serde(default)]
+    pub close_to_tray: bool,
+    #[serde(default)]
+    pub start_with_windows: bool,
+    #[serde(default)]
+    pub tray_notice_shown: bool,
+}
+
+impl Default for SettingsFile {
+    fn default() -> Self {
+        Self {
+            version: SETTINGS_FILE_VERSION,
+            active_profile_id: DEFAULT_PROFILE_ID.to_string(),
+            profile_order: vec![DEFAULT_PROFILE_ID.to_string()],
+            language: default_language(),
+            close_to_tray: false,
+            start_with_windows: false,
+            tray_notice_shown: false,
+        }
+    }
+}
+
+/// One file per profile, named by the profile ID. Macros and bindings are
+/// flattened with the profile fields for readability.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProfileFile {
+    pub version: u32,
+    #[serde(flatten)]
+    pub profile: Profile,
+    #[serde(default)]
+    pub macros: Vec<Macro>,
+    #[serde(default)]
+    pub bindings: Vec<Binding>,
+}
+
+/// Non-fatal problem found while opening the data folder. The frontend turns
+/// the code into a translated message and the optional name into context.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct StartupWarning {
+    pub code: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+}
+
+impl StartupWarning {
+    pub fn new(code: &str) -> Self {
+        Self {
+            code: code.to_string(),
+            name: None,
+        }
+    }
+
+    pub fn with_name(code: &str, name: impl Into<String>) -> Self {
+        Self {
+            code: code.to_string(),
+            name: Some(name.into()),
+        }
+    }
+}
+
 impl Default for AppData {
     fn default() -> Self {
         Self {
@@ -202,7 +290,38 @@ impl AppData {
             self.version = APP_DATA_VERSION;
         }
         self.language = normalize_language(&self.language);
-        if !self.profiles.iter().any(|p| p.is_default) {
+
+        // IDs become file names, so remap anything unsafe (for example data
+        // created by an older build or edited by hand) while keeping macros
+        // and bindings attached to the same profile.
+        let mut remapped: std::collections::HashMap<String, String> =
+            std::collections::HashMap::new();
+        for profile in &mut self.profiles {
+            if !is_valid_profile_id(&profile.id) {
+                let new_id = uuid::Uuid::new_v4().to_string();
+                remapped.insert(profile.id.clone(), new_id.clone());
+                profile.id = new_id;
+            }
+        }
+        if !remapped.is_empty() {
+            for mac in &mut self.macros {
+                if let Some(new_id) = remapped.get(&mac.profile_id) {
+                    mac.profile_id = new_id.clone();
+                }
+            }
+            for binding in &mut self.bindings {
+                if let Some(new_id) = remapped.get(&binding.profile_id) {
+                    binding.profile_id = new_id.clone();
+                }
+            }
+        }
+
+        // Duplicate IDs could make two profiles fight over the same file.
+        let mut seen_ids = HashSet::new();
+        self.profiles.retain(|p| seen_ids.insert(p.id.clone()));
+
+        // The Default profile has a fixed, reserved ID and always exists.
+        if !self.profiles.iter().any(|p| p.id == DEFAULT_PROFILE_ID) {
             self.profiles.insert(
                 0,
                 Profile {
@@ -215,21 +334,29 @@ impl AppData {
             );
         }
         for profile in &mut self.profiles {
+            profile.is_default = profile.id == DEFAULT_PROFILE_ID;
             profile.keyboard_size = normalize_keyboard_size(&profile.keyboard_size);
             profile.keyboard_layout = normalize_keyboard_layout(&profile.keyboard_layout);
         }
         if !self.profiles.iter().any(|p| p.id == self.active_profile_id) {
             self.active_profile_id = DEFAULT_PROFILE_ID.to_string();
         }
-        let profile_ids: Vec<String> = self.profiles.iter().map(|p| p.id.clone()).collect();
+
+        let profile_ids: HashSet<String> = self.profiles.iter().map(|p| p.id.clone()).collect();
         self.macros.retain(|m| profile_ids.contains(&m.profile_id));
-        let macro_ids: Vec<String> = self.macros.iter().map(|m| m.id.clone()).collect();
+
+        // A binding may only point at a macro that belongs to the same profile.
+        let macro_owners: std::collections::HashMap<String, String> = self
+            .macros
+            .iter()
+            .map(|m| (m.id.clone(), m.profile_id.clone()))
+            .collect();
         self.bindings.retain(|b| {
             !(b.device == Device::Mouse && b.button_id == "M1")
                 && profile_ids.contains(&b.profile_id)
                 && b.macro_id
                     .as_ref()
-                    .map(|id| macro_ids.contains(id))
+                    .map(|id| macro_owners.get(id) == Some(&b.profile_id))
                     .unwrap_or(true)
         });
     }
@@ -247,6 +374,8 @@ pub struct PublicState {
     pub language: String,
     pub close_to_tray: bool,
     pub start_with_windows: bool,
+    #[serde(default)]
+    pub warnings: Vec<StartupWarning>,
 }
 
 #[derive(Debug, Clone, Serialize)]

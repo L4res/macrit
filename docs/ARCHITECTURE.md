@@ -53,6 +53,7 @@ Comandos invocados no frontend:
 - `set_engine_paused`
 - `create_profile`
 - `update_profile_keyboard`
+- `rename_profile`
 - `select_profile`
 - `delete_profile`
 - `create_macro`
@@ -78,15 +79,33 @@ Ao modificar qualquer comando, conferir o uso em `frontend/app.js`, assinatura e
 - `SystemAction`: `Lock`, `Shutdown`, `Restart`, `Suspend`, `TaskManager`.
 - `Action`: `Key`, `Mouse`, `Delay`, `Launch`, `System`.
 - `Profile`: `id`, `name`, `is_default`, `keyboard_size`, `keyboard_layout`.
-- `Macro`: `id`, `profile_id`, `device`, `name`, `macro_type`, `actions`.
+- `Macro`: `id`, `profile_id`, `name`, `macro_type`, `actions`.
 - `Binding`: `profile_id`, `device`, `button_id`, `macro_id`, `disabled`.
-- `AppData`: `version`, `profiles`, `active_profile_id`, `macros`, `bindings`.
+- `SettingsFile`: índice persistido (`version`, `active_profile_id`, `profile_order`, idioma e opções do sistema).
+- `ProfileFile`: arquivo de um perfil (`version` + dados do `Profile` + macros + bindings).
+- `AppData`: agregado em memória (`version`, perfis, macros, bindings, idioma e opções).
 
 `keyboard_size` aceita `100`, `80` ou `60`; `keyboard_layout` aceita `abnt2`, `usQwerty` ou `latinAmericanQwerty`. Perfis antigos recebem `100`/`abnt2` via `serde(default)` e normalização.
 
-Persistência atual: `%APPDATA%/Macrit/macrit.json` no Windows, com `AppData.version = 2`.
+Persistência atual, dentro de `%APPDATA%\Macrit`:
 
-Apagar um perfil remove também suas macros e bindings. O perfil Default é protegido na camada de domínio (`AppData::delete_profile`) e não pode ser removido pela interface nem por chamadas diretas ao comando. Se o perfil apagado estiver ativo, o motor é interrompido e o perfil Default passa a ser o ativo.
+```text
+Macrit/
+├── settings.json          índice: versão, perfil ativo, ordem, idioma e opções do sistema
+├── profiles/
+│   ├── default.json       perfil reservado (nunca apagado)
+│   └── <uuid>.json        um arquivo por perfil
+└── backups/
+    └── macrit-legacy-*.json   cópia criada na migração do formato antigo
+```
+
+`settings.json` (`SettingsFile.version = 1`) não duplica nomes de perfil: guarda apenas `activeProfileId`, `profileOrder`, idioma e opções. Cada `profiles/<id>.json` (`ProfileFile.version = 1`) tem `id`, `name`, `isDefault`, `keyboardSize`, `keyboardLayout`, `macros` e `bindings` daquele perfil. O arquivo é nomeado pelo ID estável; renomear altera somente `name`. Nomes repetidos são permitidos e a interface avisa antes de confirmar.
+
+Gravações são atômicas: arquivo temporário na mesma pasta, `sync_all` e `rename` sobre o original. Um arquivo de perfil inválido é copiado para `<id>.bak`, removido da pasta ativa e reportado ao frontend por `PublicState.warnings`; os demais perfis continuam carregando. Se `settings.json` estiver corrompido, o índice é reconstruído a partir dos arquivos de perfil.
+
+Migração: na primeira abertura de uma instalação antiga, `macrit.json` é lido, normalizado, copiado para `backups/`, convertido em `settings.json` + arquivos de perfil e relido para validação. O arquivo antigo só é removido após a validação; em caso de falha ele é preservado.
+
+Apagar um perfil remove apenas o arquivo daquele perfil, atualiza o índice e também suas macros/bindings associados. O perfil Default tem ID reservado e é protegido na camada de domínio (`AppData::delete_profile`), não podendo ser removido pela interface nem por chamadas diretas ao comando. Se o perfil apagado estiver ativo, o motor é interrompido e o perfil Default passa a ser o ativo. O motor resolve bindings somente para o `activeProfileId`, então trocar de perfil não mistura atribuições.
 
 **Limitação importante:** o modelo atual associa macros ao tipo genérico de dispositivo e ao ID de botão/tecla, não a um teclado USB individual. Não mudar essa semântica silenciosamente.
 

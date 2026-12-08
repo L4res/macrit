@@ -66,3 +66,12 @@ Cada perfil persiste `keyboard_size` (`100`, `80`, `60`) e `keyboard_layout` (`a
 Essas preferÃªncias alteram apenas a exibiÃ§Ã£o e as legendas do teclado visual. Os bindings continuam associados ao mesmo `button_id`, preservando macros existentes. A geometria fÃ­sica especÃ­fica de cada padrÃ£o regional poderÃ¡ ser refinada sem nova migraÃ§Ã£o de bindings.
 
 **Motivo:** permitir configuraÃ§Ã£o independente por perfil sem quebrar a semÃ¢ntica atual de macros e sem exigir a identificaÃ§Ã£o de um teclado USB individual.
+
+## ADR-010 — Um arquivo JSON por perfil
+**Status:** adotada
+
+Os dados deixam de ficar em um único `macrit.json`. `settings.json` guarda apenas o índice (perfil ativo, ordem dos perfis, idioma e opções do sistema) e cada perfil tem seu próprio `profiles/<id>.json`, nomeado por um ID estável. O nome exibido fica dentro do arquivo do perfil, então renomear não move nem renomeia o arquivo.
+
+As gravações são atômicas e arquivos corrompidos são isolados como `.bak` sem impedir o carregamento dos demais perfis. O formato antigo é migrado automaticamente, com cópia em `backups/` e validação antes de remover o arquivo antigo.
+
+**Motivo:** evitar que um perfil corrompido derrube todos os outros, eliminar conflitos entre perfis e permitir evolução independente do formato de cada arquivo.
