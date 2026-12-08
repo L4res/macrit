@@ -28,11 +28,9 @@ Este documento reúne:
 - [x] Corrigir os tipos de macro: Uso único, Pressionar e Alternar.
 - [x] Adicionar layouts de teclado selecionáveis: 100%, 80% e 60%.
 - [x] Corrigir M4 deixando a tela de criação de macros.
-- [x] Fazer o Auto-Click funcionar.
 
 ### Roadmap (3) — Em andamento
 
-- [ ] Finalizar Auto-Click.
 - [ ] Atalho CTRL + SHIFT + M para pausar e retomar macros.
 - [ ] Corrigir layout dos botões da tela inicial e rodapé do teclado.
 - [ ] Adicionar o texto no rodapé: "Macrit é, e sempre será, gratuito, sem anúncios, e de código aberto."
@@ -79,14 +77,11 @@ Problemas identificados na auditoria arquitetural P1 (Seções 1–10), organiza
 
 ### Prioridade 2 — Robustez da engine
 
-- [ ] Definir e documentar o comportamento do Auto-Click com múltiplas entradas.
 - [ ] Documentar Alt como limitação de gravação, caso a decisão seja mantê-la.
 - [ ] Documentar F9 e CTRL + SHIFT + M como atalhos reservados.
 - [ ] Revisar a duplicação entre hook de teclado e WM_HOTKEY.
 - [ ] Avaliar interface de injeção falsificável para permitir testes automatizados da engine.
 - [ ] Testar gravação, deduplicação, cancelamento e soltura de teclas/botões.
-
-> **Comportamento intencional:** o Auto-Click infinito é uma definição do usuário. Não adicionar limite arbitrário nem classificar sua repetição infinita como bug.
 
 ### Prioridade 3 — Consistência do produto
 
@@ -234,22 +229,16 @@ Funcionalidades **concluídas pelo usuário; validação técnica pendente**. A 
 - **Alt-combos não são graváveis atualmente.** A gravação ignora combinações com Alt.
 - **F9 e CTRL + SHIFT + M são atalhos reservados.** F9 encerra a gravação; CTRL + SHIFT + M pausa/retoma a engine.
 - **A injeção por scan code depende do layout ativo do Windows.** A conversão Virtual-Key → scan code usa o layout vigente do sistema.
-- **Auto-Click utiliza apenas a primeira entrada de teclado/mouse encontrada na macro.**
 - **Não existem comandos de exclusão/renomeação de perfil.** O contrato atual só cria e seleciona perfis.
 - **Não existe importação/exportação de configurações.**
 - **Falhas de execução de aplicativos e ações de sistema não são comunicadas adequadamente.** O app não reporta erros ao usuário.
 - **Geometria visual compartilhada entre layouts lógicos.** As teclas extras físicas específicas do ABNT2 ainda não são representadas; os IDs de binding existentes são preservados.
-
-### Comportamentos intencionais (não são bug)
-
-- **Auto-Click infinito.** Repetição contínua até que o mesmo gatilho seja pressionado novamente. Não adicionar limite arbitrário.
 
 ### Comportamentos suspeitos ou ainda não testados
 
 - Duplicação entre o hook de teclado e `WM_HOTKEY` para o atalho de pausa.
 - Preservação de bindings desativados sem macro após a normalização.
 - Integridade da gravação de JSON sob interrupção/substituição do arquivo.
-- Comportamento do `Auto-Click` com múltiplas entradas na macro.
 
 ---
 

@@ -66,7 +66,6 @@ Perfis criados antes desse recurso recebem **100%** e **ABNT2** como padrões.
 | Uma única vez | Executa uma vez ao pressionar o botão/tecla. |
 | Repetir enquanto pressionado | Repete enquanto o botão/tecla estiver pressionado. |
 | Alternar | Repete a macro infinitamente até que o mesmo botão/tecla seja pressionado novamente. |
-| Auto-Click (1 ms) | Repete o botão/tecla a cada 1 ms até ser pressionado novamente. |
 
 ## Como funciona
 

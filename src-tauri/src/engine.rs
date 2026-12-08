@@ -28,11 +28,6 @@ use windows::Win32::UI::WindowsAndMessaging::{
     WM_XBUTTONUP, WM_HOTKEY,
 };
 
-#[link(name = "winmm")]
-extern "system" {
-    fn timeBeginPeriod(period: u32) -> u32;
-}
-
 static ENGINE: OnceLock<Arc<EngineShared>> = OnceLock::new();
 
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
@@ -78,22 +73,10 @@ impl RecordingState {
     }
 }
 
-struct AutoClickState {
-    slot: String,
-    stop: Arc<AtomicBool>,
-}
-
-#[derive(Clone)]
-enum ClickTarget {
-    Key(String),
-    Mouse(String),
-}
-
 pub struct EngineShared {
     data: Arc<Mutex<AppData>>,
     recording: Mutex<RecordingState>,
     slots: Mutex<HashMap<String, Arc<AtomicBool>>>,
-    auto_click: Mutex<Option<AutoClickState>>,
     one_shots: Mutex<Vec<Arc<AtomicBool>>>,
     pressed: Mutex<HashSet<String>>,
     paused: AtomicBool,
@@ -122,7 +105,6 @@ impl Engine {
             data,
             recording: Mutex::new(RecordingState::new()),
             slots: Mutex::new(HashMap::new()),
-            auto_click: Mutex::new(None),
             one_shots: Mutex::new(Vec::new()),
             pressed: Mutex::new(HashSet::new()),
             paused: AtomicBool::new(false),
@@ -222,9 +204,6 @@ impl EngineShared {
             for (_, stop) in slots.drain() {
                 stop.store(true, Ordering::Relaxed);
             }
-        }
-        if let Some(auto) = self.auto_click.lock().unwrap().take() {
-            auto.stop.store(true, Ordering::Relaxed);
         }
         for stop in self.one_shots.lock().unwrap().drain(..) {
             stop.store(true, Ordering::Relaxed);
@@ -456,11 +435,7 @@ impl EngineShared {
         }
         let id = keys::id_from_vk(vk);
         let slot = format!("{}:{}", Device::Keyboard.as_str(), id);
-        if down {
-            if self.stop_auto_click_for_slot(&slot) {
-                return true;
-            }
-        } else {
+        if !down {
             // Garante a limpeza do estado mesmo com o Macrit em primeiro plano.
             self.pressed.lock().unwrap().remove(&slot);
         }
@@ -564,27 +539,6 @@ impl EngineShared {
         }
     }
 
-    /// Interrompe o Auto-Click quando o mesmo gatilho que o iniciou é
-    /// pressionado novamente. A checagem é feita antes dos filtros de janela
-    /// em primeiro plano para que o botão sempre consiga desligar a repetição,
-    /// mesmo que o cursor esteja sobre o Macrit ou que um key-up tenha sido
-    /// perdido.
-    fn stop_auto_click_for_slot(&self, slot: &str) -> bool {
-        let mut active = self.auto_click.lock().unwrap();
-        if let Some(current) = active.as_ref() {
-            if current.slot == slot {
-                current.stop.store(true, Ordering::Relaxed);
-                *active = None;
-                // Mantém o gatilho marcado como pressionado até o key-up para
-                // que a repetição automática do teclado não reinicie o
-                // Auto-Click logo após desligá-lo.
-                self.pressed.lock().unwrap().insert(slot.to_string());
-                return true;
-            }
-        }
-        false
-    }
-
     fn handle_mouse(&self, button: &str, down: bool, over_app: bool) -> bool {
         let recording = self.recording.lock().unwrap().active;
         if recording {
@@ -598,14 +552,8 @@ impl EngineShared {
             // execute the navigation action during recording.
             return button == "M4";
         }
-        // O mesmo botão que iniciou o Auto-Click precisa conseguir desligá-lo
-        // mesmo sobre a janela do Macrit.
         let slot = format!("{}:{}", Device::Mouse.as_str(), button);
-        if down {
-            if self.stop_auto_click_for_slot(&slot) {
-                return true;
-            }
-        } else {
+        if !down {
             self.pressed.lock().unwrap().remove(&slot);
         }
         // Outside recording, clicks on the Macrit window itself are UI
@@ -715,54 +663,7 @@ impl EngineShared {
                 }
                 true
             }
-            MacroType::AutoClick => {
-                if down {
-                    let target = auto_click_target(&mac.actions);
-                    self.toggle_auto_click(slot, target);
-                }
-                true
-            }
         }
-    }
-
-    fn toggle_auto_click(&self, slot: String, target: Option<ClickTarget>) {
-        let mut active = self.auto_click.lock().unwrap();
-        if let Some(current) = active.as_ref() {
-            if current.slot == slot {
-                current.stop.store(true, Ordering::Relaxed);
-                *active = None;
-                return;
-            }
-        }
-        let Some(target) = target else {
-            return;
-        };
-        if let Some(previous) = active.take() {
-            previous.stop.store(true, Ordering::Relaxed);
-        }
-        let stop = Arc::new(AtomicBool::new(false));
-        *active = Some(AutoClickState {
-            slot: slot.clone(),
-            stop: stop.clone(),
-        });
-        drop(active);
-        thread::spawn(move || {
-            // Repeat the button/key recorded in the macro once per millisecond
-            // until the same trigger is pressed again or the engine is paused.
-            while !stop.load(Ordering::Relaxed) {
-                match &target {
-                    ClickTarget::Mouse(button) => {
-                        send_mouse(button, true);
-                        send_mouse(button, false);
-                    }
-                    ClickTarget::Key(id) => {
-                        send_key(id, true);
-                        send_key(id, false);
-                    }
-                }
-                thread::sleep(Duration::from_millis(1));
-            }
-        });
     }
 
     fn clone_shared_for_thread(&self) -> Arc<EngineShared> {
@@ -792,14 +693,6 @@ fn is_primary_click(action: &Action, down: bool) -> bool {
         Action::Mouse { button, down: action_down, .. }
             if button == "M1" && *action_down == down
     )
-}
-
-fn auto_click_target(actions: &[Action]) -> Option<ClickTarget> {
-    actions.iter().find_map(|action| match action {
-        Action::Key { id, .. } => Some(ClickTarget::Key(id.clone())),
-        Action::Mouse { button, .. } => Some(ClickTarget::Mouse(button.clone())),
-        _ => None,
-    })
 }
 
 fn is_delay(action: &Action) -> bool {
@@ -1040,7 +933,6 @@ fn log_hotkey_failure(message: &str) {
 
 fn run_hooks(shared: Arc<EngineShared>) {
     unsafe {
-        let _ = timeBeginPeriod(1);
         // Registra o atalho global de pausa na mesma thread da fila de
         // mensagens. O hook de baixo nível continua sendo o caminho principal,
         // mas o RegisterHotKey garante o funcionamento mesmo quando outro hook

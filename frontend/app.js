@@ -70,12 +70,6 @@
       icon: "toggle_on",
       descKey: "macroType.toggle.desc",
     },
-    autoClick: {
-      labelKey: "macroType.autoClick.label",
-      shortKey: "macroType.autoClick.short",
-      icon: "ads_click",
-      descKey: "macroType.autoClick.desc",
-    },
   };
 
   const SYSTEM_ACTIONS = {
@@ -2055,18 +2049,10 @@
       .join("");
   }
 
-  function editorInfoMarkup() {
-    if (S.editor.type === "autoClick") {
-      return `<div class="editor-info warn">${icon("warning")}<span>${t("editor.autoClickInfo")}</span></div>`;
-    }
-    return "";
-  }
-
   function renderEditor() {
     const editor = S.editor;
     const profileName = activeProfile()?.name || "Default";
     const typeInfo = MACRO_TYPES[editor.type];
-    const isAuto = editor.type === "autoClick";
 
     app.innerHTML = `<div class="screen">
       <header class="topbar">
@@ -2128,8 +2114,6 @@
               <div id="recording-banner"></div>
               <div class="timeline" id="timeline" tabindex="-1"></div>
             </div>
-
-            <div id="editor-info-slot">${editorInfoMarkup()}</div>
           </section>
 
           <footer class="editor-footer">
@@ -2164,8 +2148,6 @@
         if (typeLabel) typeLabel.textContent = t(MACRO_TYPES[editor.type].labelKey);
         const typeDesc = document.getElementById("type-desc");
         if (typeDesc) typeDesc.textContent = t(MACRO_TYPES[editor.type].descKey);
-        const infoSlot = document.getElementById("editor-info-slot");
-        if (infoSlot) infoSlot.innerHTML = editorInfoMarkup();
       }),
     );
 
@@ -2463,7 +2445,7 @@
       document.getElementById("macro-name")?.focus();
       return false;
     }
-    if (!editor.actions.length && editor.type !== "autoClick") {
+    if (!editor.actions.length) {
       toast(t("editor.actionsRequired"), "error");
       return false;
     }

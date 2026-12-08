@@ -74,7 +74,7 @@ Ao modificar qualquer comando, conferir o uso em `frontend/app.js`, assinatura e
 ## 4. Modelo de domínio atual
 
 - `Device`: `Keyboard` ou `Mouse`.
-- `MacroType`: `Once`, `WhilePressed`, `Toggle`, `AutoClick`.
+- `MacroType`: `Once`, `WhilePressed`, `Toggle`.
 - `SystemAction`: `Lock`, `Shutdown`, `Restart`, `Suspend`, `TaskManager`.
 - `Action`: `Key`, `Mouse`, `Delay`, `Launch`, `System`.
 - `Profile`: `id`, `name`, `is_default`, `keyboard_size`, `keyboard_layout`.

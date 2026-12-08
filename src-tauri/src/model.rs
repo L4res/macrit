@@ -60,7 +60,6 @@ pub enum MacroType {
     Once,
     WhilePressed,
     Toggle,
-    AutoClick,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
