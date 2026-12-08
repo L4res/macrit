@@ -642,10 +642,7 @@ impl EngineShared {
             let Some(macro_id) = binding.macro_id else {
                 return false;
             };
-            data.macros
-                .iter()
-                .find(|m| m.id == macro_id && m.device == device)
-                .cloned()
+            data.macros.iter().find(|m| m.id == macro_id).cloned()
         };
 
         let Some(mac) = macro_opt else {

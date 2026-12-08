@@ -165,7 +165,6 @@ fn delete_profile(
 #[tauri::command]
 fn create_macro(
     state: tauri::State<'_, AppState>,
-    device: Device,
     name: String,
     macro_type: MacroType,
     actions: Vec<Action>,
@@ -181,7 +180,6 @@ fn create_macro(
     let mac = Macro {
         id: uuid::Uuid::new_v4().to_string(),
         profile_id: data.active_profile_id.clone(),
-        device,
         name,
         macro_type,
         actions,
@@ -273,10 +271,19 @@ fn set_binding(
     let valid = data
         .macros
         .iter()
-        .any(|m| m.id == macro_id && m.profile_id == profile_id && m.device == device);
+        .any(|m| m.id == macro_id && m.profile_id == profile_id);
     if !valid {
-        return Err("A macro não pertence ao perfil ou dispositivo atual.".into());
+        return Err("A macro não pertence ao perfil atual.".into());
     }
+    // Uma macro pode estar no teclado e no mouse ao mesmo tempo, mas só em um
+    // botão de cada dispositivo. Ao vincular em outro botão do mesmo
+    // dispositivo, ela é movida (o vínculo antigo é removido).
+    data.bindings.retain(|b| {
+        !(b.profile_id == profile_id
+            && b.device == device
+            && b.button_id != button_id
+            && b.macro_id.as_deref() == Some(macro_id.as_str()))
+    });
     upsert_binding(&mut data, device, button_id, Some(macro_id), false);
     save_locked(&data)?;
     drop(data);

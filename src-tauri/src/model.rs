@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 
 pub const DEFAULT_PROFILE_ID: &str = "default";
-pub const APP_DATA_VERSION: u32 = 2;
+pub const APP_DATA_VERSION: u32 = 3;
 pub const DEFAULT_KEYBOARD_SIZE: &str = "100";
 pub const DEFAULT_KEYBOARD_LAYOUT: &str = "abnt2";
 
@@ -114,7 +114,6 @@ pub struct Profile {
 pub struct Macro {
     pub id: String,
     pub profile_id: String,
-    pub device: Device,
     pub name: String,
     pub macro_type: MacroType,
     pub actions: Vec<Action>,
@@ -282,7 +281,6 @@ mod tests {
         data.macros.push(Macro {
             id: "m1".into(),
             profile_id: "p1".into(),
-            device: Device::Keyboard,
             name: "Macro".into(),
             macro_type: MacroType::Once,
             actions: Vec::new(),
@@ -361,5 +359,37 @@ mod tests {
         assert_eq!(normalize_language("en"), "en");
         assert_eq!(normalize_language("es"), "es");
         assert_eq!(normalize_language("fr"), "pt-BR");
+    }
+
+    #[test]
+    fn migrates_device_macros_into_a_single_list_without_losing_bindings() {
+        let raw = r#"{
+            "version": 2,
+            "profiles": [{"id":"default","name":"Default","isDefault":true,"keyboardSize":"100","keyboardLayout":"abnt2"}],
+            "activeProfileId": "default",
+            "macros": [
+                {"id":"k1","profileId":"default","device":"keyboard","name":"Igual","macroType":"once","actions":[]},
+                {"id":"m1","profileId":"default","device":"mouse","name":"Igual","macroType":"toggle","actions":[]}
+            ],
+            "bindings": [
+                {"profileId":"default","device":"keyboard","buttonId":"F1","macroId":"k1","disabled":false},
+                {"profileId":"default","device":"mouse","buttonId":"M4","macroId":"m1","disabled":false}
+            ]
+        }"#;
+        let mut data: AppData = serde_json::from_str(raw).unwrap();
+        data.normalize();
+        assert_eq!(data.version, APP_DATA_VERSION);
+        assert_eq!(data.macros.len(), 2);
+        assert_eq!(data.macros[0].name, "Igual");
+        assert_eq!(data.macros[1].name, "Igual");
+        assert_eq!(data.bindings.len(), 2);
+        assert!(data
+            .bindings
+            .iter()
+            .any(|b| b.macro_id.as_deref() == Some("k1")));
+        assert!(data
+            .bindings
+            .iter()
+            .any(|b| b.macro_id.as_deref() == Some("m1")));
     }
 }

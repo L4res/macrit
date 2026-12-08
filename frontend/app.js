@@ -270,12 +270,8 @@
     return keyboardLegend(id, fallback, layout);
   }
 
-  function macrosForDevice(device) {
-    return S.macros.filter((m) => m.device === device);
-  }
-
   function macrosForCurrent() {
-    return macrosForDevice(S.device);
+    return S.macros;
   }
 
   function macroById(id) {
@@ -962,21 +958,67 @@
     return S.device === "mouse" ? mouseKeyLabel(id) : keyLabel(id);
   }
 
+  const BADGE_KEY_LABELS = {
+    Space: "Spc",
+    Backspace: "Bksp",
+    Enter: "Ent",
+    Insert: "Ins",
+    ShiftLeft: "Shft",
+    ShiftRight: "Shft",
+    ScrollLock: "Scrl",
+    PrintScreen: "PrtS",
+    ContextMenu: "Menu",
+  };
+
+  function macroBadgeText(device, buttonId) {
+    if (device === "mouse") return buttonId;
+    const short = BADGE_KEY_LABELS[buttonId];
+    if (short) return short;
+    const label = keyLabel(buttonId);
+    return label.length <= 4 ? label : `${label.slice(0, 3)}…`;
+  }
+
+  function macroBadgesMarkup(macro) {
+    const byDevice = {};
+    S.bindings.forEach((binding) => {
+      if (
+        binding.profileId === S.activeProfileId &&
+        !binding.disabled &&
+        binding.macroId === macro.id &&
+        !byDevice[binding.device]
+      ) {
+        byDevice[binding.device] = binding;
+      }
+    });
+    const badges = ["keyboard", "mouse"]
+      .filter((device) => byDevice[device])
+      .map((device) => {
+        const binding = byDevice[device];
+        const fullLabel =
+          device === "mouse" ? mouseKeyLabel(binding.buttonId) : keyLabel(binding.buttonId);
+        return `<span class="macro-badge assigned" title="${esc(fullLabel)}" aria-label="${esc(fullLabel)}">${esc(
+          macroBadgeText(device, binding.buttonId),
+        )}</span>`;
+      });
+    if (!badges.length) {
+      return `<span class="macro-badges"><span class="macro-badge empty" aria-hidden="true"></span></span>`;
+    }
+    return `<span class="macro-badges">${badges.join("")}</span>`;
+  }
+
   function macroItemMarkup(macro) {
     const type = MACRO_TYPES[macro.macroType] || MACRO_TYPES.once;
-    const isAuto = macro.macroType === "autoClick";
     const stepLabel = t(
       macro.actions.length === 1 ? "macro.steps.one" : "macro.steps.many",
       { count: macro.actions.length },
     );
-    return `<div class="macro-item" draggable="false" data-macro-id="${esc(macro.id)}" title="${esc(t("macro.dragHint"))}">
-      <span class="macro-badge ${isAuto ? "green" : ""}">M</span>
+    return `<div class="macro-item" role="button" tabindex="0" draggable="false" data-macro-id="${esc(macro.id)}" title="${esc(t("macro.dragHint"))}" aria-label="${esc(`${macro.name} — ${t("macro.dragHint")}`)}">
+      ${macroBadgesMarkup(macro)}
       <span class="macro-info">
         <span class="macro-name">${esc(macro.name)}</span>
         <span class="macro-meta">${esc(t(type.shortKey))} • ${esc(stepLabel)}</span>
       </span>
       <span class="macro-actions">
-        <button type="button" class="icon-btn" data-edit-macro="${esc(macro.id)}" title="${esc(t("macro.edit"))}" aria-label="${esc(t("macro.edit"))}">${icon("edit")}</button>
         <button type="button" class="icon-btn danger" data-delete-macro="${esc(macro.id)}" title="${esc(t("macro.delete"))}" aria-label="${esc(t("macro.delete"))}">${icon("delete")}</button>
       </span>
     </div>`;
@@ -1095,13 +1137,14 @@
         if (Date.now() < S.suppressMacroClickUntil) return;
         nav(`#/editor?device=${S.device}&id=${encodeURIComponent(item.dataset.macroId)}`);
       });
+      item.addEventListener("keydown", (event) => {
+        if (event.target !== item) return;
+        if (event.key !== "Enter" && event.key !== " ") return;
+        event.preventDefault();
+        if (Date.now() < S.suppressMacroClickUntil) return;
+        nav(`#/editor?device=${S.device}&id=${encodeURIComponent(item.dataset.macroId)}`);
+      });
     });
-    document.querySelectorAll("[data-edit-macro]").forEach((btn) =>
-      btn.addEventListener("click", (event) => {
-        event.stopPropagation();
-        nav(`#/editor?device=${S.device}&id=${encodeURIComponent(btn.dataset.editMacro)}`);
-      }),
-    );
     document.querySelectorAll("[data-delete-macro]").forEach((btn) =>
       btn.addEventListener("click", (event) => {
         event.stopPropagation();
@@ -1423,10 +1466,6 @@
     }
     const macro = macroById(macroId);
     if (!macro) return;
-    if (macro.device !== S.device) {
-      toast(t("device.wrongDevice"), "error");
-      return;
-    }
     try {
       await api("set_binding", { device: S.device, buttonId, macroId });
       await loadState();
@@ -1455,7 +1494,7 @@
       body: `<div class="choice-list">
         <button type="button" class="choice" id="choice-select" ${isM1 ? "disabled" : ""}>
           ${icon("bolt")}
-          <span><strong>${esc(t("button.selectMacro"))}</strong><small>${isM1 ? esc(t("button.selectMacroM1")) : esc(t("button.selectMacroDesc", { device: deviceName(S.device).toLowerCase() }))}</small></span>
+          <span><strong>${esc(t("button.selectMacro"))}</strong><small>${isM1 ? esc(t("button.selectMacroM1")) : esc(t("button.selectMacroDesc"))}</small></span>
           ${icon("chevron_right")}
         </button>
         <button type="button" class="choice" id="choice-reset">
@@ -1757,7 +1796,7 @@
         S.editor = {
           key,
           id: macro.id,
-          device: macro.device,
+          device,
           name: macro.name,
           type: macro.macroType,
           actions: JSON.parse(JSON.stringify(macro.actions)),
@@ -2458,7 +2497,6 @@
         toast(t("editor.updated", { name: editor.name.trim() }));
       } else {
         await api("create_macro", {
-          device: editor.device,
           name: editor.name.trim(),
           macroType: editor.type,
           actions,

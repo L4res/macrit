@@ -1276,7 +1276,7 @@ button:disabled {
   border-top: 0;
   text-align: left;
   color: var(--on-surface);
-  cursor: grab;
+  cursor: pointer;
   transition: background 80ms ease-out;
 }
 
@@ -1284,8 +1284,14 @@ button:disabled {
   background: var(--surface-container);
 }
 
+.macro-item:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: -2px;
+  background: var(--surface-container);
+}
+
 .macro-item:active {
-  cursor: grabbing;
+  cursor: pointer;
 }
 
 .macro-item {
@@ -1326,23 +1332,37 @@ body.step-dragging {
   user-select: none;
 }
 
+.macro-badges {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex: 0 0 auto;
+}
+
 .macro-badge {
   width: 20px;
   height: 20px;
-  flex: 0 0 auto;
-  display: grid;
-  place-items: center;
+  flex: 0 0 20px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
   background: var(--surface-highest);
+  border: 1px solid transparent;
   border-radius: 2px;
   font-family: var(--font-mono);
-  font-size: 10px;
+  font-size: 8px;
+  line-height: 1;
   font-weight: 700;
+  letter-spacing: -0.02em;
   color: var(--on-surface);
+  overflow: hidden;
+  white-space: nowrap;
 }
 
-.macro-badge.green {
-  background: var(--success-container);
-  color: var(--on-success-container);
+.macro-badge.assigned {
+  background: var(--accent-soft);
+  border-color: var(--primary);
+  color: var(--primary);
 }
 
 .macro-info {
@@ -1371,6 +1391,23 @@ body.step-dragging {
   gap: 2px;
   opacity: 0;
   transition: opacity 80ms ease-out;
+}
+
+.macro-actions .icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  line-height: 1;
+}
+
+.macro-actions .icon-btn .material-symbols-outlined {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  margin: 0;
+  padding: 0;
+  line-height: 1;
 }
 
 .macro-item:hover .macro-actions,

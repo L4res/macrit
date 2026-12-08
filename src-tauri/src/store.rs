@@ -1,4 +1,4 @@
-use crate::model::AppData;
+use crate::model::{AppData, APP_DATA_VERSION};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -19,7 +19,14 @@ pub fn load() -> AppData {
         .ok()
         .and_then(|raw| serde_json::from_str::<AppData>(&raw).ok())
         .unwrap_or_default();
+    let previous_version = data.version;
     data.normalize();
+    if previous_version < APP_DATA_VERSION {
+        // Persiste a migração assim que o arquivo antigo é lido. O campo
+        // `device` das macros antigas é ignorado, e as macros passam a viver
+        // na lista única do perfil sem perder vínculos.
+        let _ = save(&data);
+    }
     data
 }
 

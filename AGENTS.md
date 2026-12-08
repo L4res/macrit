@@ -22,7 +22,7 @@ Antes de mudar qualquer comando:
 4. mantenha os nomes de campos camelCase compatíveis com Serde;
 5. adicione testes e atualize a documentação do contrato.
 
-O estado persistido atual tem `AppData.version = 2`, perfis, macros e bindings. Cada perfil guarda suas preferências visuais de teclado em `keyboard_size` (`100`, `80` ou `60`) e `keyboard_layout` (`abnt2`, `usQwerty` ou `latinAmericanQwerty`); perfis antigos são migrados para `100`/`abnt2`. Os bindings atuais são associados a perfil + tipo genérico (`Keyboard`/`Mouse`) + `button_id`; não são associados a uma instância USB. Uma futura associação por dispositivo exige decisão explícita e migração compatível.
+O estado persistido atual tem `AppData.version = 3`, perfis, macros e bindings. Cada perfil guarda suas preferências visuais de teclado em `keyboard_size` (`100`, `80` ou `60`) e `keyboard_layout` (`abnt2`, `usQwerty` ou `latinAmericanQwerty`); perfis antigos são migrados para `100`/`abnt2`. As macros pertencem apenas ao perfil e aparecem na mesma lista nas abas Teclado e Mouse; o campo `device` de macros antigas é ignorado na migração para a versão 3. Os bindings são associados a perfil + tipo genérico (`Keyboard`/`Mouse`) + `button_id` e podem apontar para qualquer macro do perfil; a mesma macro pode estar em um botão do teclado e em um do mouse ao mesmo tempo, mas só em um botão de cada dispositivo. Bindings não são associados a uma instância USB. Uma futura associação por dispositivo exige decisão explícita e migração compatível.
 
 ## 16. Encerramento de alterações e commits
 
