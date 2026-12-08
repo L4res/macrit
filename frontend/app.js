@@ -183,6 +183,7 @@
     editor: null,
     closeToTray: false,
     startWithWindows: false,
+    shownWarnings: new Set(),
   };
 
   let recordingTimer = null;
@@ -378,12 +379,21 @@
     }
   }
 
+  function translateBackendError(message) {
+    // The backend sends stable codes for storage failures so they follow the
+    // selected interface language instead of appearing only in Portuguese.
+    if (typeof message === "string" && message.startsWith("i18n:")) {
+      return t(message.slice(5));
+    }
+    return message;
+  }
+
   async function api(command, args = {}) {
     try {
       return await invoke(command, args);
     } catch (error) {
-      const message = typeof error === "string" ? error : error?.message || t("error.unexpected");
-      toast(message, "error");
+      const raw = typeof error === "string" ? error : error?.message || t("error.unexpected");
+      toast(translateBackendError(raw), "error");
       throw error;
     }
   }
@@ -593,6 +603,12 @@
     S.recording = !!state.recording;
     S.closeToTray = !!state.closeToTray;
     S.startWithWindows = !!state.startWithWindows;
+    (state.warnings || []).forEach((warning) => {
+      const key = `${warning.code}:${warning.name || ""}`;
+      if (S.shownWarnings.has(key)) return;
+      S.shownWarnings.add(key);
+      toast(t(`warning.${warning.code}`, { name: warning.name || "" }), "error");
+    });
   }
 
   /* ------------------------------------------------------------------ */
@@ -668,11 +684,22 @@
     const input = modal.querySelector("#new-profile-name");
     const sizeSelect = modal.querySelector("#new-profile-keyboard-size");
     const layoutSelect = modal.querySelector("#new-profile-keyboard-layout");
+    const submitButton = modal.querySelector("#confirm-create-profile");
+    let duplicateAcknowledged = false;
     const submit = async () => {
       const name = input.value.trim();
       if (!name) {
         errorBox(modal, t("profileDialog.nameRequired"));
         input.focus();
+        return;
+      }
+      const duplicate = S.profiles.some(
+        (profile) => profile.name.toLocaleLowerCase() === name.toLocaleLowerCase(),
+      );
+      if (duplicate && !duplicateAcknowledged) {
+        duplicateAcknowledged = true;
+        errorBox(modal, t("profileDialog.duplicateWarning", { name }));
+        submitButton.textContent = t("profileDialog.createAnyway");
         return;
       }
       try {
@@ -689,8 +716,12 @@
         /* toast já exibido */
       }
     };
-    modal.querySelector("#confirm-create-profile").addEventListener("click", submit);
+    submitButton.addEventListener("click", submit);
     modal.querySelector("[data-close-dialog]").addEventListener("click", closeDialog);
+    input.addEventListener("input", () => {
+      duplicateAcknowledged = false;
+      submitButton.textContent = t("profileDialog.create");
+    });
     input.addEventListener("keydown", (event) => {
       if (event.key === "Enter") submit();
     });
@@ -743,6 +774,65 @@
     });
   }
 
+  function openRenameProfileDialog(profile) {
+    const modal = openDialog({
+      title: t("profile.renameTitle"),
+      subtitle: t("profile.renameSubtitle"),
+      body: `<div class="field">
+          <label class="field-label" for="rename-profile-name">${esc(t("profileDialog.nameLabel"))}</label>
+          <input id="rename-profile-name" class="input" maxlength="40" value="${esc(profile.name)}" autocomplete="off" />
+        </div>
+        <div class="modal-error" role="alert"></div>`,
+      footer: `<button type="button" class="btn btn-secondary" data-close-dialog>${esc(t("common.cancel"))}</button>
+        <button type="button" class="btn btn-primary" id="confirm-rename-profile">${esc(t("common.save"))}</button>`,
+      keepMenus: true,
+    });
+    const input = modal.querySelector("#rename-profile-name");
+    const submitButton = modal.querySelector("#confirm-rename-profile");
+    let duplicateAcknowledged = false;
+    const submit = async () => {
+      const name = input.value.trim();
+      if (!name) {
+        errorBox(modal, t("profileDialog.nameRequired"));
+        input.focus();
+        return;
+      }
+      const duplicate = S.profiles.some(
+        (item) =>
+          item.id !== profile.id &&
+          item.name.toLocaleLowerCase() === name.toLocaleLowerCase(),
+      );
+      if (duplicate && !duplicateAcknowledged) {
+        duplicateAcknowledged = true;
+        errorBox(modal, t("profile.renameDuplicateWarning", { name }));
+        submitButton.textContent = t("profile.renameAnyway");
+        return;
+      }
+      try {
+        await api("rename_profile", { profileId: profile.id, name });
+        closeDialog();
+        await loadState();
+        toast(t("profile.renamedToast", { name }));
+        render();
+      } catch {
+        /* toast já exibido */
+      }
+    };
+    submitButton.addEventListener("click", submit);
+    modal.querySelector("[data-close-dialog]").addEventListener("click", closeDialog);
+    input.addEventListener("input", () => {
+      duplicateAcknowledged = false;
+      submitButton.textContent = t("common.save");
+    });
+    input.addEventListener("keydown", (event) => {
+      if (event.key === "Enter") submit();
+    });
+    setTimeout(() => {
+      input.focus();
+      input.select();
+    }, 30);
+  }
+
   /* ------------------------------------------------------------------ */
   /* Home                                                               */
   /* ------------------------------------------------------------------ */
@@ -765,6 +855,9 @@
               <span class="menu-item-sub">${profile.isDefault ? t("device.defaultProfile") : t("device.customProfile")}</span>
             </span>
             ${active ? icon("check") : ""}
+          </button>
+          <button type="button" class="icon-btn profile-rename" data-rename-profile="${esc(profile.id)}" title="${esc(t("profile.renameTooltip"))}" aria-label="${esc(t("profile.renameTooltip"))}">
+            ${icon("edit")}
           </button>
           ${deleteButton}
         </div>`;
@@ -921,6 +1014,15 @@
         } catch {
           /* toast já exibido */
         }
+      }),
+    );
+    document.querySelectorAll("[data-rename-profile]").forEach((el) =>
+      el.addEventListener("click", (event) => {
+        event.stopPropagation();
+        const profile = S.profiles.find((p) => p.id === el.dataset.renameProfile);
+        if (!profile) return;
+        menu.hidden = true;
+        openRenameProfileDialog(profile);
       }),
     );
     document.querySelectorAll("[data-delete-profile]").forEach((el) =>
