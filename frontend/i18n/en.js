@@ -256,7 +256,7 @@ window.MacritI18n.en = {
   "editor.dragStep": "Step {step}",
   "editor.systemTitle": "System",
   "editor.systemSubtitle": "Choose the command the macro should run.",
-  "editor.recordingBanner": "<span class=\"rec-dot\"></span><span><strong>Recording…</strong> press the keys right here — no need to open another program. Mouse clicks are captured in any application; the primary click (M1) on the Macrit interface is not recorded. Press <strong>F9</strong> or click <strong>Stop</strong> at the top. <span class=\"rec-count\" id=\"rec-count\">{count}</span></span>",
+  "editor.recordingBanner": "<span class=\"rec-dot\"></span><span><strong>Recording…</strong> press keys and mouse clicks here. Press <strong>F9</strong> or click <strong>Stop</strong> at the top to finish recording. <span class=\"rec-count\" id=\"rec-count\">{count}</span></span>",
   "editor.captureCount.one": "{count} action captured",
   "editor.captureCount.many": "{count} actions captured",
   "editor.recordingStarted": "Recording started. Press the keys right here or switch to another application.",

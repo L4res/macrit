@@ -256,7 +256,7 @@ window.MacritI18n["pt-BR"] = {
   "editor.dragStep": "Etapa {step}",
   "editor.systemTitle": "Sistema",
   "editor.systemSubtitle": "Escolha o comando que a macro deve executar.",
-  "editor.recordingBanner": "<span class=\"rec-dot\"></span><span><strong>Gravando…</strong> pressione as teclas aqui mesmo — não precisa abrir outro programa. Os cliques do mouse são capturados em qualquer aplicativo; o clique primário (M1) na interface do Macrit não é gravado. Pressione <strong>F9</strong> ou clique em <strong>Parar</strong> no topo. <span class=\"rec-count\" id=\"rec-count\">{count}</span></span>",
+  "editor.recordingBanner": "<span class=\"rec-dot\"></span><span><strong>Gravando…</strong> pressione as teclas e cliques do mouse aqui. Pressione <strong>F9</strong> ou clique em <strong>Parar</strong> no topo para terminar de gravar. <span class=\"rec-count\" id=\"rec-count\">{count}</span></span>",
   "editor.captureCount.one": "{count} ação capturada",
   "editor.captureCount.many": "{count} ações capturadas",
   "editor.recordingStarted": "Gravação iniciada. Pressione as teclas aqui mesmo ou alterne para outro aplicativo.",
