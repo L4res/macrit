@@ -3,7 +3,7 @@ use crate::model::{Action, AppData, Binding, Device, Macro, MacroType, SystemAct
 use std::collections::{HashMap, HashSet};
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::thread;
 use std::time::{Duration, Instant};
 use tauri::Emitter;
@@ -73,11 +73,70 @@ impl RecordingState {
     }
 }
 
+/// Sinal de cancelamento de uma execução de macro. O `Condvar` permite que
+/// atrasos longos acordem imediatamente quando o usuário manda parar, em vez
+/// de esperar o fim de um `sleep` não interrompível.
+struct CancelToken {
+    cancelled: AtomicBool,
+    lock: Mutex<()>,
+    condvar: Condvar,
+}
+
+impl CancelToken {
+    fn new() -> Self {
+        Self {
+            cancelled: AtomicBool::new(false),
+            lock: Mutex::new(()),
+            condvar: Condvar::new(),
+        }
+    }
+
+    fn cancel(&self) {
+        // Seta a flag antes de pegar o lock. Se o worker já estiver prestes a
+        // dormir, ele verá a flag ao adquirir o lock e não dormirá.
+        if self.cancelled.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        let _guard = self.lock.lock().unwrap();
+        self.condvar.notify_all();
+    }
+
+    fn is_cancelled(&self) -> bool {
+        self.cancelled.load(Ordering::SeqCst)
+    }
+
+    /// Espera até `timeout` ou até o cancelamento. Retorna `true` quando
+    /// cancelado. Acorda imediatamente no `notify_all`, sem polling.
+    fn wait_cancelled(&self, timeout: Duration) -> bool {
+        if self.is_cancelled() {
+            return true;
+        }
+        let guard = self.lock.lock().unwrap();
+        if self.is_cancelled() {
+            return true;
+        }
+        let (guard, _) = self.condvar.wait_timeout(guard, timeout).unwrap();
+        let cancelled = self.is_cancelled();
+        drop(guard);
+        cancelled
+    }
+}
+
+/// Uma execução ativa. É indexada pelo ID da macro para garantir que acionar
+/// a mesma macro de novo (por outro botão, tecla repetida ou tipo "Once") não
+/// crie execuções acumuladas.
+struct Execution {
+    macro_id: String,
+    slot: String,
+    macro_type: MacroType,
+    cancel: Arc<CancelToken>,
+}
+
 pub struct EngineShared {
     data: Arc<Mutex<AppData>>,
     recording: Mutex<RecordingState>,
-    slots: Mutex<HashMap<String, Arc<AtomicBool>>>,
-    one_shots: Mutex<Vec<Arc<AtomicBool>>>,
+    running: Mutex<HashMap<String, Arc<Execution>>>,
+    running_changed: Condvar,
     pressed: Mutex<HashSet<String>>,
     paused: AtomicBool,
     pause_hotkey_down: AtomicBool,
@@ -104,8 +163,8 @@ impl Engine {
         let shared = Arc::new(EngineShared {
             data,
             recording: Mutex::new(RecordingState::new()),
-            slots: Mutex::new(HashMap::new()),
-            one_shots: Mutex::new(Vec::new()),
+            running: Mutex::new(HashMap::new()),
+            running_changed: Condvar::new(),
             pressed: Mutex::new(HashSet::new()),
             paused: AtomicBool::new(false),
             pause_hotkey_down: AtomicBool::new(false),
@@ -179,6 +238,14 @@ impl Engine {
     pub fn stop_all(&self) {
         self.shared.stop_all();
     }
+
+    /// Cancela tudo e espera (com limite) as threads soltarem as teclas/botões
+    /// que ainda estejam pressionados. Usado ao fechar/sair do programa, quando
+    /// o processo pode terminar logo depois.
+    pub fn stop_all_and_wait(&self) {
+        self.shared.stop_all();
+        self.shared.wait_until_idle(Duration::from_millis(150));
+    }
 }
 
 fn is_this_process_window(hwnd: HWND) -> bool {
@@ -199,16 +266,49 @@ fn is_this_process_window(hwnd: HWND) -> bool {
 
 impl EngineShared {
     fn stop_all(&self) {
-        {
-            let mut slots = self.slots.lock().unwrap();
-            for (_, stop) in slots.drain() {
-                stop.store(true, Ordering::Relaxed);
+        self.pressed.lock().unwrap().clear();
+        // Clona os Arcs antes de cancelar para não segurar o lock enquanto os
+        // workers acordam e tentam remover suas entradas.
+        let executions: Vec<Arc<Execution>> =
+            self.running.lock().unwrap().values().cloned().collect();
+        for execution in executions {
+            execution.cancel.cancel();
+        }
+    }
+
+    /// Remove uma execução do registro somente se ainda for a mesma instância.
+    /// Uma nova execução da mesma macro pode ter começado antes de a antiga
+    /// terminar, e ela não pode ser removida por engano.
+    fn remove_execution(&self, execution: &Arc<Execution>) {
+        let mut running = self.running.lock().unwrap();
+        if let Some(existing) = running.get(&execution.macro_id) {
+            if Arc::ptr_eq(existing, execution) {
+                running.remove(&execution.macro_id);
             }
         }
-        for stop in self.one_shots.lock().unwrap().drain(..) {
-            stop.store(true, Ordering::Relaxed);
+        if running.is_empty() {
+            self.running_changed.notify_all();
         }
-        self.pressed.lock().unwrap().clear();
+    }
+
+    fn finish_execution(&self, execution: &Arc<Execution>) {
+        self.remove_execution(execution);
+    }
+
+    fn wait_until_idle(&self, timeout: Duration) {
+        let deadline = Instant::now() + timeout;
+        let mut running = self.running.lock().unwrap();
+        while !running.is_empty() {
+            let now = Instant::now();
+            if now >= deadline {
+                break;
+            }
+            let (guard, _) = self
+                .running_changed
+                .wait_timeout(running, deadline - now)
+                .unwrap();
+            running = guard;
+        }
     }
 
     fn set_paused(&self, paused: bool) {
@@ -570,7 +670,10 @@ impl EngineShared {
             return false;
         }
 
-        let macro_opt = {
+        // Resolve apenas o vínculo e o ID da macro. O clone da macro (que pode
+        // ter centenas de etapas) fica para a thread de execução, nunca para o
+        // callback do hook — inclusive no caminho de parada.
+        let macro_id = {
             let data = self.data.lock().unwrap();
             let binding: Option<Binding> = data
                 .bindings
@@ -590,100 +693,108 @@ impl EngineShared {
             let Some(macro_id) = binding.macro_id else {
                 return false;
             };
-            data.macros.iter().find(|m| m.id == macro_id).cloned()
+            macro_id
         };
 
-        let Some(mac) = macro_opt else {
-            return false;
-        };
         let slot = format!("{}:{}", device.as_str(), button_id);
+        if !down {
+            self.pressed.lock().unwrap().remove(&slot);
+        }
+
+        // Uma única execução por macro: qualquer acionamento da mesma macro
+        // (mesmo vindo de outro botão) encontra a execução ativa aqui.
+        let existing = self.running.lock().unwrap().get(&macro_id).cloned();
+        let existing = existing.filter(|execution| {
+            if execution.cancel.is_cancelled() {
+                // Execução já cancelada, mas cuja thread ainda não terminou a
+                // limpeza. Não deve impedir um novo acionamento.
+                self.remove_execution(execution);
+                false
+            } else {
+                true
+            }
+        });
+        if let Some(execution) = existing {
+            match execution.macro_type {
+                MacroType::Once => {}
+                MacroType::WhilePressed => {
+                    if !down && execution.slot == slot {
+                        execution.cancel.cancel();
+                        self.remove_execution(&execution);
+                    }
+                }
+                MacroType::Toggle => {
+                    if down {
+                        execution.cancel.cancel();
+                        self.remove_execution(&execution);
+                    }
+                }
+            }
+            return true;
+        }
+
+        if !down {
+            return true;
+        }
 
         // Only the first key-down should act. Windows keeps sending repeated
         // key-down messages while a key is held, which would otherwise fire
         // "Once" macros again and rapidly flip "Toggle" macros on and off.
-        let fresh = if down {
-            self.pressed.lock().unwrap().insert(slot.clone())
-        } else {
-            self.pressed.lock().unwrap().remove(&slot);
-            true
-        };
-        if !fresh {
+        if !self.pressed.lock().unwrap().insert(slot.clone()) {
             return true;
         }
 
-        match mac.macro_type {
-            MacroType::Once => {
-                if down {
-                    let stop = Arc::new(AtomicBool::new(false));
-                    self.one_shots.lock().unwrap().push(stop.clone());
-                    let shared = self.clone_shared_for_thread();
-                    thread::spawn(move || {
-                        execute_macro(shared.clone(), mac, stop.clone(), false);
-                        shared.finish_one_shot(&stop);
-                    });
-                }
-                true
+        let macro_type = {
+            let data = self.data.lock().unwrap();
+            data.macros
+                .iter()
+                .find(|m| m.id == macro_id)
+                .map(|m| m.macro_type.clone())
+        };
+        let Some(macro_type) = macro_type else {
+            self.pressed.lock().unwrap().remove(&slot);
+            return false;
+        };
+
+        let cancel = Arc::new(CancelToken::new());
+        let execution = Arc::new(Execution {
+            macro_id: macro_id.clone(),
+            slot,
+            macro_type: macro_type.clone(),
+            cancel: cancel.clone(),
+        });
+        {
+            let mut running = self.running.lock().unwrap();
+            // Reconfere sob o lock para não iniciar duas execuções quando o
+            // mesmo hook entrega dois eventos quase simultâneos.
+            if running.contains_key(&macro_id) {
+                drop(running);
+                self.pressed.lock().unwrap().remove(&execution.slot);
+                return true;
             }
-            MacroType::WhilePressed => {
-                if down {
-                    let mut slots = self.slots.lock().unwrap();
-                    if !slots.contains_key(&slot) {
-                        let stop = Arc::new(AtomicBool::new(false));
-                        slots.insert(slot.clone(), stop.clone());
-                        drop(slots);
-                        let shared = self.clone_shared_for_thread();
-                        let thread_slot = slot.clone();
-                        thread::spawn(move || {
-                            execute_macro(shared.clone(), mac, stop.clone(), true);
-                            shared.finish_slot(&thread_slot, &stop);
-                        });
-                    }
-                } else {
-                    if let Some(stop) = self.slots.lock().unwrap().remove(&slot) {
-                        stop.store(true, Ordering::Relaxed);
-                    }
-                }
-                true
-            }
-            MacroType::Toggle => {
-                if down {
-                    let existing = self.slots.lock().unwrap().remove(&slot);
-                    if let Some(stop) = existing {
-                        stop.store(true, Ordering::Relaxed);
-                    } else {
-                        let stop = Arc::new(AtomicBool::new(false));
-                        self.slots.lock().unwrap().insert(slot.clone(), stop.clone());
-                        let shared = self.clone_shared_for_thread();
-                        let thread_slot = slot.clone();
-                        thread::spawn(move || {
-                            execute_macro(shared.clone(), mac, stop.clone(), true);
-                            shared.finish_slot(&thread_slot, &stop);
-                        });
-                    }
-                }
-                true
-            }
+            running.insert(macro_id.clone(), execution.clone());
         }
+
+        let looping = matches!(
+            macro_type,
+            MacroType::WhilePressed | MacroType::Toggle
+        );
+        let shared = self.clone_shared_for_thread();
+        thread::spawn(move || {
+            let mac = {
+                let data = shared.data.lock().unwrap();
+                data.macros.iter().find(|m| m.id == execution.macro_id).cloned()
+            };
+            if let Some(mac) = mac {
+                execute_macro(shared.clone(), mac, execution.cancel.clone(), looping);
+            }
+            shared.finish_execution(&execution);
+        });
+        true
     }
 
     fn clone_shared_for_thread(&self) -> Arc<EngineShared> {
         ENGINE.get().expect("engine initialized").clone()
-    }
-
-    fn finish_slot(&self, slot: &str, stop: &Arc<AtomicBool>) {
-        let mut slots = self.slots.lock().unwrap();
-        if let Some(existing) = slots.get(slot) {
-            if Arc::ptr_eq(existing, stop) {
-                slots.remove(slot);
-            }
-        }
-    }
-
-    fn finish_one_shot(&self, stop: &Arc<AtomicBool>) {
-        self.one_shots
-            .lock()
-            .unwrap()
-            .retain(|existing| !Arc::ptr_eq(existing, stop));
     }
 }
 
@@ -732,16 +843,23 @@ fn remove_trailing_primary_click(actions: &mut Vec<Action>) {
     }
 }
 
-fn execute_macro(shared: Arc<EngineShared>, mac: Macro, stop: Arc<AtomicBool>, looping: bool) {
+fn execute_macro(
+    shared: Arc<EngineShared>,
+    mac: Macro,
+    cancel: Arc<CancelToken>,
+    looping: bool,
+) {
     loop {
-        if shared.paused.load(Ordering::Relaxed) {
+        if cancel.is_cancelled() || shared.paused.load(Ordering::Relaxed) {
             break;
         }
         let mut held_keys: Vec<String> = Vec::new();
         let mut held_mouse: Vec<String> = Vec::new();
 
         for action in &mac.actions {
-            if stop.load(Ordering::Relaxed) || shared.paused.load(Ordering::Relaxed) {
+            // Verificado antes de cada etapa: tecla, clique, scroll, atraso,
+            // aplicativo ou comando de sistema. Nada é pré-enfileirado.
+            if cancel.is_cancelled() || shared.paused.load(Ordering::Relaxed) {
                 break;
             }
             match action {
@@ -768,7 +886,11 @@ fn execute_macro(shared: Arc<EngineShared>, mac: Macro, stop: Arc<AtomicBool>, l
                     }
                 }
                 Action::Delay { ms } => {
-                    interruptible_sleep(*ms, &stop);
+                    // Atraso interrompível: acorda no notify_all do token,
+                    // sem polling e sem sleep não cancelável.
+                    if wait_cancelable(*ms, &cancel, &shared.paused) {
+                        break;
+                    }
                 }
                 Action::Launch { path } => {
                     launch_app(path);
@@ -779,6 +901,8 @@ fn execute_macro(shared: Arc<EngineShared>, mac: Macro, stop: Arc<AtomicBool>, l
             }
         }
 
+        // Solta tudo o que a macro deixou pressionado, inclusive quando a
+        // parada aconteceu no meio de uma combinação de teclas.
         for id in held_keys.iter().rev() {
             send_key(id, false);
         }
@@ -786,22 +910,34 @@ fn execute_macro(shared: Arc<EngineShared>, mac: Macro, stop: Arc<AtomicBool>, l
             send_mouse(button, false);
         }
 
-        if !looping || stop.load(Ordering::Relaxed) || shared.paused.load(Ordering::Relaxed) {
+        if !looping || cancel.is_cancelled() || shared.paused.load(Ordering::Relaxed) {
             break;
         }
-        interruptible_sleep(2, &stop);
+        if wait_cancelable(2, &cancel, &shared.paused) {
+            break;
+        }
     }
 }
 
-fn interruptible_sleep(ms: u64, stop: &AtomicBool) {
-    let mut remaining = ms;
-    while remaining > 0 {
-        if stop.load(Ordering::Relaxed) {
-            return;
+/// Espera `ms` ou até o cancelamento/pausa. Retorna `true` quando deve parar.
+/// O `Condvar` garante que um atraso de qualquer tamanho acorde no instante do
+/// `cancel()`, e atrasos de 1 ms continuam sendo respeitados (sem espera ativa).
+fn wait_cancelable(ms: u64, cancel: &CancelToken, paused: &AtomicBool) -> bool {
+    if ms == 0 {
+        return cancel.is_cancelled() || paused.load(Ordering::Relaxed);
+    }
+    let deadline = Instant::now() + Duration::from_millis(ms);
+    loop {
+        if cancel.is_cancelled() || paused.load(Ordering::Relaxed) {
+            return true;
         }
-        let chunk = remaining.min(10);
-        thread::sleep(Duration::from_millis(chunk));
-        remaining -= chunk;
+        let now = Instant::now();
+        if now >= deadline {
+            return false;
+        }
+        if cancel.wait_cancelled(deadline - now) {
+            return true;
+        }
     }
 }
 
@@ -1044,4 +1180,61 @@ unsafe extern "system" fn mouse_proc(code: i32, wparam: WPARAM, lparam: LPARAM) 
         }
     }
     CallNextHookEx(None, code, wparam, lparam)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cancel_wakes_a_long_delay_immediately() {
+        let cancel = Arc::new(CancelToken::new());
+        let paused = AtomicBool::new(false);
+        let worker_cancel = cancel.clone();
+        let worker = thread::spawn(move || {
+            wait_cancelable(5000, &worker_cancel, &paused)
+        });
+
+        thread::sleep(Duration::from_millis(20));
+        let sent = Instant::now();
+        cancel.cancel();
+        let stopped = worker.join().unwrap();
+        let latency = sent.elapsed();
+        eprintln!("parada de atraso de 5 s: {latency:?}");
+
+        assert!(stopped);
+        assert!(
+            latency < Duration::from_millis(50),
+            "parada demorou {latency:?}"
+        );
+    }
+
+    #[test]
+    fn cancel_interrupts_a_large_sequence_of_1ms_delays() {
+        let cancel = Arc::new(CancelToken::new());
+        let paused = AtomicBool::new(false);
+        let worker_cancel = cancel.clone();
+        let worker = thread::spawn(move || {
+            // Simula uma macro com centenas de etapas de 1 ms.
+            for _ in 0..1000 {
+                if wait_cancelable(1, &worker_cancel, &paused) {
+                    return true;
+                }
+            }
+            false
+        });
+
+        thread::sleep(Duration::from_millis(20));
+        let sent = Instant::now();
+        cancel.cancel();
+        let stopped = worker.join().unwrap();
+        let latency = sent.elapsed();
+        eprintln!("parada de 1000 etapas com atraso de 1 ms: {latency:?}");
+
+        assert!(stopped);
+        assert!(
+            latency < Duration::from_millis(50),
+            "parada demorou {latency:?}"
+        );
+    }
 }

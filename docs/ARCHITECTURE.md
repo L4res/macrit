@@ -109,6 +109,8 @@ Apagar um perfil remove apenas o arquivo daquele perfil, atualiza o índice e ta
 
 **Limitação importante:** o modelo atual associa macros ao tipo genérico de dispositivo e ao ID de botão/tecla, não a um teclado USB individual. Não mudar essa semântica silenciosamente.
 
+**Execução e parada:** cada macro em execução fica registrada pelo ID da macro, de modo que acionar a mesma macro novamente não cria execuções acumuladas. O hook de baixo nível apenas resolve o vínculo e delega o clone da macro e a execução para uma thread própria. A parada usa um `CancelToken` com `Condvar`: cada etapa e cada atraso verificam o cancelamento, e um atraso longo acorda imediatamente no `notify_all`, sem `sleep` não interrompível. Ao cancelar, o worker solta todas as teclas e botões que ainda estejam pressionados. Soltar o botão (Repetir), pressionar de novo (Alternar), Ctrl+Shift+M, trocar de perfil, fechar a janela (inclusive indo para a bandeja) e sair pelo ícone usam o mesmo caminho de parada. Ao sair do programa, o encerramento espera brevemente (até 150 ms) as threads soltarem as teclas. Nenhum evento é pré-enfileirado pelo Macrit; eventos já entregues ao sistema por `SendInput` antes do cancelamento não podem ser retirados da fila do Windows.
+
 ## 5. Limites técnicos atuais
 
 - O motor usa APIs Windows e hooks globais de baixo nível.

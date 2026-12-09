@@ -540,10 +540,13 @@ pub fn run() {
                 let close_to_tray = state.data.lock().unwrap().close_to_tray;
                 if close_to_tray {
                     api.prevent_close();
+                    // Ir para a bandeja também é uma parada: nenhuma macro
+                    // pode continuar injetando eventos com a janela fechada.
+                    state.engine.stop_all_and_wait();
                     let _ = window.hide();
                     maybe_show_tray_notice(app, &state);
                 } else {
-                    state.engine.stop_all();
+                    state.engine.stop_all_and_wait();
                 }
             }
         })

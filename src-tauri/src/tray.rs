@@ -62,7 +62,7 @@ pub fn show_main_window(app: &AppHandle) {
 pub fn quit(app: &AppHandle) {
     allow_exit();
     if let Some(state) = app.try_state::<AppState>() {
-        state.engine.stop_all();
+        state.engine.stop_all_and_wait();
     }
     app.exit(0);
 }
