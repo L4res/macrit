@@ -72,7 +72,7 @@ Problemas identificados na auditoria arquitetural P1 (Seções 1–10), organiza
 - [ ] Testar preservação de bindings desativados sem macro.
 - [ ] Testar roundtrip dos IDs em `keys.rs`.
 - [ ] Testar Numpad Enter e Enter.
-- [ ] Testar ScrollUp e ScrollDown.
+- [ ] Testar etapas de scroll para cima e para baixo (gravação, execução e Repetir).
 - [ ] Corrigir divergências confirmadas da documentação.
 
 ### Prioridade 2 — Robustez da engine
@@ -225,7 +225,7 @@ Funcionalidades **concluídas pelo usuário; validação técnica pendente**. A 
 ### Limitações confirmadas
 
 - **Numpad Enter não é distinguido do Enter principal.** Ambos resolvem para o mesmo Virtual-Key (`0x0D`).
-- **ScrollUp/ScrollDown não são capturáveis.** Não há suporte na captura atual de mouse.
+- **ScrollUp/ScrollDown continuam não sendo botões/gatilhos.** A roda é capturada apenas como etapa de macro durante a gravação; fora dela mantém o comportamento normal.
 - **Alt-combos não são graváveis atualmente.** A gravação ignora combinações com Alt.
 - **F9 e CTRL + SHIFT + M são atalhos reservados.** F9 encerra a gravação; CTRL + SHIFT + M pausa/retoma a engine.
 - **A injeção por scan code depende do layout ativo do Windows.** A conversão Virtual-Key → scan code usa o layout vigente do sistema.

@@ -1952,6 +1952,7 @@
     if (action.kind === "delay") return "hourglass_empty";
     if (action.kind === "launch") return "launch";
     if (action.kind === "system") return "settings_power";
+    if (action.kind === "scroll") return "swap_vert";
     return "bolt";
   }
 
@@ -1985,6 +1986,14 @@
       const sys = SYSTEM_ACTIONS[action.action] || { labelKey: "actions.system", icon: "settings_power" };
       content = `<span class="step-icon">${icon(sys.icon)}</span>
         <span class="step-label">${esc(t(sys.labelKey))}</span>`;
+    } else if (action.kind === "scroll") {
+      const down = action.direction === "down";
+      const label = t(down ? "editor.scrollDown" : "editor.scrollUp");
+      content = `<span class="step-icon">${icon("swap_vert")}</span>
+        <button type="button" class="step-key" data-toggle-scroll="${index}" title="${esc(t("editor.scrollToggleTitle"))}">${esc(label)}</button>
+        <input class="step-delay-input" type="number" min="1" max="100000" value="${Math.max(1, Number(action.clicks) || 1)}" data-scroll-index="${index}" aria-label="${esc(t("editor.scrollCountAria"))}" title="${esc(t("editor.scrollDistanceHint"))}" />
+        <span class="step-unit">${esc(t("editor.scrollClicks"))}</span>
+        <span class="step-label" style="color:var(--on-surface-variant);font-size:10px" title="${esc(t("editor.scrollDistanceHint"))}">${icon(down ? "south" : "north")}</span>`;
     }
     return `<div class="step" draggable="false" data-step-index="${index}">
       <span class="step-no">${index + 1}</span>
@@ -2025,6 +2034,30 @@
         editor.dirty = true;
       }),
     );
+    timeline.querySelectorAll("[data-scroll-index]").forEach((input) => {
+      const applyScrollClicks = () => {
+        const index = Number(input.dataset.scrollIndex);
+        const action = editor.actions[index];
+        if (!action || action.kind !== "scroll") return;
+        const value = Math.max(1, Math.min(100_000, Math.round(Number(input.value) || 1)));
+        action.clicks = value;
+        editor.dirty = true;
+        if (input.value !== String(value)) input.value = String(value);
+      };
+      input.addEventListener("input", applyScrollClicks);
+      input.addEventListener("change", applyScrollClicks);
+    });
+    timeline.querySelectorAll("[data-toggle-scroll]").forEach((btn) =>
+      btn.addEventListener("click", () => {
+        const index = Number(btn.dataset.toggleScroll);
+        const action = editor.actions[index];
+        if (!action || action.kind !== "scroll") return;
+        action.direction = action.direction === "down" ? "up" : "down";
+        editor.dirty = true;
+        renderSteps();
+      }),
+    );
+
     timeline.querySelectorAll("[data-change-launch]").forEach((btn) =>
       btn.addEventListener("click", async () => {
         const index = Number(btn.dataset.changeLaunch);
@@ -2220,6 +2253,7 @@
                       <button type="button" class="menu-item" data-add="launch">${icon("launch")}<span>${esc(t("editor.addLaunch"))}</span></button>
                       <button type="button" class="menu-item" data-add="system">${icon("settings_power")}<span style="flex:1">${esc(t("editor.addSystem"))}</span>${icon("chevron_right")}</button>
                       <button type="button" class="menu-item" data-add="delay">${icon("timer")}<span style="flex:1">${esc(t("editor.addDelay"))}</span><span class="mono" style="font-size:10px;color:var(--on-surface-variant)">50ms</span></button>
+                      <button type="button" class="menu-item" data-add="scroll" title="${esc(t("editor.scrollDistanceHint"))}">${icon("swap_vert")}<span style="flex:1">${esc(t("editor.addScroll"))}</span>${icon("unfold_more")}</button>
                     </div>
                   </div>
                   <button type="button" class="record-btn ${editor.recording ? "recording" : ""}" id="record-btn" tabindex="-1">
@@ -2297,6 +2331,10 @@
             editor.dirty = true;
             renderSteps();
           }
+        } else if (kind === "scroll") {
+          editor.actions.push({ kind: "scroll", direction: "up", clicks: 1 });
+          editor.dirty = true;
+          renderSteps();
         } else if (kind === "system") {
           openSystemDialog();
         } else if (kind === "record") {

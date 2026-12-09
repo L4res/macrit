@@ -77,7 +77,8 @@ Ao modificar qualquer comando, conferir o uso em `frontend/app.js`, assinatura e
 - `Device`: `Keyboard` ou `Mouse`.
 - `MacroType`: `Once`, `WhilePressed`, `Toggle`.
 - `SystemAction`: `Lock`, `Shutdown`, `Restart`, `Suspend`, `TaskManager`.
-- `Action`: `Key`, `Mouse`, `Delay`, `Launch`, `System`.
+- `Action`: `Key`, `Mouse`, `Delay`, `Launch`, `System`, `Scroll`.
+- `ScrollDirection`: `Up` ou `Down`. A etapa `Scroll` guarda `direction` e `clicks` (mínimo 1) e representa uma roda inteira, sem par down/up.
 - `Profile`: `id`, `name`, `is_default`, `keyboard_size`, `keyboard_layout`.
 - `Macro`: `id`, `profile_id`, `name`, `macro_type`, `actions`.
 - `Binding`: `profile_id`, `device`, `button_id`, `macro_id`, `disabled`.
@@ -99,7 +100,7 @@ Macrit/
     └── macrit-legacy-*.json   cópia criada na migração do formato antigo
 ```
 
-`settings.json` (`SettingsFile.version = 1`) não duplica nomes de perfil: guarda apenas `activeProfileId`, `profileOrder`, idioma e opções. Cada `profiles/<id>.json` (`ProfileFile.version = 1`) tem `id`, `name`, `isDefault`, `keyboardSize`, `keyboardLayout`, `macros` e `bindings` daquele perfil. O arquivo é nomeado pelo ID estável; renomear altera somente `name`. Nomes repetidos são permitidos e a interface avisa antes de confirmar.
+`settings.json` (`SettingsFile.version = 1`) não duplica nomes de perfil: guarda apenas `activeProfileId`, `profileOrder`, idioma e opções. Cada `profiles/<id>.json` (`ProfileFile.version = 2`) tem `id`, `name`, `isDefault`, `keyboardSize`, `keyboardLayout`, `macros` e `bindings` daquele perfil. A versão 2 adiciona a etapa `scroll`; arquivos versão 1 continuam legíveis. O arquivo é nomeado pelo ID estável; renomear altera somente `name`. Nomes repetidos são permitidos e a interface avisa antes de confirmar.
 
 Gravações são atômicas: arquivo temporário na mesma pasta, `sync_all` e `rename` sobre o original. Um arquivo de perfil inválido é copiado para `<id>.bak`, removido da pasta ativa e reportado ao frontend por `PublicState.warnings`; os demais perfis continuam carregando. Se `settings.json` estiver corrompido, o índice é reconstruído a partir dos arquivos de perfil.
 
@@ -108,6 +109,8 @@ Migração: na primeira abertura de uma instalação antiga, `macrit.json` é li
 Apagar um perfil remove apenas o arquivo daquele perfil, atualiza o índice e também suas macros/bindings associados. O perfil Default tem ID reservado e é protegido na camada de domínio (`AppData::delete_profile`), não podendo ser removido pela interface nem por chamadas diretas ao comando. Se o perfil apagado estiver ativo, o motor é interrompido e o perfil Default passa a ser o ativo. O motor resolve bindings somente para o `activeProfileId`, então trocar de perfil não mistura atribuições.
 
 **Limitação importante:** o modelo atual associa macros ao tipo genérico de dispositivo e ao ID de botão/tecla, não a um teclado USB individual. Não mudar essa semântica silenciosamente.
+
+**Roda do mouse:** girar a roda nunca aciona macro e não é um botão atribuível. Durante a gravação, `WM_MOUSEWHEEL` é consumido pelo hook, acumulado (120 unidades por clique) e convertido em etapas `Scroll`, agrupando cliques consecutivos na mesma direção. Na execução, cada clique vira um `MOUSEEVENTF_WHEEL` marcado com `dwExtraInfo` próprio e ignorado pelo hook, com intervalo interno mínimo de 10 ms entre eventos (~100/s); os atrasos salvos não mudam.
 
 **Execução e parada:** cada macro em execução fica registrada pelo ID da macro, de modo que acionar a mesma macro novamente não cria execuções acumuladas. O hook de baixo nível apenas resolve o vínculo e delega o clone da macro e a execução para uma thread própria. A parada usa um `CancelToken` com `Condvar`: cada etapa e cada atraso verificam o cancelamento, e um atraso longo acorda imediatamente no `notify_all`, sem `sleep` não interrompível. Ao cancelar, o worker solta todas as teclas e botões que ainda estejam pressionados. Soltar o botão (Repetir), pressionar de novo (Alternar), Ctrl+Shift+M, trocar de perfil, fechar a janela (inclusive indo para a bandeja) e sair pelo ícone usam o mesmo caminho de parada. Ao sair do programa, o encerramento espera brevemente (até 150 ms) as threads soltarem as teclas. Nenhum evento é pré-enfileirado pelo Macrit; eventos já entregues ao sistema por `SendInput` antes do cancelamento não podem ser retirados da fila do Windows.
 

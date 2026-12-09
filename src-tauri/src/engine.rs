@@ -1,5 +1,7 @@
 use crate::keys;
-use crate::model::{Action, AppData, Binding, Device, Macro, MacroType, SystemAction};
+use crate::model::{
+    Action, AppData, Binding, Device, Macro, MacroType, ScrollDirection, SystemAction,
+};
 use std::collections::{HashMap, HashSet};
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
@@ -13,8 +15,9 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     MapVirtualKeyW, SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE, KEYBDINPUT,
     KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, KEYEVENTF_SCANCODE,
     MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP, MOUSEEVENTF_MIDDLEDOWN, MOUSEEVENTF_MIDDLEUP,
-    MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP, MOUSEEVENTF_XDOWN, MOUSEEVENTF_XUP, MOUSEINPUT,
-    MOUSE_EVENT_FLAGS, MAPVK_VK_TO_VSC, VIRTUAL_KEY, GetAsyncKeyState, RegisterHotKey,
+    MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP, MOUSEEVENTF_WHEEL, MOUSEEVENTF_XDOWN,
+    MOUSEEVENTF_XUP, MOUSEINPUT, MOUSE_EVENT_FLAGS, MAPVK_VK_TO_VSC, VIRTUAL_KEY,
+    GetAsyncKeyState, RegisterHotKey,
     MOD_CONTROL, MOD_NOREPEAT, MOD_SHIFT, VK_CONTROL, VK_LCONTROL, VK_LSHIFT, VK_LWIN,
     VK_MENU, VK_RCONTROL, VK_RSHIFT, VK_RWIN, VK_SHIFT,
 };
@@ -24,8 +27,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
     GetWindowThreadProcessId, SetWindowsHookExW, TranslateMessage, WindowFromPoint, GA_ROOT,
     KBDLLHOOKSTRUCT, LLKHF_INJECTED, LLMHF_INJECTED, MSG, MSLLHOOKSTRUCT, WH_KEYBOARD_LL,
     WH_MOUSE_LL, WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN,
-    WM_MBUTTONUP, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SYSKEYDOWN, WM_SYSKEYUP, WM_XBUTTONDOWN,
-    WM_XBUTTONUP, WM_HOTKEY,
+    WM_MBUTTONUP, WM_MOUSEWHEEL, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SYSKEYDOWN, WM_SYSKEYUP,
+    WM_XBUTTONDOWN, WM_XBUTTONUP, WM_HOTKEY,
 };
 
 static ENGINE: OnceLock<Arc<EngineShared>> = OnceLock::new();
@@ -35,6 +38,17 @@ const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 const PAUSE_HOTKEY_ID: i32 = 0x4D43;
 const PAUSE_HOTKEY_VK: u32 = 0x4D; // tecla M
 
+// Um "clique" de roda no Windows vale 120 unidades. Mouses de alta resolução
+// e touchpads enviam frações, então a gravação acumula o resto.
+const WHEEL_DELTA: i32 = 120;
+// Identifica as entradas de roda injetadas pelo Macrit, além da flag
+// LLMHF_INJECTED, para que o próprio hook nunca as transforme em gravação ou
+// gatilho.
+const MACRIT_INPUT_TAG: usize = 0x4D41_4352;
+// Intervalo mínimo interno entre cliques de roda durante a execução. Limita a
+// ~100 eventos/s, evitando travar o sistema quando a macro tem atraso de 1 ms.
+const SCROLL_MIN_INTERVAL_MS: u64 = 10;
+
 struct RecordingState {
     active: bool,
     actions: Vec<Action>,
@@ -42,6 +56,7 @@ struct RecordingState {
     started: Instant,
     down_keys: HashSet<u16>,
     down_buttons: HashSet<String>,
+    scroll_remainder: i32,
 }
 
 impl RecordingState {
@@ -53,6 +68,7 @@ impl RecordingState {
             started: Instant::now(),
             down_keys: HashSet::new(),
             down_buttons: HashSet::new(),
+            scroll_remainder: 0,
         }
     }
 
@@ -390,6 +406,7 @@ impl EngineShared {
         rec.last = None;
         rec.down_keys.clear();
         rec.down_buttons.clear();
+        rec.scroll_remainder = 0;
     }
 
     fn finish_recording(&self) -> Vec<Action> {
@@ -461,6 +478,58 @@ impl EngineShared {
             label: keys::mouse_label(button),
             down,
         });
+    }
+
+    /// Records a wheel event. High-resolution devices may report less than a
+    /// full 120-unit click; the remainder is kept so nothing is lost. Clicks
+    /// in the same direction are merged into a single step, while a direction
+    /// change starts a new one.
+    fn record_scroll(&self, delta: i32) {
+        let mut rec = self.recording.lock().unwrap();
+        if !rec.active {
+            return;
+        }
+        if rec.started.elapsed() < Duration::from_millis(200) {
+            return;
+        }
+        rec.scroll_remainder += delta;
+        let clicks = rec.scroll_remainder / WHEEL_DELTA;
+        if clicks == 0 {
+            return;
+        }
+        rec.scroll_remainder -= clicks * WHEEL_DELTA;
+        let direction = if clicks > 0 {
+            ScrollDirection::Up
+        } else {
+            ScrollDirection::Down
+        };
+        let amount = clicks.unsigned_abs();
+
+        if let Some(Action::Scroll {
+            direction: last_direction,
+            clicks: last_clicks,
+        }) = rec.actions.last_mut()
+        {
+            if *last_direction == direction {
+                *last_clicks = last_clicks.saturating_add(amount);
+                rec.last = Some(Instant::now());
+                return;
+            }
+        }
+        rec.push(Action::Scroll { direction, clicks: amount });
+    }
+
+    /// Returns `true` while recording, so the hook consumes the wheel event
+    /// and neither Macrit nor the foreground window scrolls.
+    fn handle_wheel(&self, delta: i32) -> bool {
+        if delta == 0 {
+            return false;
+        }
+        let recording = self.recording.lock().unwrap().active;
+        if recording {
+            self.record_scroll(delta);
+        }
+        recording
     }
 
     fn handle_keyboard(&self, vk: u16, down: bool) -> bool {
@@ -892,6 +961,28 @@ fn execute_macro(
                         break;
                     }
                 }
+                Action::Scroll { direction, clicks } => {
+                    // One injected wheel event per recorded click, with an
+                    // internal minimum interval so a tight loop cannot flood
+                    // the system. The wait is cancelable, so Ctrl+Shift+M and
+                    // releasing the button still stop immediately.
+                    let total = (*clicks).max(1);
+                    let mut stopped = false;
+                    for _ in 0..total {
+                        if cancel.is_cancelled() || shared.paused.load(Ordering::Relaxed) {
+                            stopped = true;
+                            break;
+                        }
+                        send_scroll(*direction);
+                        if wait_cancelable(SCROLL_MIN_INTERVAL_MS, &cancel, &shared.paused) {
+                            stopped = true;
+                            break;
+                        }
+                    }
+                    if stopped {
+                        break;
+                    }
+                }
                 Action::Launch { path } => {
                     launch_app(path);
                 }
@@ -1002,6 +1093,30 @@ fn send_mouse(button: &str, down: bool) {
                 dwFlags: flags,
                 time: 0,
                 dwExtraInfo: 0,
+            },
+        },
+    };
+    unsafe {
+        SendInput(&[input], std::mem::size_of::<INPUT>() as i32);
+    }
+}
+
+fn send_scroll(direction: ScrollDirection) {
+    // Positive rotates away from the user (up); negative rotates toward it.
+    let data = match direction {
+        ScrollDirection::Up => WHEEL_DELTA as u32,
+        ScrollDirection::Down => (-WHEEL_DELTA) as u32,
+    };
+    let input = INPUT {
+        r#type: INPUT_MOUSE,
+        Anonymous: INPUT_0 {
+            mi: MOUSEINPUT {
+                dx: 0,
+                dy: 0,
+                mouseData: data,
+                dwFlags: MOUSEEVENTF_WHEEL,
+                time: 0,
+                dwExtraInfo: MACRIT_INPUT_TAG,
             },
         },
     };
@@ -1138,11 +1253,21 @@ unsafe extern "system" fn keyboard_proc(code: i32, wparam: WPARAM, lparam: LPARA
 unsafe extern "system" fn mouse_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     if code >= 0 {
         let info = &*(lparam.0 as *const MSLLHOOKSTRUCT);
-        if info.flags & LLMHF_INJECTED == 0 {
+        if info.flags & LLMHF_INJECTED == 0 && info.dwExtraInfo != MACRIT_INPUT_TAG {
             // For WM_XBUTTONDOWN/WM_XBUTTONUP the high word of wParam holds
             // the X button identifier, so compare only the message id in the
             // low word. Without this mask M4/M5 never match and are dropped.
             let message = (wparam.0 as u32) & 0xFFFF;
+            if message == WM_MOUSEWHEEL {
+                // The high word of mouseData is a signed wheel delta.
+                let delta = ((info.mouseData >> 16) & 0xFFFF) as u16 as i16 as i32;
+                if let Some(engine) = ENGINE.get() {
+                    if engine.handle_wheel(delta) {
+                        return LRESULT(1);
+                    }
+                }
+                return CallNextHookEx(None, code, wparam, lparam);
+            }
             let button = match message {
                 WM_LBUTTONDOWN | WM_LBUTTONUP => Some("M1"),
                 WM_RBUTTONDOWN | WM_RBUTTONUP => Some("M2"),

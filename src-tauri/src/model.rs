@@ -6,7 +6,9 @@ pub const DEFAULT_PROFILE_ID: &str = "default";
 /// own versions (`SETTINGS_FILE_VERSION` and `PROFILE_FILE_VERSION`).
 pub const APP_DATA_VERSION: u32 = 4;
 pub const SETTINGS_FILE_VERSION: u32 = 1;
-pub const PROFILE_FILE_VERSION: u32 = 1;
+/// Version 2 adds the `scroll` macro step. Older files stay readable because
+/// the field is additive and no existing action shape changed.
+pub const PROFILE_FILE_VERSION: u32 = 2;
 pub const DEFAULT_KEYBOARD_SIZE: &str = "100";
 pub const DEFAULT_KEYBOARD_LAYOUT: &str = "abnt2";
 
@@ -87,6 +89,13 @@ pub enum SystemAction {
     TaskManager,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ScrollDirection {
+    Up,
+    Down,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum Action {
@@ -108,6 +117,12 @@ pub enum Action {
     },
     System {
         action: SystemAction,
+    },
+    /// One complete mouse-wheel gesture. Unlike keys and buttons there is no
+    /// down/up pair, so a single step holds the direction and click count.
+    Scroll {
+        direction: ScrollDirection,
+        clicks: u32,
     },
 }
 
@@ -345,6 +360,16 @@ impl AppData {
         let profile_ids: HashSet<String> = self.profiles.iter().map(|p| p.id.clone()).collect();
         self.macros.retain(|m| profile_ids.contains(&m.profile_id));
 
+        // A scroll step always represents at least one wheel click. Files
+        // edited by hand must not create an empty scroll step.
+        for mac in &mut self.macros {
+            for action in &mut mac.actions {
+                if let Action::Scroll { clicks, .. } = action {
+                    *clicks = (*clicks).max(1);
+                }
+            }
+        }
+
         // A binding may only point at a macro that belongs to the same profile.
         let macro_owners: std::collections::HashMap<String, String> = self
             .macros
@@ -487,6 +512,59 @@ mod tests {
         assert_eq!(normalize_language("en"), "en");
         assert_eq!(normalize_language("es"), "es");
         assert_eq!(normalize_language("fr"), "pt-BR");
+    }
+
+    #[test]
+    fn scroll_action_uses_kind_direction_and_clicks() {
+        let action = Action::Scroll {
+            direction: ScrollDirection::Down,
+            clicks: 3,
+        };
+        let value = serde_json::to_value(&action).unwrap();
+        assert_eq!(
+            value,
+            serde_json::json!({"kind": "scroll", "direction": "down", "clicks": 3})
+        );
+        let parsed: Action = serde_json::from_value(value).unwrap();
+        assert!(matches!(
+            parsed,
+            Action::Scroll {
+                direction: ScrollDirection::Down,
+                clicks: 3
+            }
+        ));
+    }
+
+    #[test]
+    fn normalize_raises_scroll_clicks_to_at_least_one() {
+        let raw = r#"{
+            "version": 1,
+            "profiles": [{"id":"default","name":"Default","isDefault":true}],
+            "activeProfileId": "default",
+            "macros": [{
+                "id":"m1","profileId":"default","name":"Scroll","macroType":"once",
+                "actions":[{"kind":"scroll","direction":"up","clicks":0}]
+            }],
+            "bindings": []
+        }"#;
+        let mut data: AppData = serde_json::from_str(raw).unwrap();
+        data.normalize();
+        assert!(matches!(
+            data.macros[0].actions[0],
+            Action::Scroll { clicks: 1, .. }
+        ));
+    }
+
+    #[test]
+    fn legacy_actions_without_scroll_still_deserialize() {
+        let raw = r#"[
+            {"kind":"key","id":"KeyA","label":"A","down":true},
+            {"kind":"delay","ms":50},
+            {"kind":"mouse","button":"M1","label":"Clique primário","down":false}
+        ]"#;
+        let actions: Vec<Action> = serde_json::from_str(raw).unwrap();
+        assert_eq!(actions.len(), 3);
+        assert!(actions.iter().all(|a| !matches!(a, Action::Scroll { .. })));
     }
 
     #[test]
