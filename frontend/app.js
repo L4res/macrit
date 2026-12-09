@@ -5,6 +5,8 @@
   const modalRoot = document.getElementById("modal-root");
   const toastRoot = document.getElementById("toast-root");
 
+  const OPEN_SOURCE_URL = "https://github.com/L4res/macrit";
+
   const I18N = window.MacritI18n || {};
   const DEFAULT_LANGUAGE = "pt-BR";
   const LANGUAGE_STORAGE_KEY = "macrit.language";
@@ -396,6 +398,15 @@
       toast(translateBackendError(raw), "error");
       throw error;
     }
+  }
+
+  function openExternalUrl(url) {
+    const opener = tauri.opener;
+    if (opener && typeof opener.openUrl === "function") {
+      opener.openUrl(url).catch(() => {});
+      return;
+    }
+    invoke("plugin:opener|open_url", { url }).catch(() => {});
   }
 
   function toast(message, type = "success") {
@@ -974,11 +985,18 @@
       </main>
 
       <footer class="home-footer">
-        <span class="home-footer-text">${esc(t("app.footerNote"))}</span>
+        <span class="home-footer-text">${esc(t("app.footerNote.before"))}<a class="home-footer-link" href="${esc(OPEN_SOURCE_URL)}" target="_blank" rel="noopener noreferrer">${esc(t("app.footerNote.link"))}</a>${esc(t("app.footerNote.after"))}</span>
       </footer>
     </div>`;
 
     bindSettingsButton();
+    const footerLink = document.querySelector(".home-footer-link");
+    if (footerLink) {
+      footerLink.addEventListener("click", (event) => {
+        event.preventDefault();
+        openExternalUrl(OPEN_SOURCE_URL);
+      });
+    }
     const menuBtn = document.getElementById("profile-menu-btn");
     const menu = document.getElementById("profile-menu");
     menuBtn.addEventListener("click", (event) => {

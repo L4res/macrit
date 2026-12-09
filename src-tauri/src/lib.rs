@@ -501,6 +501,7 @@ pub fn run() {
     }
 
     tauri::Builder::default()
+        .plugin(tauri_plugin_opener::init())
         .setup(|app| {
             let (mut loaded, warnings) = store::load();
             // O registro é a fonte de verdade para a inicialização automática.

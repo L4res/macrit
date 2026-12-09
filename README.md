@@ -64,7 +64,7 @@ Perfis criados antes desse recurso recebem **100%** e **ABNT2** como padrões.
 | Tipo | Comportamento |
 | --- | --- |
 | Uma única vez | Executa uma vez ao pressionar o botão/tecla. |
-| Repetir enquanto pressionado | Repete enquanto o botão/tecla estiver pressionado. |
+| Repetir | Repete enquanto o botão/tecla estiver pressionado. |
 | Alternar | Repete a macro infinitamente até que o mesmo botão/tecla seja pressionado novamente. |
 
 ## Como funciona

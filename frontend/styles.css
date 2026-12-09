@@ -1128,6 +1128,19 @@ button:disabled {
   overflow-wrap: break-word;
 }
 
+.home-footer-link {
+  color: inherit;
+  text-decoration: none;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+
+.home-footer-link:hover,
+.home-footer-link:focus-visible {
+  color: var(--primary);
+  text-decoration: underline;
+}
+
 @media (max-width: 640px) {
   .home-footer {
     padding: 8px 16px 12px;
