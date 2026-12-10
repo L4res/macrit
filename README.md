@@ -130,28 +130,39 @@ Ao abrir, o Macrit consulta em segundo plano o arquivo `latest.json` da última 
 https://github.com/L4res/macrit/releases/latest/download/latest.json
 ```
 
-A consulta tem limite de 3 segundos e falhas (sem internet, timeout ou erro) são ignoradas sem mensagem. Se houver uma versão mais nova pelo versionamento semântico, aparece um pop-up com **Atualizar agora** e **Agora não**. A versão instalada aparece em **Configurações → Sobre**.
+A consulta tem limite de 3 segundos e falhas (sem internet, timeout ou erro) são ignoradas sem mensagem. Se houver uma versão mais nova pelo versionamento semântico (por exemplo, **1.0.10** é maior que **1.0.9**), aparece um pop-up com **Atualizar agora** e **Agora não**. A versão instalada aparece em **Configurações → Sobre**.
 
 Ao escolher **Atualizar agora**, as macros em execução são paradas, o instalador é baixado com barra de progresso, a assinatura do pacote é verificada pelo plugin oficial do Tauri e o Macrit é fechado, atualizado e reaberto automaticamente.
 
+## Política de versionamento
+
+A primeira release do Macrit é a **1.0.0**. Cada atualização seguinte aumenta apenas o último número: **1.0.1**, **1.0.2**, **1.0.3** e assim por diante. Mudanças maiores (**1.1.0** ou **2.0.0**) ficam para quando essa decisão for tomada explicitamente.
+
+A versão oficial fica em `src-tauri/tauri.conf.json` e em `src-tauri/Cargo.toml`; o `package.json` e o `package-lock.json` são mantidos em sincronia pelo script de bump. O nome do instalador, o `latest.json`, o pop-up de atualização e a tela **Configurações → Sobre** usam essa versão, sem número fixo no código do frontend.
+
 ## Como publicar uma nova versão
 
-1. Atualize a mesma versão semântica nos três arquivos:
-   - `package.json` (`version`)
-   - `src-tauri/Cargo.toml` (`version` em `[package]`)
-   - `src-tauri/tauri.conf.json` (`version`)
-2. Faça o commit e envie para o GitHub:
+1. Rode o script de bump com a nova versão no formato `X.Y.Z`. Ele atualiza `package.json`, `package-lock.json`, `src-tauri/Cargo.toml` e `src-tauri/tauri.conf.json` de uma vez, valida o formato e recusa versões menores ou iguais à atual:
+   ```powershell
+   npm run bump 1.0.1
+   ```
+2. Gere o build local (com a assinatura de atualização configurada) para conferir o instalador:
+   ```powershell
+   npm run build
+   ```
+   O instalador sai como `src-tauri\target\release\bundle\nsis\Macrit_<versão>_x64-setup.exe`.
+3. Salve as alterações no git e envie para o GitHub:
    ```powershell
    git add .
-   git commit -m "chore: sobe versão para 0.2.0"
+   git commit -m "chore: sobe versão para 1.0.1"
    git push
    ```
-3. Crie e envie a tag com o mesmo número (prefixo `v`):
+4. Crie e envie a tag com o prefixo `v` e exatamente o mesmo número da versão dos arquivos:
    ```powershell
-   git tag v0.2.0
-   git push origin v0.2.0
+   git tag v1.0.1
+   git push origin v1.0.1
    ```
-4. O workflow `.github/workflows/release.yml` roda no GitHub Actions, gera o instalador NSIS, assina o pacote de atualização e publica a release com:
+5. O workflow `.github/workflows/release.yml` roda no GitHub Actions. Ele falha logo no início, com mensagem clara, se a tag não for exatamente `v` + a versão de `src-tauri/tauri.conf.json`. Quando a tag confere, ele gera o instalador NSIS, assina o pacote de atualização e publica a release com:
    - `Macrit_<versão>_x64-setup.exe`
    - `Macrit_<versão>_x64-setup.exe.sig`
    - `latest.json` (lido pelo Macrit instalado)
