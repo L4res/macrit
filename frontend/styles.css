@@ -2761,3 +2761,141 @@ body.step-dragging {
     grid-template-columns: 1fr 1fr;
   }
 }
+
+/* ---------------- Atualização ---------------- */
+
+.settings-version-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 10px 12px;
+  border: 1px solid var(--outline-variant);
+  border-radius: var(--radius);
+  background: var(--surface-low);
+}
+
+.settings-version-label {
+  color: var(--on-surface-variant);
+  font-size: 12px;
+}
+
+.settings-version-value {
+  color: var(--on-surface);
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+
+.update-dialog {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.update-message {
+  margin: 0;
+  color: var(--on-surface-variant);
+  font-size: 13px;
+  line-height: 1.55;
+}
+
+.update-versions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.update-version-card {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--outline-variant);
+  border-radius: var(--radius);
+  background: var(--surface-low);
+}
+
+.update-version-card.new {
+  border-color: var(--accent-border-soft);
+  background: var(--accent-soft-3);
+}
+
+.update-version-label {
+  color: var(--on-surface-variant);
+  font-size: 11px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.update-version-value {
+  color: var(--on-surface);
+  font-family: var(--font-mono);
+  font-size: 13px;
+}
+
+.update-version-card.new .update-version-value {
+  color: var(--primary);
+}
+
+.update-version-arrow {
+  flex: 0 0 auto;
+  color: var(--on-surface-variant);
+  font-size: 18px;
+}
+
+.update-notes {
+  padding: 10px 12px;
+  border: 1px solid var(--outline-variant);
+  border-radius: var(--radius);
+  background: var(--surface-low);
+}
+
+.update-notes-title {
+  display: block;
+  margin-bottom: 4px;
+  color: var(--on-surface-variant);
+  font-size: 11px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.update-notes p {
+  margin: 0;
+  color: var(--on-surface);
+  font-size: 12px;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.update-progress {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.update-progress[hidden] {
+  display: none;
+}
+
+.update-progress-track {
+  height: 6px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: var(--surface-high);
+}
+
+.update-progress-fill {
+  width: 0;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--primary);
+  transition: width 160ms ease-out;
+}
+
+.update-progress-label {
+  color: var(--on-surface-variant);
+  font-size: 12px;
+}

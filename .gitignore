@@ -24,5 +24,9 @@ desktop.ini
 .env.*
 !.env.example
 
+# Chaves de assinatura de atualização (a pública fica no tauri.conf.json)
+*.key
+*.key.pub
+
 # Tauri - artefatos gerados
 src-tauri/target/

@@ -4,6 +4,7 @@ mod keys;
 mod model;
 mod store;
 mod tray;
+mod updater;
 
 use engine::Engine;
 use model::{
@@ -502,6 +503,8 @@ pub fn run() {
 
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .manage(updater::PendingUpdate::default())
         .setup(|app| {
             let (mut loaded, warnings) = store::load();
             // O registro é a fonte de verdade para a inicialização automática.
@@ -572,7 +575,10 @@ pub fn run() {
             pick_executable,
             open_data_folder,
             set_settings,
-            set_ui_language
+            set_ui_language,
+            updater::get_app_version,
+            updater::check_for_update,
+            updater::install_update
         ])
         .run(tauri::generate_context!())
         .expect("error while running Macrit");

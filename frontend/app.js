@@ -186,10 +186,14 @@
     closeToTray: false,
     startWithWindows: false,
     shownWarnings: new Set(),
+    appVersion: "",
+    updateDialogOpen: false,
+    updateCheckStarted: false,
   };
 
   let recordingTimer = null;
   let pauseCommandPending = false;
+  let updateProgressListening = false;
 
   S.theme = readStoredTheme();
   applyTheme(S.theme, false);
@@ -517,6 +521,13 @@
           ${toggle("closeToTray", "settings.closeToTray.title", "settings.closeToTray.desc", S.closeToTray)}
         </div>
       </section>
+      <section class="settings-section settings-about">
+        <h3 class="settings-section-title">${esc(t("settings.about"))}</h3>
+        <div class="settings-version-row">
+          <span class="settings-version-label">${esc(t("settings.version"))}</span>
+          <span class="settings-version-value">v${esc(S.appVersion || "—")}</span>
+        </div>
+      </section>
     </div>`;
   }
 
@@ -550,6 +561,137 @@
     modal.querySelectorAll("[data-setting-toggle]").forEach((button) => {
       button.addEventListener("click", () => toggleSystemSetting(button.dataset.settingToggle));
     });
+  }
+
+  function updateProgressElements(modal) {
+    return {
+      panel: modal.querySelector("[data-update-progress]"),
+      fill: modal.querySelector("[data-update-progress-fill]"),
+      label: modal.querySelector("[data-update-progress-label]"),
+      now: modal.querySelector("[data-update-now]"),
+      later: modal.querySelector("[data-update-later]"),
+    };
+  }
+
+  function setUpdateProgress(modal, percent, labelKey, vars) {
+    const elements = updateProgressElements(modal);
+    if (!elements.panel) return;
+    elements.panel.hidden = false;
+    const value = Math.max(0, Math.min(100, Number(percent) || 0));
+    if (elements.fill) elements.fill.style.width = `${value}%`;
+    if (elements.label) elements.label.textContent = t(labelKey, vars);
+  }
+
+  function listenUpdateProgress() {
+    if (updateProgressListening) return;
+    updateProgressListening = true;
+    if (typeof tauri.event?.listen !== "function") return;
+    tauri.event
+      .listen("update-download-progress", (event) => {
+        const modal = modalRoot.querySelector(".update-dialog");
+        if (!modal) return;
+        const payload = event.payload || {};
+        const percent = typeof payload.percent === "number" ? payload.percent : null;
+        setUpdateProgress(
+          modal,
+          percent ?? 0,
+          percent === null ? "update.downloadingUnknown" : "update.downloading",
+          { percent: percent ?? 0 },
+        );
+      })
+      .catch(() => {});
+    tauri.event
+      .listen("update-download-finished", () => {
+        const modal = modalRoot.querySelector(".update-dialog");
+        if (modal) setUpdateProgress(modal, 100, "update.installing");
+      })
+      .catch(() => {});
+  }
+
+  async function refreshAppVersion() {
+    try {
+      S.appVersion = await invoke("get_app_version");
+      const value = document.querySelector(".settings-version-value");
+      if (value) value.textContent = `v${S.appVersion}`;
+    } catch {
+      /* a versão é apenas informativa */
+    }
+  }
+
+  async function checkForUpdates() {
+    if (S.updateCheckStarted) return;
+    S.updateCheckStarted = true;
+    try {
+      const update = await invoke("check_for_update");
+      if (update) showUpdateDialog(update);
+    } catch {
+      /* sem internet ou erro na verificação: falha em silêncio */
+    }
+  }
+
+  function showUpdateDialog(update) {
+    if (S.updateDialogOpen) return;
+    S.updateDialogOpen = true;
+    const notes = String(update.notes || "").trim();
+    const modal = openDialog({
+      title: t("update.title"),
+      body: `<div class="update-dialog">
+        <p class="update-message">${esc(t("update.message", { current: update.currentVersion, version: update.version }))}</p>
+        <div class="update-versions">
+          <div class="update-version-card">
+            <span class="update-version-label">${esc(t("update.current"))}</span>
+            <span class="update-version-value">v${esc(update.currentVersion)}</span>
+          </div>
+          <span class="update-version-arrow" aria-hidden="true">${icon("arrow_forward")}</span>
+          <div class="update-version-card new">
+            <span class="update-version-label">${esc(t("update.new"))}</span>
+            <span class="update-version-value">v${esc(update.version)}</span>
+          </div>
+        </div>
+        ${notes ? `<div class="update-notes"><span class="update-notes-title">${esc(t("update.notesTitle"))}</span><p>${esc(notes)}</p></div>` : ""}
+        <div class="update-progress" data-update-progress hidden>
+          <div class="update-progress-track" role="progressbar" aria-label="${esc(t("update.progressAria"))}">
+            <div class="update-progress-fill" data-update-progress-fill></div>
+          </div>
+          <span class="update-progress-label" data-update-progress-label></span>
+        </div>
+        <div class="modal-error" data-update-error></div>
+      </div>`,
+      footer: `<button type="button" class="btn btn-ghost" data-update-later>${esc(t("update.later"))}</button>
+        <button type="button" class="btn btn-primary" data-update-now>${esc(t("update.now"))}</button>`,
+    });
+
+    modal.querySelector("[data-update-later]").addEventListener("click", closeDialog);
+    modal
+      .querySelector("[data-update-now]")
+      .addEventListener("click", () => startUpdate(modal));
+  }
+
+  async function startUpdate(modal) {
+    const elements = updateProgressElements(modal);
+    const error = modal.querySelector("[data-update-error]");
+    if (!elements.now || !elements.panel) return;
+    elements.now.disabled = true;
+    elements.later.disabled = true;
+    error?.classList.remove("show");
+    setUpdateProgress(modal, 0, "update.preparing");
+    try {
+      await invoke("install_update");
+      setUpdateProgress(modal, 100, "update.installing");
+    } catch (err) {
+      const message = typeof err === "string" ? err : err?.message || "";
+      const key =
+        message === "update-install-failed" ? "update.installError" : "update.downloadError";
+      if (error) {
+        error.textContent = t(key);
+        error.classList.add("show");
+      }
+      elements.now.disabled = false;
+      elements.now.textContent = t("update.retry");
+      elements.later.disabled = false;
+      elements.later.textContent = t("update.continue");
+      if (elements.label) elements.label.textContent = "";
+    }
   }
 
   function syncSettingsToggles() {
@@ -654,6 +796,7 @@
   }
 
   function closeDialog() {
+    S.updateDialogOpen = false;
     modalRoot.innerHTML = "";
     delete modalRoot.dataset.keepMenus;
   }
@@ -2892,6 +3035,9 @@
       await loadState();
       if (!location.hash) location.hash = "#/home";
       render();
+      listenUpdateProgress();
+      refreshAppVersion();
+      checkForUpdates();
     } catch (error) {
       app.innerHTML = `<div style="padding:40px;font-family:sans-serif;color:var(--on-surface)">
         <h1>Macrit</h1><p>${esc(t("app.loadError", { error }))}</p></div>`;

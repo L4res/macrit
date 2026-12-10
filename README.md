@@ -98,3 +98,90 @@ src-tauri/tauri.conf.json
 - Aplicativos executados como administrador podem ignorar a injeção de entrada quando o Macrit não estiver elevado.
 - O Windows não permite simular teclas de forma indistinguível de um teclado físico; por isso a gravação só captura entradas reais.
 - `Default` não executa macros por definição; use um perfil personalizado.
+
+## Instalador (Windows)
+
+O instalador é gerado pelo empacotador nativo do Tauri (NSIS) em um único `.exe`:
+
+```
+src-tauri\target\release\bundle\nsis\Macrit_<versão>_x64-setup.exe
+```
+
+Ele instala apenas para o usuário atual (sem exigir administrador), cria atalho no Menu Iniciar e oferece atalho na Área de Trabalho na tela final, além de registrar o desinstalador em **Aplicativos instalados**. O instalador usa o ícone `src-tauri/icons/macrit.ico` e oferece os idiomas Português (Brasil), Español e English.
+
+Atualizar por cima preserva perfis, macros, idioma e tema: os dados continuam em `%APPDATA%\Macrit` e as preferências visuais (tema/idioma) no armazenamento local do WebView.
+
+Para gerar localmente com assinatura de atualização:
+
+```powershell
+$env:TAURI_SIGNING_PRIVATE_KEY = "$env:USERPROFILE\.tauri\macrit.key"
+$env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD = ""
+
+npm run build
+```
+
+> A chave privada e a senha são opcionais somente em ambiente local; para publicar, elas são obrigatórias e ficam nos secrets do GitHub.
+
+## Atualizações automáticas
+
+Ao abrir, o Macrit consulta em segundo plano o arquivo `latest.json` da última release do GitHub:
+
+```
+https://github.com/L4res/macrit/releases/latest/download/latest.json
+```
+
+A consulta tem limite de 3 segundos e falhas (sem internet, timeout ou erro) são ignoradas sem mensagem. Se houver uma versão mais nova pelo versionamento semântico, aparece um pop-up com **Atualizar agora** e **Agora não**. A versão instalada aparece em **Configurações → Sobre**.
+
+Ao escolher **Atualizar agora**, as macros em execução são paradas, o instalador é baixado com barra de progresso, a assinatura do pacote é verificada pelo plugin oficial do Tauri e o Macrit é fechado, atualizado e reaberto automaticamente.
+
+## Como publicar uma nova versão
+
+1. Atualize a mesma versão semântica nos três arquivos:
+   - `package.json` (`version`)
+   - `src-tauri/Cargo.toml` (`version` em `[package]`)
+   - `src-tauri/tauri.conf.json` (`version`)
+2. Faça o commit e envie para o GitHub:
+   ```powershell
+   git add .
+   git commit -m "chore: sobe versão para 0.2.0"
+   git push
+   ```
+3. Crie e envie a tag com o mesmo número (prefixo `v`):
+   ```powershell
+   git tag v0.2.0
+   git push origin v0.2.0
+   ```
+4. O workflow `.github/workflows/release.yml` roda no GitHub Actions, gera o instalador NSIS, assina o pacote de atualização e publica a release com:
+   - `Macrit_<versão>_x64-setup.exe`
+   - `Macrit_<versão>_x64-setup.exe.sig`
+   - `latest.json` (lido pelo Macrit instalado)
+
+A release é publicada imediatamente. Confira o resultado em **Releases** no GitHub.
+
+### Chaves de assinatura
+
+As atualizações do Tauri são assinadas com um par de chaves. A chave **pública** fica em `src-tauri/tauri.conf.json` (`plugins.updater.pubkey`). A chave **privada** nunca deve ir para o repositório.
+
+Gere o par uma única vez, se ainda não tiver:
+
+```powershell
+npx tauri signer generate -w "$env:USERPROFILE\.tauri\macrit.key"
+```
+
+Guarde o arquivo `.key` e a senha em local seguro (gerenciador de senhas ou cofre). Depois cadastre no GitHub:
+
+```powershell
+gh secret set TAURI_SIGNING_PRIVATE_KEY --body (Get-Content "$env:USERPROFILE\.tauri\macrit.key" -Raw)
+gh secret set TAURI_SIGNING_PRIVATE_KEY_PASSWORD --body "<senha-da-chave>"
+```
+
+Se a chave privada for perdida, usuários com versões já instaladas não conseguirão receber novas atualizações assinadas com a mesma chave pública; nesse caso será necessário publicar uma nova versão com outra chave pública.
+
+### SmartScreen e assinatura de código
+
+O instalador não tem certificado de assinatura de código (certificado pago). Por isso o Windows SmartScreen pode mostrar um aviso na primeira execução, como “O Windows protegeu o computador”. As opções são:
+
+- orientar o usuário a clicar em **Mais informações → Executar assim mesmo**; ou
+- comprar um certificado de assinatura de código (EV ou OV) e configurar a assinatura no Tauri para que o Windows reconheça o publicador.
+
+A assinatura de atualização do Tauri (chave `.key`/`.pub`) protege a integridade das atualizações automáticas, mas não substitui um certificado de assinatura de código para o SmartScreen.
