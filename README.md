@@ -1,200 +1,75 @@
-# Macrit — Central de Macros
+<p align="center">
+  <img src="frontend/assets/logo.png" alt="Logo do Macrit" width="160">
+</p>
 
-Aplicativo desktop nativo (Tauri v2 + Rust) para criar e executar macros de teclado e mouse em qualquer dispositivo, com perfis independentes e interface em português.
+<h1 align="center">Macrit</h1>
 
-## Como executar
+<p align="center">
+  Central de macros para teclado e mouse no Windows.<br>
+  Gratuito, sem anúncios e de código aberto.
+</p>
 
-Requisitos:
+<p align="center">
+  <a href="https://github.com/L4res/macrit/releases/latest"><strong>Baixar a última versão</strong></a>
+</p>
 
-- Rust (toolchain GNU: `x86_64-pc-windows-gnu`) + um linker MinGW/WinLibs no `PATH`
-- Node.js (apenas para o CLI do Tauri)
+---
 
-```powershell
-# instalar dependências do CLI (uma vez)
-npm install
+## O que é o Macrit
 
-# modo desenvolvimento
-npx tauri dev
+O Macrit permite criar macros, que são sequências de ações executadas com um único botão. Você grava ou monta a sequência, escolhe uma tecla do teclado ou um botão do mouse para disparar a macro e pronto. Funciona com qualquer teclado e qualquer mouse.
 
-# ou gerar o executável de desenvolvimento
-cargo build --manifest-path src-tauri\Cargo.toml
-.\src-tauri\target\debug\macrit.exe
-```
+## O que ele faz
 
-O executável fica em `src-tauri\target\debug\macrit.exe` (ou `release` com `--release`).
+- **Perfis independentes:** crie um perfil para cada programa ou jogo. Cada perfil tem suas próprias macros e atribuições. O perfil `Default` é o padrão do sistema e não executa macros.
+- **Gravação de macros:** grave teclas e cliques do mouse (M1 a M5) e os intervalos entre eles, ou monte a sequência manualmente.
+- **Outras ações:** além de teclas e cliques, uma macro pode abrir um programa (.exe), controlar o sistema (bloquear, desligar, reiniciar, suspender ou abrir o Gerenciador de Tarefas) e esperar um tempo (atraso) entre as etapas.
+- **Três tipos de macro:**
 
-> Observação: neste ambiente o Tauri usa `crate-type = ["rlib"]` por causa do linker GNU; o binário é gerado normalmente.
+  | Tipo | Como funciona |
+  | --- | --- |
+  | Uma única vez | Executa a macro uma vez ao pressionar o botão. |
+  | Repetir | Repete a macro enquanto o botão estiver pressionado. |
+  | Alternar | Repete a macro até você pressionar o mesmo botão de novo. |
 
-## Onde os dados ficam
+- **Personalização:** 8 temas, interface em português, espanhol e inglês, e opções para abrir junto com o Windows e continuar na bandeja do sistema ao fechar a janela.
 
-Perfis, macros e atribuições são salvos em:
+## Como usar
 
-```
-%APPDATA%\Macrit\macrit.json
-```
+1. Na tela inicial, escolha ou crie um perfil e depois o dispositivo: teclado ou mouse.
+2. Clique em **Criar novo macro**, escolha o tipo, grave ou monte as etapas e salve.
+3. Vincule a macro a uma tecla ou botão: arraste a macro da lista até ele, ou clique no botão e escolha **Selecionar macro**. Também é possível redefinir ou desativar um botão (o clique primário do mouse nunca pode ser desativado).
+4. Pronto: ao pressionar aquele botão com o perfil ativo, a macro é executada.
 
-O arquivo é criado automaticamente no primeiro salvamento.
+Dicas rápidas:
+- Na gravação, pressione **F9** (ou clique em **Parar**) para terminar.
+- Use **Ctrl + Shift + M** a qualquer momento para pausar ou retomar todas as macros. Isso também interrompe qualquer macro em execução.
+- Passe o mouse sobre uma macro da lista para desvinculá-la de um botão, excluí-la ou arraste pela alça para reorganizar a ordem.
 
-O JSON inclui um campo de versão do formato de dados. A versão atual é **3**; arquivos de versões anteriores são migrados automaticamente no carregamento. Cada perfil também guarda suas preferências visuais de teclado:
+## Como instalar
 
-- `keyboard_size`: **100%**, **80%** ou **60%**
-- `keyboard_layout`: **ABNT2**, **US QWERTY** ou **Latin American QWERTY**
+1. Abra a página de [Releases](https://github.com/L4res/macrit/releases/latest) e baixe o arquivo `Macrit_<versão>_x64-setup.exe`.
+2. Execute o instalador, escolha o idioma e siga os passos. A instalação é feita só para o seu usuário e não exige administrador.
+3. Abra o Macrit pelo Menu Iniciar ou pelo atalho da Área de Trabalho.
 
-Perfis criados antes desse recurso recebem **100%** e **ABNT2** como padrões.
+Como o instalador ainda não tem certificado de assinatura de código (que é pago), o Windows pode mostrar o aviso "O Windows protegeu o computador" na primeira vez. Para continuar, clique em **Mais informações** e depois em **Executar assim mesmo**.
 
-## Fluxo de uso
+Para desinstalar, use **Configurações do Windows > Aplicativos instalados**. Seus perfis e macros ficam guardados em `%APPDATA%\Macrit` e não são apagados na desinstalação.
 
-1. **Tela inicial** — escolha o perfil no topo (o botão abre a lista) e o dispositivo onde a macro será salva.
-   - `Default` é o perfil do sistema e não executa macros.
-   - Para usar macros, crie um perfil com nome, tamanho de teclado (**100%**, **80%** ou **60%**) e layout (**ABNT2**, **US QWERTY** ou **Latin American QWERTY**).
-2. **Tela do dispositivo** — escolha o tipo de macro, crie a macro e veja a lista à esquerda e o dispositivo à direita.
-   - No rodapé do teclado, os menus **Tamanho** e **Layout** alteram a exibição para o perfil ativo.
-   - **Arraste** uma macro da lista até um botão/tecla, ou **clique** no botão para escolher:
-     - `Selecionar macro`
-     - `Redefinir (padrão)`
-     - `Desativar` (bloqueado para o clique primário `M1` do mouse)
-   - Passe o mouse pela macro para **Desvincular** ou **Excluir**. Desvincular devolve os botões usados por ela ao padrão, sem apagar a macro.
-   - Arraste pela **alça** à esquerda da macro para reordenar a lista do perfil. A reordenação fica desativada enquanto a busca estiver ativa.
-3. **Editor de macro** — nome, tipo, etapas e gravação.
-   - Menu **+**: `Gravar macro`, `Iniciar aplicativo (.exe)`, `Sistema` (Bloquear, Desligar, Reiniciar, Suspender, Gerenciador de Tarefas) e `Atraso` (50 ms por padrão, editável).
-   - Reordene etapas arrastando; exclua com o ícone de lixeira.
-   - Clique no quadrado da tecla/botão de uma etapa e pressione a nova tecla/botão para substituí-la (Esc cancela).
-   - Ao salvar, volta para a tela do dispositivo com a macro na lista.
+## Como atualizar
 
-## Tipos de macro
+A atualização é automática. Ao abrir, o Macrit confere em segundo plano se existe uma versão nova (sem internet, ele simplesmente segue normalmente). Se houver, aparece um aviso com as novidades e duas opções:
 
-| Tipo | Comportamento |
-| --- | --- |
-| Uma única vez | Executa uma vez ao pressionar o botão/tecla. |
-| Repetir | Repete enquanto o botão/tecla estiver pressionado. |
-| Alternar | Repete a macro infinitamente até que o mesmo botão/tecla seja pressionado novamente. |
+- **Atualizar agora:** o Macrit baixa a nova versão, se fecha, atualiza e abre de novo sozinho. Seus perfis, macros, tema e idioma são mantidos.
+- **Agora não:** o programa segue normalmente e o aviso aparece de novo na próxima vez que você abrir.
 
-## Como funciona
+A versão instalada aparece em **Configurações > Sobre**. Se preferir atualizar manualmente, baixe o novo instalador na página de [Releases](https://github.com/L4res/macrit/releases/latest) e execute por cima da versão atual.
 
-- Hooks globais de baixo nível do Windows (`WH_KEYBOARD_LL` / `WH_MOUSE_LL`) capturam as entradas.
-- Quando um botão com macro é pressionado, o evento original é bloqueado e a macro é reproduzida via `SendInput`.
-- Eventos injetados são ignorados, evitando recursão.
-- Enquanto a janela do Macrit está em primeiro plano, as teclas e cliques funcionam normalmente (para digitar nos campos).
-- O botão **Pausar** (ou o atalho global **Ctrl+Shift+M**) interrompe a execução das macros sem fechar o aplicativo.
-- Perfis são independentes: macros e atribuições ficam vinculadas ao perfil ativo.
+## Bom saber
 
-### Gravação
+- Programas executados como administrador podem ignorar as macros se o Macrit não estiver rodando como administrador também.
+- Alguns jogos, principalmente online com anti-cheat, podem bloquear ou não aceitar entradas simuladas. Use por sua conta e risco.
 
-Ao iniciar a gravação, pressione as teclas diretamente na área de edição ou alterne para o jogo/aplicativo para capturar teclado e mouse. Pressione **F9** ou use o botão **Parar** para encerrar. Os atrasos entre as ações são registrados automaticamente. Todos os botões do mouse (M1 a M5) são gravados; o clique usado para acionar o botão **Parar** é descartado automaticamente para não virar uma etapa da macro.
+## Para quem quer desenvolver
 
-## Estrutura do projeto
-
-```
-frontend/            interface (HTML, CSS, JS puro)
-src-tauri/src/
-  lib.rs             comandos Tauri e estado da aplicação
-  engine.rs          hooks globais, gravação e execução das macros
-  model.rs           modelo de dados
-  keys.rs            mapeamento de teclas/botões
-  store.rs           persistência em JSON
-src-tauri/tauri.conf.json
-```
-
-## Limitações conhecidas
-
-- Aplicativos executados como administrador podem ignorar a injeção de entrada quando o Macrit não estiver elevado.
-- O Windows não permite simular teclas de forma indistinguível de um teclado físico; por isso a gravação só captura entradas reais.
-- `Default` não executa macros por definição; use um perfil personalizado.
-
-## Instalador (Windows)
-
-O instalador é gerado pelo empacotador nativo do Tauri (NSIS) em um único `.exe`:
-
-```
-src-tauri\target\release\bundle\nsis\Macrit_<versão>_x64-setup.exe
-```
-
-Ele instala apenas para o usuário atual (sem exigir administrador), cria atalho no Menu Iniciar e oferece atalho na Área de Trabalho na tela final, além de registrar o desinstalador em **Aplicativos instalados**. O instalador usa o ícone `src-tauri/icons/macrit.ico` e oferece os idiomas Português (Brasil), Español e English.
-
-Atualizar por cima preserva perfis, macros, idioma e tema: os dados continuam em `%APPDATA%\Macrit` e as preferências visuais (tema/idioma) no armazenamento local do WebView.
-
-Para gerar localmente com assinatura de atualização:
-
-```powershell
-$env:TAURI_SIGNING_PRIVATE_KEY = "$env:USERPROFILE\.tauri\macrit.key"
-$env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD = ""
-
-npm run build
-```
-
-> A chave privada e a senha são opcionais somente em ambiente local; para publicar, elas são obrigatórias e ficam nos secrets do GitHub.
-
-## Atualizações automáticas
-
-Ao abrir, o Macrit consulta em segundo plano o arquivo `latest.json` da última release do GitHub:
-
-```
-https://github.com/L4res/macrit/releases/latest/download/latest.json
-```
-
-A consulta tem limite de 3 segundos e falhas (sem internet, timeout ou erro) são ignoradas sem mensagem. Se houver uma versão mais nova pelo versionamento semântico (por exemplo, **1.0.10** é maior que **1.0.9**), aparece um pop-up com **Atualizar agora** e **Agora não**. A versão instalada aparece em **Configurações → Sobre**.
-
-Ao escolher **Atualizar agora**, as macros em execução são paradas, o instalador é baixado com barra de progresso, a assinatura do pacote é verificada pelo plugin oficial do Tauri e o Macrit é fechado, atualizado e reaberto automaticamente.
-
-## Política de versionamento
-
-A primeira release do Macrit é a **1.0.0**. Cada atualização seguinte aumenta apenas o último número: **1.0.1**, **1.0.2**, **1.0.3** e assim por diante. Mudanças maiores (**1.1.0** ou **2.0.0**) ficam para quando essa decisão for tomada explicitamente.
-
-A versão oficial fica em `src-tauri/tauri.conf.json` e em `src-tauri/Cargo.toml`; o `package.json` e o `package-lock.json` são mantidos em sincronia pelo script de bump. O nome do instalador, o `latest.json`, o pop-up de atualização e a tela **Configurações → Sobre** usam essa versão, sem número fixo no código do frontend.
-
-## Como publicar uma nova versão
-
-1. Rode o script de bump com a nova versão no formato `X.Y.Z`. Ele atualiza `package.json`, `package-lock.json`, `src-tauri/Cargo.toml` e `src-tauri/tauri.conf.json` de uma vez, valida o formato e recusa versões menores ou iguais à atual:
-   ```powershell
-   npm run bump 1.0.1
-   ```
-2. Gere o build local (com a assinatura de atualização configurada) para conferir o instalador:
-   ```powershell
-   npm run build
-   ```
-   O instalador sai como `src-tauri\target\release\bundle\nsis\Macrit_<versão>_x64-setup.exe`.
-3. Salve as alterações no git e envie para o GitHub:
-   ```powershell
-   git add .
-   git commit -m "chore: sobe versão para 1.0.1"
-   git push
-   ```
-4. Crie e envie a tag com o prefixo `v` e exatamente o mesmo número da versão dos arquivos:
-   ```powershell
-   git tag v1.0.1
-   git push origin v1.0.1
-   ```
-5. O workflow `.github/workflows/release.yml` roda no GitHub Actions. Ele falha logo no início, com mensagem clara, se a tag não for exatamente `v` + a versão de `src-tauri/tauri.conf.json`. Quando a tag confere, ele gera o instalador NSIS, assina o pacote de atualização e publica a release com:
-   - `Macrit_<versão>_x64-setup.exe`
-   - `Macrit_<versão>_x64-setup.exe.sig`
-   - `latest.json` (lido pelo Macrit instalado)
-
-A release é publicada imediatamente. Confira o resultado em **Releases** no GitHub.
-
-### Chaves de assinatura
-
-As atualizações do Tauri são assinadas com um par de chaves. A chave **pública** fica em `src-tauri/tauri.conf.json` (`plugins.updater.pubkey`). A chave **privada** nunca deve ir para o repositório.
-
-Gere o par uma única vez, se ainda não tiver:
-
-```powershell
-npx tauri signer generate -w "$env:USERPROFILE\.tauri\macrit.key"
-```
-
-Guarde o arquivo `.key` e a senha em local seguro (gerenciador de senhas ou cofre). Depois cadastre no GitHub:
-
-```powershell
-gh secret set TAURI_SIGNING_PRIVATE_KEY --body (Get-Content "$env:USERPROFILE\.tauri\macrit.key" -Raw)
-gh secret set TAURI_SIGNING_PRIVATE_KEY_PASSWORD --body "<senha-da-chave>"
-```
-
-Se a chave privada for perdida, usuários com versões já instaladas não conseguirão receber novas atualizações assinadas com a mesma chave pública; nesse caso será necessário publicar uma nova versão com outra chave pública.
-
-### SmartScreen e assinatura de código
-
-O instalador não tem certificado de assinatura de código (certificado pago). Por isso o Windows SmartScreen pode mostrar um aviso na primeira execução, como “O Windows protegeu o computador”. As opções são:
-
-- orientar o usuário a clicar em **Mais informações → Executar assim mesmo**; ou
-- comprar um certificado de assinatura de código (EV ou OV) e configurar a assinatura no Tauri para que o Windows reconheça o publicador.
-
-A assinatura de atualização do Tauri (chave `.key`/`.pub`) protege a integridade das atualizações automáticas, mas não substitui um certificado de assinatura de código para o SmartScreen.
+Instruções de build, estrutura do projeto e como publicar versões estão em [docs/DESENVOLVIMENTO.md](docs/DESENVOLVIMENTO.md).
