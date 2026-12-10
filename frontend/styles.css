@@ -1282,6 +1282,7 @@ button:disabled {
   align-items: center;
   gap: 8px;
   padding: 9px 4px;
+  position: relative;
   border-bottom: 1px solid var(--outline-variant);
   background: transparent;
   border-left: 0;
@@ -1315,6 +1316,99 @@ button:disabled {
   opacity: 0.45;
 }
 
+.macro-grip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 26px;
+  flex: 0 0 18px;
+  padding: 0;
+  margin: 0;
+  border: 1px solid transparent;
+  border-radius: 2px;
+  background: transparent;
+  color: var(--on-surface-variant);
+  opacity: 0;
+  cursor: grab;
+  transition:
+    opacity 80ms ease-out,
+    color 80ms ease-out,
+    background 80ms ease-out,
+    border-color 80ms ease-out;
+}
+
+.macro-grip .material-symbols-outlined {
+  font-size: 16px;
+  line-height: 1;
+}
+
+.macro-item:hover .macro-grip,
+.macro-item:focus-within .macro-grip,
+.macro-grip:focus-visible {
+  opacity: 1;
+}
+
+.macro-grip:hover {
+  color: var(--on-surface);
+  background: var(--surface-highest);
+  border-color: var(--outline-variant);
+}
+
+.macro-grip:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: -2px;
+}
+
+.macro-grip.disabled {
+  opacity: 0;
+  cursor: not-allowed;
+}
+
+.macro-item:hover .macro-grip.disabled,
+.macro-item:focus-within .macro-grip.disabled {
+  opacity: 0.35;
+}
+
+.macro-grip.disabled:hover {
+  color: var(--on-surface-variant);
+  background: transparent;
+  border-color: transparent;
+}
+
+.macro-item.drop-before::before,
+.macro-item.drop-after::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 2px;
+  border-radius: 2px;
+  background: var(--primary);
+  box-shadow: 0 0 0 2px var(--accent-soft);
+  pointer-events: none;
+  animation: macro-drop-pulse 420ms ease-out;
+}
+
+.macro-item.drop-before::before {
+  top: -1px;
+}
+
+.macro-item.drop-after::after {
+  bottom: -1px;
+}
+
+@keyframes macro-drop-pulse {
+  from {
+    opacity: 0.25;
+    transform: scaleX(0.92);
+  }
+  to {
+    opacity: 1;
+    transform: scaleX(1);
+  }
+}
+
 .drag-ghost {
   position: fixed;
   z-index: 9999;
@@ -1337,6 +1431,10 @@ body.macro-dragging {
 }
 
 body.macro-dragging .macro-item {
+  cursor: grabbing;
+}
+
+body.macro-dragging .macro-grip {
   cursor: grabbing;
 }
 

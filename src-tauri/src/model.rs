@@ -6,9 +6,10 @@ pub const DEFAULT_PROFILE_ID: &str = "default";
 /// own versions (`SETTINGS_FILE_VERSION` and `PROFILE_FILE_VERSION`).
 pub const APP_DATA_VERSION: u32 = 4;
 pub const SETTINGS_FILE_VERSION: u32 = 1;
-/// Version 2 adds the `scroll` macro step. Older files stay readable because
-/// the field is additive and no existing action shape changed.
-pub const PROFILE_FILE_VERSION: u32 = 2;
+/// Version 2 adds the `scroll` macro step. Version 3 adds the persisted
+/// `macroOrder` list. Older files stay readable because both fields are
+/// additive and no existing shape changed.
+pub const PROFILE_FILE_VERSION: u32 = 3;
 pub const DEFAULT_KEYBOARD_SIZE: &str = "100";
 pub const DEFAULT_KEYBOARD_LAYOUT: &str = "abnt2";
 
@@ -221,6 +222,10 @@ pub struct ProfileFile {
     pub profile: Profile,
     #[serde(default)]
     pub macros: Vec<Macro>,
+    /// IDs in the display order. Empty/legacy files fall back to the order of
+    /// the `macros` array, so old profiles open exactly as before.
+    #[serde(default)]
+    pub macro_order: Vec<String>,
     #[serde(default)]
     pub bindings: Vec<Binding>,
 }

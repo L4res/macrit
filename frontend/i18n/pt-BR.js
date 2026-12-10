@@ -192,6 +192,11 @@ window.MacritI18n["pt-BR"] = {
   "macro.deleteTitle": "Excluir macro",
   "macro.deleteMessage": "Excluir a macro \"{name}\"? As atribuições ligadas a ela também serão removidas.",
   "macro.deletedToast": "Macro excluída.",
+  "macro.unbind": "Desvincular",
+  "macro.unboundFeedback": "Macro desvinculada.",
+  "macro.unboundToast": "Macro desvinculada",
+  "macro.reorderHandle": "Arrastar para reordenar",
+  "macro.reorderDisabled": "Limpe a busca para reordenar",
 
   "mouse.diagramAria": "Diagrama do mouse",
   "mouse.m1CannotModifyTitle": "Não é possível modificar o M1",

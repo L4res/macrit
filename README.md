@@ -35,7 +35,7 @@ Perfis, macros e atribuições são salvos em:
 
 O arquivo é criado automaticamente no primeiro salvamento.
 
-O JSON inclui um campo de versão do formato de dados. A versão atual é **2**; arquivos de versões anteriores são migrados automaticamente no carregamento. Cada perfil também guarda suas preferências visuais de teclado:
+O JSON inclui um campo de versão do formato de dados. A versão atual é **3**; arquivos de versões anteriores são migrados automaticamente no carregamento. Cada perfil também guarda suas preferências visuais de teclado:
 
 - `keyboard_size`: **100%**, **80%** ou **60%**
 - `keyboard_layout`: **ABNT2**, **US QWERTY** ou **Latin American QWERTY**
@@ -53,6 +53,8 @@ Perfis criados antes desse recurso recebem **100%** e **ABNT2** como padrões.
      - `Selecionar macro`
      - `Redefinir (padrão)`
      - `Desativar` (bloqueado para o clique primário `M1` do mouse)
+   - Passe o mouse pela macro para **Desvincular** ou **Excluir**. Desvincular devolve os botões usados por ela ao padrão, sem apagar a macro.
+   - Arraste pela **alça** à esquerda da macro para reordenar a lista do perfil. A reordenação fica desativada enquanto a busca estiver ativa.
 3. **Editor de macro** — nome, tipo, etapas e gravação.
    - Menu **+**: `Gravar macro`, `Iniciar aplicativo (.exe)`, `Sistema` (Bloquear, Desligar, Reiniciar, Suspender, Gerenciador de Tarefas) e `Atraso` (50 ms por padrão, editável).
    - Reordene etapas arrastando; exclua com o ícone de lixeira.

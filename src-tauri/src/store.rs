@@ -1,6 +1,6 @@
 use crate::model::{
-    is_valid_profile_id, AppData, ProfileFile, SettingsFile, StartupWarning, APP_DATA_VERSION,
-    PROFILE_FILE_VERSION, SETTINGS_FILE_VERSION,
+    is_valid_profile_id, AppData, Macro, ProfileFile, SettingsFile, StartupWarning,
+    APP_DATA_VERSION, PROFILE_FILE_VERSION, SETTINGS_FILE_VERSION,
 };
 use std::collections::HashSet;
 use std::fs;
@@ -111,6 +111,24 @@ fn scan_profile_ids(root: &Path) -> Vec<String> {
     ids
 }
 
+/// Applies the saved display order to a profile's macros. Unknown IDs are
+/// ignored and macros missing from the list keep their relative file order,
+/// which makes hand-edited or older files safe to load.
+fn reorder_macros(macros: &mut Vec<Macro>, order: &[String]) {
+    if order.is_empty() {
+        return;
+    }
+    let mut remaining: Vec<_> = macros.drain(..).collect();
+    let mut ordered = Vec::with_capacity(remaining.len());
+    for id in order {
+        if let Some(position) = remaining.iter().position(|m| &m.id == id) {
+            ordered.push(remaining.remove(position));
+        }
+    }
+    ordered.extend(remaining);
+    *macros = ordered;
+}
+
 fn read_profile(
     root: &Path,
     profile_id: &str,
@@ -155,6 +173,7 @@ fn read_profile(
     for mac in &mut file.macros {
         mac.profile_id = profile_id.to_string();
     }
+    reorder_macros(&mut file.macros, &file.macro_order);
     for binding in &mut file.bindings {
         binding.profile_id = profile_id.to_string();
     }
@@ -350,15 +369,17 @@ fn save_to(root: &Path, data: &AppData) -> Result<(), String> {
         if !is_valid_profile_id(&profile.id) {
             return Err(storage_error("storageInvalidProfile", &profile.id));
         }
+        let profile_macros: Vec<_> = data
+            .macros
+            .iter()
+            .filter(|m| m.profile_id == profile.id)
+            .cloned()
+            .collect();
         let file = ProfileFile {
             version: PROFILE_FILE_VERSION,
             profile: profile.clone(),
-            macros: data
-                .macros
-                .iter()
-                .filter(|m| m.profile_id == profile.id)
-                .cloned()
-                .collect(),
+            macro_order: profile_macros.iter().map(|m| m.id.clone()).collect(),
+            macros: profile_macros,
             bindings: data
                 .bindings
                 .iter()
@@ -476,6 +497,7 @@ mod tests {
             serde_json::from_str(&fs::read_to_string(profile_file(&root, "p1")).unwrap()).unwrap();
         assert_eq!(p1.version, PROFILE_FILE_VERSION);
         assert_eq!(p1.profile.name, "Game");
+        assert_eq!(p1.macro_order, vec!["m1"]);
         assert_eq!(p1.macros.len(), 1);
         assert_eq!(p1.bindings.len(), 1);
 
@@ -492,6 +514,34 @@ mod tests {
         assert_eq!(loaded.macros.len(), 1);
         assert_eq!(loaded.macros[0].profile_id, "p1");
         assert_eq!(loaded.bindings.len(), 1);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn applies_saved_macro_order_and_ignores_unknown_ids() {
+        let root = temp_root();
+        let mut data = AppData::default();
+        for (id, name) in [("a", "A"), ("b", "B"), ("c", "C")] {
+            data.macros.push(Macro {
+                id: id.into(),
+                profile_id: DEFAULT_PROFILE_ID.into(),
+                name: name.into(),
+                macro_type: MacroType::Once,
+                actions: Vec::new(),
+            });
+        }
+        save_to(&root, &data).unwrap();
+
+        let path = profile_file(&root, DEFAULT_PROFILE_ID);
+        let mut file: ProfileFile =
+            serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+        file.macro_order = vec!["c".into(), "a".into(), "missing".into()];
+        fs::write(&path, serde_json::to_string_pretty(&file).unwrap()).unwrap();
+
+        let (loaded, warnings) = load_from(&root);
+        assert!(warnings.is_empty());
+        let ids: Vec<_> = loaded.macros.iter().map(|m| m.id.as_str()).collect();
+        assert_eq!(ids, vec!["c", "a", "b"]);
         fs::remove_dir_all(root).unwrap();
     }
 

@@ -192,6 +192,11 @@ window.MacritI18n.en = {
   "macro.deleteTitle": "Delete macro",
   "macro.deleteMessage": "Delete the macro \"{name}\"? Assignments linked to it will also be removed.",
   "macro.deletedToast": "Macro deleted.",
+  "macro.unbind": "Unlink",
+  "macro.unboundFeedback": "Macro unlinked.",
+  "macro.unboundToast": "Macro unlinked",
+  "macro.reorderHandle": "Drag to reorder",
+  "macro.reorderDisabled": "Clear the search to reorder",
 
   "mouse.diagramAria": "Mouse diagram",
   "mouse.m1CannotModifyTitle": "M1 cannot be modified",

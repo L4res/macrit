@@ -1263,19 +1263,34 @@
     return `<span class="macro-badges">${badges.join("")}</span>`;
   }
 
-  function macroItemMarkup(macro) {
+  function macroHasBindings(macro) {
+    return S.bindings.some(
+      (binding) =>
+        binding.profileId === S.activeProfileId &&
+        binding.macroId === macro.id &&
+        !binding.disabled,
+    );
+  }
+
+  function macroItemMarkup(macro, reorderDisabled) {
     const type = MACRO_TYPES[macro.macroType] || MACRO_TYPES.once;
     const stepLabel = t(
       macro.actions.length === 1 ? "macro.steps.one" : "macro.steps.many",
       { count: macro.actions.length },
     );
+    const linked = macroHasBindings(macro);
+    const reorderLabel = reorderDisabled
+      ? t("macro.reorderDisabled")
+      : t("macro.reorderHandle");
     return `<div class="macro-item" role="button" tabindex="0" draggable="false" data-macro-id="${esc(macro.id)}" title="${esc(t("macro.dragHint"))}" aria-label="${esc(`${macro.name} — ${t("macro.dragHint")}`)}">
+      <button type="button" class="macro-grip ${reorderDisabled ? "disabled" : ""}" data-reorder-handle="${esc(macro.id)}" title="${esc(reorderLabel)}" aria-label="${esc(reorderLabel)}" ${reorderDisabled ? 'aria-disabled="true" disabled' : ""}>${icon("drag_indicator")}</button>
       ${macroBadgesMarkup(macro)}
       <span class="macro-info">
         <span class="macro-name">${esc(macro.name)}</span>
         <span class="macro-meta">${esc(t(type.shortKey))} • ${esc(stepLabel)}</span>
       </span>
       <span class="macro-actions">
+        ${linked ? `<button type="button" class="icon-btn" data-unbind-macro="${esc(macro.id)}" title="${esc(t("macro.unbind"))}" aria-label="${esc(t("macro.unbind"))}">${icon("link_off")}</button>` : ""}
         <button type="button" class="icon-btn danger" data-delete-macro="${esc(macro.id)}" title="${esc(t("macro.delete"))}" aria-label="${esc(t("macro.delete"))}">${icon("delete")}</button>
       </span>
     </div>`;
@@ -1296,7 +1311,9 @@
       bindMacroList();
       return;
     }
-    list.innerHTML = macros.map(macroItemMarkup).join("");
+    list.innerHTML = macros
+      .map((macro) => macroItemMarkup(macro, Boolean(query)))
+      .join("");
     bindMacroList();
   }
 
@@ -1382,6 +1399,172 @@
     document.addEventListener("pointercancel", onUp);
   }
 
+  async function saveMacroOrder(orderedIds) {
+    try {
+      await api("reorder_macros", { orderedIds });
+      await loadState();
+      renderMacroList();
+    } catch {
+      /* toast já exibido */
+    }
+  }
+
+  function beginMacroReorder(event, item, handle) {
+    if (event.button !== 0 || handle.disabled) return;
+    const fromId = item.dataset.macroId;
+    if (!fromId) return;
+    const sidebar = item.closest(".device-sidebar");
+    const startX = event.clientX;
+    const startY = event.clientY;
+    let dragging = false;
+    let ghost = null;
+    let dropTarget = null;
+    let dropAfter = false;
+    let lastX = event.clientX;
+    let lastY = event.clientY;
+    let scrollDirection = 0;
+    let scrollFrame = null;
+
+    const clearDrop = () => {
+      if (dropTarget) {
+        dropTarget.classList.remove("drop-before", "drop-after");
+      }
+      dropTarget = null;
+      dropAfter = false;
+    };
+
+    const setDrop = (target, after) => {
+      if (target === dropTarget && after === dropAfter) return;
+      clearDrop();
+      dropTarget = target;
+      dropAfter = after;
+      target.classList.add(after ? "drop-after" : "drop-before");
+    };
+
+    const updateTarget = () => {
+      const under = document.elementFromPoint(lastX, lastY);
+      const target = under ? under.closest(".macro-item") : null;
+      if (target === item) {
+        clearDrop();
+        return;
+      }
+      if (target) {
+        const rect = target.getBoundingClientRect();
+        setDrop(target, lastY > rect.top + rect.height / 2);
+        return;
+      }
+      if (!sidebar || !sidebar.contains(under)) {
+        clearDrop();
+        return;
+      }
+      const items = Array.from(document.querySelectorAll(".macro-item")).filter(
+        (el) => el !== item,
+      );
+      if (!items.length) {
+        clearDrop();
+        return;
+      }
+      if (lastY < items[0].getBoundingClientRect().top) {
+        setDrop(items[0], false);
+        return;
+      }
+      const last = items[items.length - 1];
+      if (lastY > last.getBoundingClientRect().bottom) {
+        setDrop(last, true);
+        return;
+      }
+      clearDrop();
+    };
+
+    const scrollTick = () => {
+      scrollFrame = null;
+      if (!dragging) return;
+      if (!scrollDirection || !sidebar) return;
+      sidebar.scrollTop += scrollDirection * 12;
+      updateTarget();
+      scrollFrame = requestAnimationFrame(scrollTick);
+    };
+
+    const finish = () => {
+      document.removeEventListener("pointermove", onMove);
+      document.removeEventListener("pointerup", onUp);
+      document.removeEventListener("pointercancel", onUp);
+      if (scrollFrame !== null) cancelAnimationFrame(scrollFrame);
+      scrollFrame = null;
+      scrollDirection = 0;
+      clearDrop();
+      if (ghost) ghost.remove();
+      ghost = null;
+      item.classList.remove("dragging");
+      document.body.classList.remove("macro-dragging");
+      S.dragMacroId = null;
+    };
+
+    const onMove = (moveEvent) => {
+      if (!dragging) {
+        if (Math.hypot(moveEvent.clientX - startX, moveEvent.clientY - startY) < 6) {
+          return;
+        }
+        dragging = true;
+        S.dragMacroId = null;
+        item.classList.add("dragging");
+        document.body.classList.add("macro-dragging");
+        ghost = document.createElement("div");
+        ghost.className = "drag-ghost";
+        ghost.textContent = macroById(fromId)?.name || "";
+        document.body.appendChild(ghost);
+      }
+      moveEvent.preventDefault();
+      lastX = moveEvent.clientX;
+      lastY = moveEvent.clientY;
+      if (ghost) {
+        ghost.style.left = `${lastX}px`;
+        ghost.style.top = `${lastY}px`;
+      }
+      updateTarget();
+      if (sidebar) {
+        const rect = sidebar.getBoundingClientRect();
+        scrollDirection =
+          lastY < rect.top + 56 ? -1 : lastY > rect.bottom - 56 ? 1 : 0;
+        if (scrollDirection && scrollFrame === null) {
+          scrollFrame = requestAnimationFrame(scrollTick);
+        }
+      }
+    };
+
+    const onUp = () => {
+      const wasDragging = dragging;
+      const target = dropTarget;
+      const after = dropAfter;
+      finish();
+      if (!wasDragging) return;
+      S.suppressMacroClickUntil = Date.now() + 250;
+      if (!target) return;
+      const ids = Array.from(document.querySelectorAll(".macro-item")).map(
+        (el) => el.dataset.macroId,
+      );
+      const from = ids.indexOf(fromId);
+      const targetId = target.dataset.macroId;
+      if (from < 0 || !targetId) return;
+      ids.splice(from, 1);
+      let insertAt = ids.indexOf(targetId);
+      if (insertAt < 0) return;
+      if (after) insertAt += 1;
+      if (insertAt === from) return;
+      ids.splice(insertAt, 0, fromId);
+      saveMacroOrder(ids);
+    };
+
+    try {
+      handle.setPointerCapture(event.pointerId);
+    } catch {
+      /* captura opcional */
+    }
+    document.addEventListener("pointermove", onMove, { passive: false });
+    document.addEventListener("pointerup", onUp);
+    document.addEventListener("pointercancel", onUp);
+  }
+
   function bindMacroList() {
     document.querySelectorAll(".macro-item").forEach((item) => {
       item.addEventListener("pointerdown", (event) => {
@@ -1402,6 +1585,39 @@
         nav(`#/editor?device=${S.device}&id=${encodeURIComponent(item.dataset.macroId)}`);
       });
     });
+    document.querySelectorAll("[data-reorder-handle]").forEach((handle) => {
+      handle.addEventListener("pointerdown", (event) => {
+        const item = handle.closest(".macro-item");
+        if (!item) return;
+        beginMacroReorder(event, item, handle);
+      });
+    });
+    document.querySelectorAll("[data-unbind-macro]").forEach((btn) =>
+      btn.addEventListener("click", async (event) => {
+        event.stopPropagation();
+        event.preventDefault();
+        const macroId = btn.dataset.unbindMacro;
+        const bindings = S.bindings.filter(
+          (binding) =>
+            binding.profileId === S.activeProfileId && binding.macroId === macroId,
+        );
+        if (!bindings.length) return;
+        try {
+          for (const binding of bindings) {
+            await api("reset_binding", {
+              device: binding.device,
+              buttonId: binding.buttonId,
+            });
+          }
+          await loadState();
+          setFeedback(t("macro.unboundFeedback"));
+          toast(t("macro.unboundToast"));
+          render();
+        } catch {
+          /* toast já exibido */
+        }
+      }),
+    );
     document.querySelectorAll("[data-delete-macro]").forEach((btn) =>
       btn.addEventListener("click", (event) => {
         event.stopPropagation();

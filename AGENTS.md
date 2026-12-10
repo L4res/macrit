@@ -9,7 +9,7 @@ O frontend entregue está em `frontend/`:
 - `styles.css`: estilos da interface e fontes locais em `frontend/fonts/`.
 
 Comandos Tauri invocados pelo frontend nesta cópia:
-`get_state`, `set_engine_paused`, `create_profile`, `update_profile_keyboard`, `rename_profile`, `select_profile`, `delete_profile`, `create_macro`, `update_macro`, `delete_macro`, `set_binding`, `reset_binding`, `disable_binding`, `start_recording`, `stop_recording`, `recording_status`, `record_ui_key`, `record_ui_mouse`, `pick_executable`, `open_data_folder`, `set_settings`, `set_ui_language`.
+`get_state`, `set_engine_paused`, `create_profile`, `update_profile_keyboard`, `rename_profile`, `select_profile`, `delete_profile`, `create_macro`, `update_macro`, `delete_macro`, `reorder_macros`, `set_binding`, `reset_binding`, `disable_binding`, `start_recording`, `stop_recording`, `recording_status`, `record_ui_key`, `record_ui_mouse`, `pick_executable`, `open_data_folder`, `set_settings`, `set_ui_language`.
 
 A navegação principal usa hashes `#/device/keyboard` e `#/device/mouse`. A tela inicial apresenta perfis e escolha entre teclado e mouse. Não introduza um framework frontend nem migre a UI inteira sem solicitação e justificativa.
 
@@ -24,8 +24,10 @@ Antes de mudar qualquer comando:
 
 A persistência atual é dividida em `%APPDATA%\Macrit`:
 - `settings.json` é o índice: `version`, `activeProfileId`, `profileOrder`, `language`, `closeToTray`, `startWithWindows` e `trayNoticeShown`.
-- `profiles\<id>.json` guarda um perfil por arquivo: `version`, `id`, `name`, `isDefault`, `keyboardSize`, `keyboardLayout`, `macros` e `bindings`.
+- `profiles\<id>.json` guarda um perfil por arquivo: `version`, `id`, `name`, `isDefault`, `keyboardSize`, `keyboardLayout`, `macroOrder`, `macros` e `bindings`.
 - `backups\` guarda as cópias criadas pela migração do antigo `macrit.json`.
+
+`macroOrder` é a lista de IDs na ordem de exibição da lista unificada daquele perfil. Perfis antigos sem o campo mantêm a ordem do vetor `macros`; macros novas entram no fim e exclusões não alteram a ordem das demais. O comando `reorder_macros` valida que a lista recebida contém exatamente as macros do perfil ativo. O arquivo de perfil usa a versão 3.
 
 O ID é único e estável (UUID, exceto `default`), é o nome do arquivo e nunca muda ao renomear. O nome exibido fica somente dentro do JSON do perfil. Nomes repetidos são permitidos; a interface avisa antes de criar/renomear para um nome existente. O perfil `default` tem ID reservado e não pode ser apagado (`AppData::delete_profile`). Cada arquivo de perfil possui apenas macros/bindings daquele perfil; o carregamento força o vínculo ao próprio ID e o motor só resolve bindings do `activeProfileId`.
 

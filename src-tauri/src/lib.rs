@@ -282,6 +282,46 @@ fn upsert_binding(
 }
 
 #[tauri::command]
+fn reorder_macros(
+    state: tauri::State<'_, AppState>,
+    ordered_ids: Vec<String>,
+) -> Result<(), String> {
+    let mut data = state.data.lock().unwrap();
+    let profile_id = data.active_profile_id.clone();
+    let mut profile_macros: Vec<Macro> = data
+        .macros
+        .iter()
+        .filter(|m| m.profile_id == profile_id)
+        .cloned()
+        .collect();
+    if ordered_ids.len() != profile_macros.len() {
+        return Err("A nova ordem não corresponde às macros do perfil.".into());
+    }
+    let mut rank = std::collections::HashMap::new();
+    for (index, id) in ordered_ids.iter().enumerate() {
+        if rank.contains_key(id) || !profile_macros.iter().any(|m| &m.id == id) {
+            return Err("A nova ordem não corresponde às macros do perfil.".into());
+        }
+        rank.insert(id.clone(), index);
+    }
+    profile_macros.sort_by_key(|m| rank[&m.id]);
+    let mut ordered = profile_macros.into_iter();
+    data.macros = data
+        .macros
+        .drain(..)
+        .map(|m| {
+            if m.profile_id == profile_id {
+                ordered.next().expect("ordem validada")
+            } else {
+                m
+            }
+        })
+        .collect();
+    save_locked(&data)?;
+    Ok(())
+}
+
+#[tauri::command]
 fn set_binding(
     state: tauri::State<'_, AppState>,
     device: Device,
@@ -564,6 +604,7 @@ pub fn run() {
             create_macro,
             update_macro,
             delete_macro,
+            reorder_macros,
             set_binding,
             reset_binding,
             disable_binding,
