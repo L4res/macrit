@@ -13,13 +13,13 @@ use tauri::Emitter;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     MapVirtualKeyW, SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE, KEYBDINPUT,
-    KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, KEYEVENTF_SCANCODE,
+    KEYBD_EVENT_FLAGS, KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, KEYEVENTF_SCANCODE,
     MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP, MOUSEEVENTF_MIDDLEDOWN, MOUSEEVENTF_MIDDLEUP,
     MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP, MOUSEEVENTF_WHEEL, MOUSEEVENTF_XDOWN,
     MOUSEEVENTF_XUP, MOUSEINPUT, MOUSE_EVENT_FLAGS, MAPVK_VK_TO_VSC, VIRTUAL_KEY,
     GetAsyncKeyState, RegisterHotKey,
-    MOD_CONTROL, MOD_NOREPEAT, MOD_SHIFT, VK_CONTROL, VK_LCONTROL, VK_LSHIFT, VK_LWIN,
-    VK_MENU, VK_RCONTROL, VK_RSHIFT, VK_RWIN, VK_SHIFT,
+    MOD_CONTROL, MOD_NOREPEAT, MOD_SHIFT, VK_CONTROL, VK_LCONTROL, VK_LMENU, VK_LSHIFT, VK_LWIN,
+    VK_MENU, VK_RCONTROL, VK_RMENU, VK_RSHIFT, VK_RWIN, VK_SHIFT, VK_SNAPSHOT,
 };
 use windows::Win32::System::Threading::GetCurrentProcessId;
 use windows::Win32::UI::WindowsAndMessaging::{
@@ -415,14 +415,6 @@ impl EngineShared {
         std::mem::take(&mut rec.actions)
     }
 
-    fn switch_modifier_down() -> bool {
-        // Alt combos (Alt+Tab, etc.) are ignored while recording. Win combos
-        // must be recorded normally, so Win is not treated as a switch
-        // modifier anymore (the Win key itself is also blocked by the hook,
-        // preventing the Start menu from opening).
-        unsafe { GetAsyncKeyState(VK_MENU.0 as i32) < 0 }
-    }
-
     fn record_key(&self, vk: u16, down: bool) {
         let mut rec = self.recording.lock().unwrap();
         if !rec.active {
@@ -439,23 +431,34 @@ impl EngineShared {
             }
             return;
         }
-        if rec.started.elapsed() < Duration::from_millis(200) || Self::switch_modifier_down() {
+        if rec.started.elapsed() < Duration::from_millis(200) {
             return;
         }
-        if down {
+        let synth_print_down = if down {
             if !rec.down_keys.insert(vk) {
                 return;
             }
-        } else if !rec.down_keys.remove(&vk) {
+            false
+        } else if rec.down_keys.remove(&vk) {
+            false
+        } else if Self::is_print_screen(vk) {
+            // O Print Screen pode chegar ao hook de baixo nível apenas como
+            // key-up (o key-down é consumido antes, pelo driver/Windows).
+            // Sintetiza o key-down ausente para manter o par pressionar/soltar.
+            true
+        } else {
             return;
-        }
+        };
         let id = keys::id_from_vk(vk);
         let label = keys::label_for_id(&id);
-        rec.push(Action::Key {
-            id,
-            label,
-            down,
-        });
+        if synth_print_down {
+            rec.push(Action::Key {
+                id: id.clone(),
+                label: label.clone(),
+                down: true,
+            });
+        }
+        rec.push(Action::Key { id, label, down });
     }
 
     fn record_mouse(&self, button: &str, down: bool) {
@@ -582,10 +585,10 @@ impl EngineShared {
         }
 
         if recording {
-            // The Win key is consumed so the Start menu does not open; the
-            // low-level hook records it (and the following keys) as normal
-            // macro steps, including the key-up.
-            if Self::is_win_key(vk) {
+            // Win, Alt e Print Screen são consumidos para não acionar o menu
+            // Iniciar, o menu da janela (Alt, Alt+F4, Alt+Espaço) ou a captura
+            // de tela do sistema. O hook registra pressionar e soltar.
+            if Self::is_win_key(vk) || Self::is_alt_key(vk) || Self::is_print_screen(vk) {
                 self.record_key(vk, down);
                 return true;
             }
@@ -616,6 +619,14 @@ impl EngineShared {
 
     fn is_win_key(vk: u16) -> bool {
         vk == VK_LWIN.0 || vk == VK_RWIN.0
+    }
+
+    fn is_alt_key(vk: u16) -> bool {
+        vk == VK_LMENU.0 || vk == VK_RMENU.0 || vk == VK_MENU.0
+    }
+
+    fn is_print_screen(vk: u16) -> bool {
+        vk == VK_SNAPSHOT.0
     }
 
     fn track_hotkey_modifier(&self, vk: u16, down: bool) {
@@ -1044,19 +1055,30 @@ fn send_key(id: &str, down: bool) {
     let Some(vk) = keys::vk_from_id(id) else {
         return;
     };
-    let scan = unsafe { MapVirtualKeyW(vk as u32, MAPVK_VK_TO_VSC) } as u16;
-    let mut flags = KEYEVENTF_SCANCODE;
+    // Print Screen é uma tecla especial: o caminho confiável no Windows é
+    // enviar o VK (VK_SNAPSHOT) em vez de apenas o scan code.
+    let is_print_screen = vk == VK_SNAPSHOT.0;
+    let scan = if is_print_screen {
+        0
+    } else {
+        (unsafe { MapVirtualKeyW(vk as u32, MAPVK_VK_TO_VSC) }) as u16
+    };
+    let mut flags = if is_print_screen {
+        KEYBD_EVENT_FLAGS(0)
+    } else {
+        KEYEVENTF_SCANCODE
+    };
     if !down {
         flags |= KEYEVENTF_KEYUP;
     }
-    if is_extended_key(vk) {
+    if !is_print_screen && is_extended_key(vk) {
         flags |= KEYEVENTF_EXTENDEDKEY;
     }
     let input = INPUT {
         r#type: INPUT_KEYBOARD,
         Anonymous: INPUT_0 {
             ki: KEYBDINPUT {
-                wVk: VIRTUAL_KEY(0),
+                wVk: VIRTUAL_KEY(if is_print_screen { vk } else { 0 }),
                 wScan: scan,
                 dwFlags: flags,
                 time: 0,
@@ -1361,5 +1383,12 @@ mod tests {
             latency < Duration::from_millis(50),
             "parada demorou {latency:?}"
         );
+    }
+
+    #[test]
+    fn right_alt_is_sent_as_an_extended_key() {
+        // Right Alt is the extended variant of the 0x38 scan code.
+        assert!(is_extended_key(0xA5));
+        assert!(!is_extended_key(0xA4));
     }
 }

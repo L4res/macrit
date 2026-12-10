@@ -110,6 +110,7 @@ pub fn id_from_vk(vk: u16) -> String {
         0xA1 => "ShiftRight".into(),
         0xA2 => "ControlLeft".into(),
         0xA3 => "ControlRight".into(),
+        0x12 => "AltLeft".into(),
         0xA4 => "AltLeft".into(),
         0xA5 => "AltRight".into(),
         0x20 => "Space".into(),
@@ -185,7 +186,7 @@ pub fn label_for_id(id: &str) -> String {
         "Comma" => Some(","),
         "Period" => Some("."),
         "Slash" => Some("/"),
-        "PrintScreen" => Some("PrtSc"),
+        "PrintScreen" => Some("Print"),
         "ScrollLock" => Some("Scroll"),
         "Pause" => Some("Pause"),
         "NumLock" => Some("Num"),
@@ -231,4 +232,28 @@ pub fn mouse_label(button: &str) -> String {
 
 pub fn is_mouse_button(id: &str) -> bool {
     matches!(id, "M1" | "M2" | "M3" | "M4" | "M5")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn alt_keys_keep_their_physical_sides() {
+        assert_eq!(vk_from_id("AltLeft"), Some(0xA4));
+        assert_eq!(vk_from_id("AltRight"), Some(0xA5));
+        assert_eq!(id_from_vk(0xA4), "AltLeft");
+        assert_eq!(id_from_vk(0xA5), "AltRight");
+        // Drivers that report the generic VK_MENU must still produce Alt.
+        assert_eq!(id_from_vk(0x12), "AltLeft");
+        assert_eq!(label_for_id("AltLeft"), "Alt");
+        assert_eq!(label_for_id("AltRight"), "Alt");
+    }
+
+    #[test]
+    fn print_screen_stays_recordable_and_sendable() {
+        assert_eq!(vk_from_id("PrintScreen"), Some(0x2C));
+        assert_eq!(id_from_vk(0x2C), "PrintScreen");
+        assert_eq!(label_for_id("PrintScreen"), "Print");
+    }
 }

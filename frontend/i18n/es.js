@@ -103,6 +103,9 @@ window.MacritI18n.es = {
   "mouse.M4": "Atrás",
   "mouse.M5": "Adelante",
   "key.space": "Espacio",
+  "key.printScreenFull": "Print Screen",
+  "key.altFull": "Alt",
+  "key.altRightFull": "Alt derecho",
 
   "keyboardSize.100": "100% (Tamaño completo)",
   "keyboardSize.80": "80% (TKL)",

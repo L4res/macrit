@@ -343,7 +343,7 @@
       Comma: ",",
       Period: ".",
       Slash: "/",
-      PrintScreen: "PrtSc",
+      PrintScreen: "Print",
       ScrollLock: "Scroll",
       Pause: "Pause",
       NumLock: "Num",
@@ -362,6 +362,13 @@
     if (id.startsWith("Numpad")) return `Num ${id.slice(6)}`;
     if (id.startsWith("vk")) return `VK ${id.slice(2)}`;
     return id;
+  }
+
+  function keyFullLabel(id) {
+    if (id === "PrintScreen") return t("key.printScreenFull");
+    if (id === "AltLeft") return t("key.altFull");
+    if (id === "AltRight") return t("key.altRightFull");
+    return keyLabel(id);
   }
 
   function basename(path) {
@@ -1252,7 +1259,7 @@
       .map((device) => {
         const binding = byDevice[device];
         const fullLabel =
-          device === "mouse" ? mouseKeyLabel(binding.buttonId) : keyLabel(binding.buttonId);
+          device === "mouse" ? mouseKeyLabel(binding.buttonId) : keyFullLabel(binding.buttonId);
         return `<span class="macro-badge assigned" title="${esc(fullLabel)}" aria-label="${esc(fullLabel)}">${esc(
           macroBadgeText(device, binding.buttonId),
         )}</span>`;
@@ -2322,7 +2329,7 @@
       const label = capturing ? t("editor.press") : action.label || keyLabel(action.id);
       const direction = action.down ? t("editor.pressDown") : t("editor.release");
       content = `<span class="step-icon">${icon("keyboard")}</span>
-        <button type="button" class="step-key ${capturing ? "capturing" : ""}" data-edit-key="${index}" title="${esc(t("editor.changeKeyTitle"))}">${esc(label)}</button>
+        <button type="button" class="step-key ${capturing ? "capturing" : ""}" data-edit-key="${index}" title="${esc(`${keyFullLabel(action.id)} — ${t("editor.changeKeyTitle")}`)}">${esc(label)}</button>
         <span class="step-dir" title="${esc(direction)}">${icon(action.down ? "south" : "north")}</span>
         <span class="step-label" style="color:var(--on-surface-variant);font-size:10px">${esc(direction)}</span>`;
     } else if (action.kind === "mouse") {
