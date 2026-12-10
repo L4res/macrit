@@ -15,15 +15,29 @@ jobs:
       - name: Check out repository
         uses: actions/checkout@v4
 
-      - name: Validate tag matches tauri.conf.json
+      - name: Sync version and get tag notes
+        id: meta
         shell: pwsh
         run: |
-          $tag = "${{ github.ref_name }}"
-          $version = (Get-Content src-tauri/tauri.conf.json -Raw | ConvertFrom-Json).version
-          if ($tag -ne "v$version") {
-            Write-Error "A tag '$tag' deve ser exatamente 'v$version', a versão definida em src-tauri/tauri.conf.json. Ajuste a versão dos arquivos ou use a tag correta."
-            exit 1
+          $tag = $env:GITHUB_REF_NAME
+          $ver = $tag -replace '^v', ''
+
+          $conf = Get-Content src-tauri/tauri.conf.json -Raw
+          $conf = $conf -replace '"version":\s*"[^"]+"', "`"version`": `"$ver`""
+          Set-Content src-tauri/tauri.conf.json $conf -NoNewline
+
+          if (Test-Path src-tauri/Cargo.toml) {
+            $cargo = Get-Content src-tauri/Cargo.toml -Raw
+            $cargo = $cargo -replace '(?m)^version\s*=\s*"[^"]+"', "version = `"$ver`""
+            Set-Content src-tauri/Cargo.toml $cargo -NoNewline
           }
+
+          $notes = git tag -l --format='%(contents)' $tag
+          $eof = [guid]::NewGuid().ToString()
+          "notes<<$eof" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          $notes | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "$eof" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+
 
       - name: Set up Node.js
         uses: actions/setup-node@v4
@@ -51,7 +65,7 @@ jobs:
         with:
           tagName: ${{ github.ref_name }}
           releaseName: "Macrit ${{ github.ref_name }}"
-          releaseBody: "Instalador do Macrit ${{ github.ref_name }}. Atualizações automáticas usam o arquivo latest.json anexado a esta versão."
+          releaseBody: "${{ steps.meta.outputs.notes }}\n\nInstalador do Macrit ${{ github.ref_name }}. Atualizações automáticas usam o arquivo latest.json anexado a esta versão."
           releaseDraft: false
           prerelease: false
           includeUpdaterJson: true
