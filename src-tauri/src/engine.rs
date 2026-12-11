@@ -4,7 +4,7 @@ use crate::model::{
 };
 use std::collections::{HashMap, HashSet};
 use std::process::Command;
-use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU32, Ordering};
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -21,14 +21,15 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     MOD_CONTROL, MOD_NOREPEAT, MOD_SHIFT, VK_CONTROL, VK_LCONTROL, VK_LMENU, VK_LSHIFT, VK_LWIN,
     VK_MENU, VK_RCONTROL, VK_RMENU, VK_RSHIFT, VK_RWIN, VK_SHIFT, VK_SNAPSHOT,
 };
-use windows::Win32::System::Threading::GetCurrentProcessId;
+use windows::Win32::System::Threading::{GetCurrentProcessId, GetCurrentThreadId};
 use windows::Win32::UI::WindowsAndMessaging::{
     CallNextHookEx, DispatchMessageW, GetAncestor, GetForegroundWindow, GetMessageW,
-    GetWindowThreadProcessId, SetWindowsHookExW, TranslateMessage, WindowFromPoint, GA_ROOT,
-    KBDLLHOOKSTRUCT, LLKHF_INJECTED, LLMHF_INJECTED, MSG, MSLLHOOKSTRUCT, WH_KEYBOARD_LL,
-    WH_MOUSE_LL, WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN,
-    WM_MBUTTONUP, WM_MOUSEWHEEL, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SYSKEYDOWN, WM_SYSKEYUP,
-    WM_XBUTTONDOWN, WM_XBUTTONUP, WM_HOTKEY,
+    GetWindowThreadProcessId, PostThreadMessageW, SetWindowsHookExW, TranslateMessage,
+    UnhookWindowsHookEx, WindowFromPoint, GA_ROOT, KBDLLHOOKSTRUCT, LLKHF_INJECTED,
+    LLMHF_INJECTED, MSG, MSLLHOOKSTRUCT, WH_KEYBOARD_LL, WH_MOUSE_LL, WM_APP, WM_KEYDOWN,
+    WM_KEYUP, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEWHEEL,
+    WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SYSKEYDOWN, WM_SYSKEYUP, WM_XBUTTONDOWN, WM_XBUTTONUP,
+    WM_HOTKEY,
 };
 
 static ENGINE: OnceLock<Arc<EngineShared>> = OnceLock::new();
@@ -37,6 +38,15 @@ const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 // Identificador do atalho global Ctrl+Shift+M (pausa/retoma).
 const PAUSE_HOTKEY_ID: i32 = 0x4D43;
 const PAUSE_HOTKEY_VK: u32 = 0x4D; // tecla M
+// Pedido para reinstalar o hook de teclado no início de cada gravação. O hook
+// do WebView2 pode ser instalado depois do nosso e consumir o key-down do
+// Print Screen antes que ele chegue ao Macrit; reinstalar coloca o nosso na
+// frente da cadeia e permite medir o tempo entre pressionar e soltar.
+const REFRESH_KEYBOARD_HOOK_MSG: u32 = WM_APP + 0x4D;
+// O hook global e o fallback do webview podem entregar o mesmo key-up. Sem um
+// key-down entre eles, os dois viram um par pressionar/soltar sintético e o
+// Print aparece duplicado. Um key-up repetido dentro dessa janela é ignorado.
+const PRINT_DUPLICATE_RELEASE_MS: u64 = 80;
 
 // Um "clique" de roda no Windows vale 120 unidades. Mouses de alta resolução
 // e touchpads enviam frações, então a gravação acumula o resto.
@@ -57,6 +67,7 @@ struct RecordingState {
     down_keys: HashSet<u16>,
     down_buttons: HashSet<String>,
     scroll_remainder: i32,
+    last_print_release: Option<Instant>,
 }
 
 impl RecordingState {
@@ -69,13 +80,17 @@ impl RecordingState {
             down_keys: HashSet::new(),
             down_buttons: HashSet::new(),
             scroll_remainder: 0,
+            last_print_release: None,
         }
     }
 
     fn push(&mut self, action: Action) {
-        let now = Instant::now();
+        self.push_at(action, Instant::now());
+    }
+
+    fn push_at(&mut self, action: Action, now: Instant) {
         if let Some(last) = self.last {
-            let elapsed = now.duration_since(last).as_millis() as u64;
+            let elapsed = now.saturating_duration_since(last).as_millis() as u64;
             if elapsed >= 5 {
                 if let Some(Action::Delay { ms }) = self.actions.last_mut() {
                     *ms += elapsed;
@@ -86,6 +101,52 @@ impl RecordingState {
         }
         self.last = Some(now);
         self.actions.push(action);
+    }
+
+    /// Records a key transition using the instant when the physical event was
+    /// observed. Keeping the timestamp in the caller lets the tests reproduce
+    /// exact gaps and keeps the synthetic Print pair on the release instant.
+    fn record_key_at(&mut self, vk: u16, down: bool, now: Instant) {
+        let is_print = vk == VK_SNAPSHOT.0;
+        let synth_print_down = if down {
+            // A new press invalidates a previous release used for deduplication.
+            self.last_print_release = None;
+            if !self.down_keys.insert(vk) {
+                return;
+            }
+            false
+        } else if self.down_keys.remove(&vk) {
+            false
+        } else if is_print {
+            if let Some(last) = self.last_print_release {
+                if now.saturating_duration_since(last)
+                    < Duration::from_millis(PRINT_DUPLICATE_RELEASE_MS)
+                {
+                    return;
+                }
+            }
+            true
+        } else {
+            return;
+        };
+        let id = keys::id_from_vk(vk);
+        let label = keys::label_for_id(&id);
+        if synth_print_down {
+            // O Print Screen pode chegar ao hook apenas como key-up. O par é
+            // criado no instante do key-up, sem inventar uma duração de hold.
+            self.push_at(
+                Action::Key {
+                    id: id.clone(),
+                    label: label.clone(),
+                    down: true,
+                },
+                now,
+            );
+        }
+        self.push_at(Action::Key { id, label, down }, now);
+        if is_print && !down {
+            self.last_print_release = Some(now);
+        }
     }
 }
 
@@ -166,6 +227,7 @@ pub struct EngineShared {
     last_hotkey_toggle: Mutex<Option<Instant>>,
     hotkey_modifiers_until: Mutex<Option<Instant>>,
     app_hwnd: AtomicIsize,
+    hook_thread_id: AtomicU32,
     app: tauri::AppHandle,
 }
 
@@ -191,6 +253,7 @@ impl Engine {
             last_hotkey_toggle: Mutex::new(None),
             hotkey_modifiers_until: Mutex::new(None),
             app_hwnd: AtomicIsize::new(app_hwnd),
+            hook_thread_id: AtomicU32::new(0),
             app,
         });
         let _ = ENGINE.set(shared.clone());
@@ -213,9 +276,29 @@ impl Engine {
     }
 
     pub fn start_recording(&self) {
-        let mut rec = self.shared.recording.lock().unwrap();
-        *rec = RecordingState::new();
-        rec.active = true;
+        {
+            let mut rec = self.shared.recording.lock().unwrap();
+            *rec = RecordingState::new();
+            rec.active = true;
+        }
+        // Garante que o hook do Macrit esteja à frente do hook do WebView2
+        // nesta gravação, para receber o key-down do Print Screen.
+        self.refresh_keyboard_hook();
+    }
+
+    fn refresh_keyboard_hook(&self) {
+        let thread_id = self.shared.hook_thread_id.load(Ordering::Relaxed);
+        if thread_id == 0 {
+            return;
+        }
+        unsafe {
+            let _ = PostThreadMessageW(
+                thread_id,
+                REFRESH_KEYBOARD_HOOK_MSG,
+                WPARAM(0),
+                LPARAM(0),
+            );
+        }
     }
 
     pub fn stop_recording(&self, drop_stop_click: bool) -> Vec<Action> {
@@ -434,31 +517,7 @@ impl EngineShared {
         if rec.started.elapsed() < Duration::from_millis(200) {
             return;
         }
-        let synth_print_down = if down {
-            if !rec.down_keys.insert(vk) {
-                return;
-            }
-            false
-        } else if rec.down_keys.remove(&vk) {
-            false
-        } else if Self::is_print_screen(vk) {
-            // O Print Screen pode chegar ao hook de baixo nível apenas como
-            // key-up (o key-down é consumido antes, pelo driver/Windows).
-            // Sintetiza o key-down ausente para manter o par pressionar/soltar.
-            true
-        } else {
-            return;
-        };
-        let id = keys::id_from_vk(vk);
-        let label = keys::label_for_id(&id);
-        if synth_print_down {
-            rec.push(Action::Key {
-                id: id.clone(),
-                label: label.clone(),
-                down: true,
-            });
-        }
-        rec.push(Action::Key { id, label, down });
+        rec.record_key_at(vk, down, Instant::now());
     }
 
     fn record_mouse(&self, button: &str, down: bool) {
@@ -1221,7 +1280,10 @@ fn run_hooks(shared: Arc<EngineShared>) {
             eprintln!("{message}");
             log_hotkey_failure(&message);
         }
-        let keyboard = SetWindowsHookExW(WH_KEYBOARD_LL, Some(keyboard_proc), None, 0);
+        shared
+            .hook_thread_id
+            .store(GetCurrentThreadId(), Ordering::Relaxed);
+        let mut keyboard = SetWindowsHookExW(WH_KEYBOARD_LL, Some(keyboard_proc), None, 0);
         let mouse = SetWindowsHookExW(WH_MOUSE_LL, Some(mouse_proc), None, 0);
         match (&keyboard, &mouse) {
             (Ok(_), Ok(_)) => eprintln!("[macrit] hooks de teclado e mouse ativos"),
@@ -1231,9 +1293,22 @@ fn run_hooks(shared: Arc<EngineShared>) {
                 log_hotkey_failure(message);
             }
         }
-        let _keep = (keyboard, mouse);
         let mut msg = MSG::default();
         while GetMessageW(&mut msg, None, 0, 0).0 > 0 {
+            if msg.message == REFRESH_KEYBOARD_HOOK_MSG {
+                // Reinstala o hook de teclado para ficar à frente de hooks
+                // instalados depois do Macrit (principalmente o do WebView2).
+                if let Ok(old) = &keyboard {
+                    let _ = UnhookWindowsHookEx(*old);
+                }
+                keyboard = SetWindowsHookExW(WH_KEYBOARD_LL, Some(keyboard_proc), None, 0);
+                if let Err(err) = &keyboard {
+                    let message = format!("[macrit] falha ao reinstalar o hook de teclado: {err}");
+                    eprintln!("{message}");
+                    log_hotkey_failure(&message);
+                }
+                continue;
+            }
             if msg.message == WM_HOTKEY && msg.wParam.0 as i32 == PAUSE_HOTKEY_ID {
                 // Evita alternar duas vezes quando o hook já tratou a tecla.
                 // O atalho também funciona durante a gravação; nesse caso os
@@ -1390,5 +1465,138 @@ mod tests {
         // Right Alt is the extended variant of the 0x38 scan code.
         assert!(is_extended_key(0xA5));
         assert!(!is_extended_key(0xA4));
+    }
+
+    #[test]
+    fn print_key_up_without_press_keeps_surrounding_delays() {
+        let mut rec = RecordingState::new();
+        rec.active = true;
+        let base = Instant::now();
+
+        rec.record_key_at(0x41, true, base);
+        rec.record_key_at(0x41, false, base + Duration::from_millis(100));
+        // Só o key-up do Print chega ao hook, 1 s depois da tecla A.
+        rec.record_key_at(VK_SNAPSHOT.0, false, base + Duration::from_millis(1100));
+        rec.record_key_at(0x42, true, base + Duration::from_millis(2100));
+
+        assert!(matches!(
+            &rec.actions[0],
+            Action::Key { id, down: true, .. } if id == "KeyA"
+        ));
+        assert!(matches!(&rec.actions[1], Action::Delay { ms: 100 }));
+        assert!(matches!(
+            &rec.actions[2],
+            Action::Key { id, down: false, .. } if id == "KeyA"
+        ));
+        assert!(matches!(&rec.actions[3], Action::Delay { ms: 1000 }));
+        assert!(matches!(
+            &rec.actions[4],
+            Action::Key { id, down: true, .. } if id == "PrintScreen"
+        ));
+        assert!(matches!(
+            &rec.actions[5],
+            Action::Key { id, down: false, .. } if id == "PrintScreen"
+        ));
+        assert!(matches!(&rec.actions[6], Action::Delay { ms: 1000 }));
+        assert!(matches!(
+            &rec.actions[7],
+            Action::Key { id, down: true, .. } if id == "KeyB"
+        ));
+        assert_eq!(rec.actions.len(), 8);
+    }
+
+    #[test]
+    fn print_key_down_and_up_keep_the_measured_hold_delay() {
+        let mut rec = RecordingState::new();
+        rec.active = true;
+        let base = Instant::now();
+
+        rec.record_key_at(VK_SNAPSHOT.0, true, base);
+        rec.record_key_at(VK_SNAPSHOT.0, false, base + Duration::from_millis(1000));
+
+        assert!(matches!(
+            &rec.actions[0],
+            Action::Key { id, down: true, .. } if id == "PrintScreen"
+        ));
+        assert!(matches!(&rec.actions[1], Action::Delay { ms: 1000 }));
+        assert!(matches!(
+            &rec.actions[2],
+            Action::Key { id, down: false, .. } if id == "PrintScreen"
+        ));
+        assert_eq!(rec.actions.len(), 3);
+    }
+
+    #[test]
+    fn win_shift_s_keeps_the_same_delay_recording() {
+        let mut rec = RecordingState::new();
+        rec.active = true;
+        let base = Instant::now();
+
+        rec.record_key_at(0x5B, true, base);
+        rec.record_key_at(0xA0, true, base + Duration::from_millis(100));
+        rec.record_key_at(0x53, true, base + Duration::from_millis(200));
+        rec.record_key_at(0x53, false, base + Duration::from_millis(300));
+        rec.record_key_at(0xA0, false, base + Duration::from_millis(400));
+        rec.record_key_at(0x5B, false, base + Duration::from_millis(500));
+
+        assert!(matches!(
+            &rec.actions[0],
+            Action::Key { id, down: true, .. } if id == "MetaLeft"
+        ));
+        assert!(matches!(&rec.actions[1], Action::Delay { ms: 100 }));
+        assert!(matches!(
+            &rec.actions[2],
+            Action::Key { id, down: true, .. } if id == "ShiftLeft"
+        ));
+        assert!(matches!(&rec.actions[3], Action::Delay { ms: 100 }));
+        assert!(matches!(
+            &rec.actions[4],
+            Action::Key { id, down: true, .. } if id == "KeyS"
+        ));
+        assert!(matches!(&rec.actions[5], Action::Delay { ms: 100 }));
+        assert!(matches!(
+            &rec.actions[6],
+            Action::Key { id, down: false, .. } if id == "KeyS"
+        ));
+        assert!(matches!(&rec.actions[7], Action::Delay { ms: 100 }));
+        assert!(matches!(
+            &rec.actions[8],
+            Action::Key { id, down: false, .. } if id == "ShiftLeft"
+        ));
+        assert!(matches!(&rec.actions[9], Action::Delay { ms: 100 }));
+        assert!(matches!(
+            &rec.actions[10],
+            Action::Key { id, down: false, .. } if id == "MetaLeft"
+        ));
+        assert_eq!(rec.actions.len(), 11);
+    }
+
+    #[test]
+    fn duplicate_print_key_up_from_webview_is_ignored() {
+        let mut rec = RecordingState::new();
+        rec.active = true;
+        let base = Instant::now();
+
+        rec.record_key_at(VK_SNAPSHOT.0, true, base);
+        rec.record_key_at(VK_SNAPSHOT.0, false, base + Duration::from_millis(1000));
+        // O fallback do webview repete o key-up logo depois do hook.
+        rec.record_key_at(VK_SNAPSHOT.0, false, base + Duration::from_millis(1020));
+        rec.record_key_at(0x41, true, base + Duration::from_millis(1500));
+
+        assert!(matches!(
+            &rec.actions[0],
+            Action::Key { id, down: true, .. } if id == "PrintScreen"
+        ));
+        assert!(matches!(&rec.actions[1], Action::Delay { ms: 1000 }));
+        assert!(matches!(
+            &rec.actions[2],
+            Action::Key { id, down: false, .. } if id == "PrintScreen"
+        ));
+        assert!(matches!(&rec.actions[3], Action::Delay { ms: 500 }));
+        assert!(matches!(
+            &rec.actions[4],
+            Action::Key { id, down: true, .. } if id == "KeyA"
+        ));
+        assert_eq!(rec.actions.len(), 5);
     }
 }
