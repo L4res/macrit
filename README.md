@@ -69,7 +69,3 @@ A versão instalada aparece em **Configurações > Sobre**. Se preferir atualiza
 
 - Programas executados como administrador podem ignorar as macros se o Macrit não estiver rodando como administrador também.
 - Alguns jogos, principalmente online com anti-cheat, podem bloquear ou não aceitar entradas simuladas. Use por sua conta e risco.
-
-## Para quem quer desenvolver
-
-Instruções de build, estrutura do projeto e como publicar versões estão em [docs/DESENVOLVIMENTO.md](docs/DESENVOLVIMENTO.md).
