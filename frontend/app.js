@@ -142,7 +142,56 @@
 
   // The physical grid stays the same for every logical layout so macro
   // bindings keep pointing at the same keys. Only the legends change.
-  const KEYBOARD_LEGENDS = {
+  // This is the single source of key labels: every screen, badge and toast
+  // resolves a physical key id through keyLabel(id, layout).
+  const KEYBOARD_BASE_LABELS = {
+    Escape: "Esc",
+    Tab: "Tab",
+    CapsLock: "Caps",
+    ShiftLeft: "Shift",
+    ShiftRight: "Shift",
+    ControlLeft: "Ctrl",
+    ControlRight: "Ctrl",
+    AltLeft: "Alt",
+    AltRight: "Alt",
+    Enter: "Enter",
+    Backspace: "Backspace",
+    Delete: "Del",
+    Insert: "Insert",
+    Home: "Home",
+    End: "End",
+    PageUp: "PgUp",
+    PageDown: "PgDn",
+    ArrowUp: "↑",
+    ArrowDown: "↓",
+    ArrowLeft: "←",
+    ArrowRight: "→",
+    Backquote: "`",
+    Minus: "-",
+    Equal: "=",
+    BracketLeft: "[",
+    BracketRight: "]",
+    Backslash: "\\",
+    Semicolon: ";",
+    Quote: "'",
+    Comma: ",",
+    Period: ".",
+    Slash: "/",
+    PrintScreen: "PrtSc",
+    ScrollLock: "Scroll",
+    Pause: "Pause",
+    NumLock: "Num",
+    MetaLeft: "Win",
+    MetaRight: "Win",
+    ContextMenu: "Menu",
+    NumpadAdd: "+",
+    NumpadSubtract: "-",
+    NumpadMultiply: "*",
+    NumpadDivide: "/",
+    NumpadDecimal: ".",
+  };
+
+  const KEYBOARD_LAYOUT_LABELS = {
     abnt2: {
       Backquote: "'",
       BracketLeft: "´",
@@ -151,6 +200,7 @@
       Semicolon: "Ç",
       Quote: "~",
       Slash: ";",
+      NumpadDecimal: ",",
     },
     usQwerty: {},
     latinAmericanQwerty: {
@@ -163,6 +213,7 @@
       Semicolon: "Ñ",
       Quote: "{",
       Slash: "-",
+      NumpadDecimal: ",",
     },
   };
 
@@ -261,15 +312,6 @@
     };
   }
 
-  function keyboardLegend(id, fallback, layout) {
-    return KEYBOARD_LEGENDS[layout]?.[id] ?? fallback;
-  }
-
-  function keyboardDisplayLabel(id, fallback, layout) {
-    if (id === "Space") return t("key.space");
-    return keyboardLegend(id, fallback, layout);
-  }
-
   function macrosForCurrent() {
     return S.macros;
   }
@@ -307,67 +349,27 @@
     }`;
   }
 
-  function keyLabel(id) {
-    const map = {
-      Escape: "Esc",
-      Tab: "Tab",
-      CapsLock: "Caps",
-      ShiftLeft: "Shift",
-      ShiftRight: "Shift",
-      ControlLeft: "Ctrl",
-      ControlRight: "Ctrl",
-      AltLeft: "Alt",
-      AltRight: "Alt",
-      Space: t("key.space"),
-      Enter: "Enter",
-      Backspace: "Backspace",
-      Delete: "Del",
-      Insert: "Insert",
-      Home: "Home",
-      End: "End",
-      PageUp: "PgUp",
-      PageDown: "PgDn",
-      ArrowUp: "↑",
-      ArrowDown: "↓",
-      ArrowLeft: "←",
-      ArrowRight: "→",
-      Backquote: "`",
-      Minus: "-",
-      Equal: "=",
-      BracketLeft: "[",
-      BracketRight: "]",
-      Backslash: "\\",
-      Semicolon: ";",
-      Quote: "'",
-      Comma: ",",
-      Period: ".",
-      Slash: "/",
-      PrintScreen: "Print",
-      ScrollLock: "Scroll",
-      Pause: "Pause",
-      NumLock: "Num",
-      MetaLeft: "Win",
-      MetaRight: "Win",
-      ContextMenu: "Menu",
-      NumpadAdd: "Num +",
-      NumpadSubtract: "Num -",
-      NumpadMultiply: "Num *",
-      NumpadDivide: "Num /",
-      NumpadDecimal: "Num .",
-    };
-    if (map[id]) return map[id];
+  function keyLabel(id, layout = keyboardSettings().layout) {
+    if (id === "Space") return t("key.space");
+    const layoutLabels = KEYBOARD_LAYOUT_LABELS[layout];
+    if (layoutLabels && Object.prototype.hasOwnProperty.call(layoutLabels, id)) {
+      return layoutLabels[id];
+    }
+    if (Object.prototype.hasOwnProperty.call(KEYBOARD_BASE_LABELS, id)) {
+      return KEYBOARD_BASE_LABELS[id];
+    }
     if (id.startsWith("Key")) return id.slice(3);
     if (id.startsWith("Digit")) return id.slice(5);
-    if (id.startsWith("Numpad")) return `Num ${id.slice(6)}`;
+    if (id.startsWith("Numpad")) return id.slice(6);
     if (id.startsWith("vk")) return `VK ${id.slice(2)}`;
     return id;
   }
 
-  function keyFullLabel(id) {
+  function keyFullLabel(id, layout = keyboardSettings().layout) {
     if (id === "PrintScreen") return t("key.printScreenFull");
     if (id === "AltLeft") return t("key.altFull");
     if (id === "AltRight") return t("key.altRightFull");
-    return keyLabel(id);
+    return keyLabel(id, layout);
   }
 
   function basename(path) {
@@ -1725,137 +1727,139 @@
 
   // Layout 100% (104 teclas): bloco principal + cluster de navegação + numpad.
   // Cada linha do bloco principal usa unidades (1u = largura de uma tecla).
+  // Os rótulos vêm de keyLabel(id, layout); aqui ficam só posição e tamanho.
   const KEY_ROWS = [
     [
-      ["Escape", "Esc", 1],
-      ["", "", 2 / 3],
-      ["F1", "F1", 1],
-      ["F2", "F2", 1],
-      ["F3", "F3", 1],
-      ["F4", "F4", 1],
-      ["", "", 2 / 3],
-      ["F5", "F5", 1],
-      ["F6", "F6", 1],
-      ["F7", "F7", 1],
-      ["F8", "F8", 1],
-      ["", "", 2 / 3],
-      ["F9", "F9", 1],
-      ["F10", "F10", 1],
-      ["F11", "F11", 1],
-      ["F12", "F12", 1],
+      ["Escape", 1],
+      ["", 2 / 3],
+      ["F1", 1],
+      ["F2", 1],
+      ["F3", 1],
+      ["F4", 1],
+      ["", 2 / 3],
+      ["F5", 1],
+      ["F6", 1],
+      ["F7", 1],
+      ["F8", 1],
+      ["", 2 / 3],
+      ["F9", 1],
+      ["F10", 1],
+      ["F11", 1],
+      ["F12", 1],
     ],
     [
-      ["Backquote", "`", 1],
-      ["Digit1", "1", 1],
-      ["Digit2", "2", 1],
-      ["Digit3", "3", 1],
-      ["Digit4", "4", 1],
-      ["Digit5", "5", 1],
-      ["Digit6", "6", 1],
-      ["Digit7", "7", 1],
-      ["Digit8", "8", 1],
-      ["Digit9", "9", 1],
-      ["Digit0", "0", 1],
-      ["Minus", "-", 1],
-      ["Equal", "=", 1],
-      ["Backspace", "Backspace", 2],
+      ["Backquote", 1],
+      ["Digit1", 1],
+      ["Digit2", 1],
+      ["Digit3", 1],
+      ["Digit4", 1],
+      ["Digit5", 1],
+      ["Digit6", 1],
+      ["Digit7", 1],
+      ["Digit8", 1],
+      ["Digit9", 1],
+      ["Digit0", 1],
+      ["Minus", 1],
+      ["Equal", 1],
+      ["Backspace", 2],
     ],
     [
-      ["Tab", "Tab", 1.5],
-      ["KeyQ", "Q", 1],
-      ["KeyW", "W", 1],
-      ["KeyE", "E", 1],
-      ["KeyR", "R", 1],
-      ["KeyT", "T", 1],
-      ["KeyY", "Y", 1],
-      ["KeyU", "U", 1],
-      ["KeyI", "I", 1],
-      ["KeyO", "O", 1],
-      ["KeyP", "P", 1],
-      ["BracketLeft", "[", 1],
-      ["BracketRight", "]", 1],
-      ["Backslash", "\\", 1.5],
+      ["Tab", 1.5],
+      ["KeyQ", 1],
+      ["KeyW", 1],
+      ["KeyE", 1],
+      ["KeyR", 1],
+      ["KeyT", 1],
+      ["KeyY", 1],
+      ["KeyU", 1],
+      ["KeyI", 1],
+      ["KeyO", 1],
+      ["KeyP", 1],
+      ["BracketLeft", 1],
+      ["BracketRight", 1],
+      ["Backslash", 1.5],
     ],
     [
-      ["CapsLock", "Caps", 1.75],
-      ["KeyA", "A", 1],
-      ["KeyS", "S", 1],
-      ["KeyD", "D", 1],
-      ["KeyF", "F", 1],
-      ["KeyG", "G", 1],
-      ["KeyH", "H", 1],
-      ["KeyJ", "J", 1],
-      ["KeyK", "K", 1],
-      ["KeyL", "L", 1],
-      ["Semicolon", ";", 1],
-      ["Quote", "'", 1],
-      ["Enter", "Enter", 2.25],
+      ["CapsLock", 1.75],
+      ["KeyA", 1],
+      ["KeyS", 1],
+      ["KeyD", 1],
+      ["KeyF", 1],
+      ["KeyG", 1],
+      ["KeyH", 1],
+      ["KeyJ", 1],
+      ["KeyK", 1],
+      ["KeyL", 1],
+      ["Semicolon", 1],
+      ["Quote", 1],
+      ["Enter", 2.25],
     ],
     [
-      ["ShiftLeft", "Shift", 2.25],
-      ["KeyZ", "Z", 1],
-      ["KeyX", "X", 1],
-      ["KeyC", "C", 1],
-      ["KeyV", "V", 1],
-      ["KeyB", "B", 1],
-      ["KeyN", "N", 1],
-      ["KeyM", "M", 1],
-      ["Comma", ",", 1],
-      ["Period", ".", 1],
-      ["Slash", "/", 1],
-      ["ShiftRight", "Shift", 2.75],
+      ["ShiftLeft", 2.25],
+      ["KeyZ", 1],
+      ["KeyX", 1],
+      ["KeyC", 1],
+      ["KeyV", 1],
+      ["KeyB", 1],
+      ["KeyN", 1],
+      ["KeyM", 1],
+      ["Comma", 1],
+      ["Period", 1],
+      ["Slash", 1],
+      ["ShiftRight", 2.75],
     ],
     [
-      ["ControlLeft", "Ctrl", 1.25],
-      ["MetaLeft", "Win", 1.25],
-      ["AltLeft", "Alt", 1.25],
-      ["Space", "Espaço", 6.25],
-      ["AltRight", "Alt", 1.25],
-      ["MetaRight", "Win", 1.25],
-      ["ContextMenu", "Menu", 1.25],
-      ["ControlRight", "Ctrl", 1.25],
+      ["ControlLeft", 1.25],
+      ["MetaLeft", 1.25],
+      ["AltLeft", 1.25],
+      ["Space", 6.25],
+      ["AltRight", 1.25],
+      ["MetaRight", 1.25],
+      ["ContextMenu", 1.25],
+      ["ControlRight", 1.25],
     ],
   ];
 
-  // Cluster de navegação: [id, label, coluna, linha, colSpan, rowSpan].
+  // Cluster de navegação: [id, coluna, linha, colSpan, rowSpan].
   const NAV_KEYS = [
-    ["PrintScreen", "PrtSc", 1, 1],
-    ["ScrollLock", "Scroll", 2, 1],
-    ["Pause", "Pause", 3, 1],
-    ["Insert", "Insert", 1, 2],
-    ["Home", "Home", 2, 2],
-    ["PageUp", "PgUp", 3, 2],
-    ["Delete", "Del", 1, 3],
-    ["End", "End", 2, 3],
-    ["PageDown", "PgDn", 3, 3],
-    ["ArrowUp", "↑", 2, 5],
-    ["ArrowLeft", "←", 1, 6],
-    ["ArrowDown", "↓", 2, 6],
-    ["ArrowRight", "→", 3, 6],
+    ["PrintScreen", 1, 1],
+    ["ScrollLock", 2, 1],
+    ["Pause", 3, 1],
+    ["Insert", 1, 2],
+    ["Home", 2, 2],
+    ["PageUp", 3, 2],
+    ["Delete", 1, 3],
+    ["End", 2, 3],
+    ["PageDown", 3, 3],
+    ["ArrowUp", 2, 5],
+    ["ArrowLeft", 1, 6],
+    ["ArrowDown", 2, 6],
+    ["ArrowRight", 3, 6],
   ];
 
-  // Numpad: [id, label, coluna, linha, colSpan, rowSpan].
+  // Numpad: [id, coluna, linha, colSpan, rowSpan].
   const NUMPAD_KEYS = [
-    ["NumLock", "Num", 1, 1],
-    ["NumpadDivide", "/", 2, 1],
-    ["NumpadMultiply", "*", 3, 1],
-    ["NumpadSubtract", "-", 4, 1],
-    ["Numpad7", "7", 1, 2],
-    ["Numpad8", "8", 2, 2],
-    ["Numpad9", "9", 3, 2],
-    ["NumpadAdd", "+", 4, 2, 1, 2],
-    ["Numpad4", "4", 1, 3],
-    ["Numpad5", "5", 2, 3],
-    ["Numpad6", "6", 3, 3],
-    ["Numpad1", "1", 1, 4],
-    ["Numpad2", "2", 2, 4],
-    ["Numpad3", "3", 3, 4],
-    ["Enter", "Enter", 4, 4, 1, 2],
-    ["Numpad0", "0", 1, 5, 2, 1],
-    ["NumpadDecimal", ".", 3, 5],
+    ["NumLock", 1, 1],
+    ["NumpadDivide", 2, 1],
+    ["NumpadMultiply", 3, 1],
+    ["NumpadSubtract", 4, 1],
+    ["Numpad7", 1, 2],
+    ["Numpad8", 2, 2],
+    ["Numpad9", 3, 2],
+    ["NumpadAdd", 4, 2, 1, 2],
+    ["Numpad4", 1, 3],
+    ["Numpad5", 2, 3],
+    ["Numpad6", 3, 3],
+    ["Numpad1", 1, 4],
+    ["Numpad2", 2, 4],
+    ["Numpad3", 3, 4],
+    ["Enter", 4, 4, 1, 2],
+    ["Numpad0", 1, 5, 2, 1],
+    ["NumpadDecimal", 3, 5],
   ];
 
-  function keyboardKeyMarkup(id, label, style = "") {
+  function keyboardKeyMarkup(id, layout, style = "") {
+    const label = keyLabel(id, layout);
     const state = bindingState("keyboard", id);
     const cls = state.kind === "macro" ? "bound" : state.kind === "disabled" ? "disabled" : "";
     const macroName = state.kind === "macro" ? state.macro.name : "";
@@ -1872,32 +1876,28 @@
     const visibleRows = size === "60" ? KEY_ROWS.slice(1) : KEY_ROWS;
     const mainRows = visibleRows.map((row) => {
       const keys = row
-        .map(([id, label, units]) => {
-          if (!id || label === "") {
+        .map(([id, units]) => {
+          if (!id) {
             return `<span class="kb-spacer" style="flex-grow:${units}" aria-hidden="true"></span>`;
           }
-          return keyboardKeyMarkup(
-            id,
-            keyboardDisplayLabel(id, label, layout),
-            `flex-grow:${units}`,
-          );
+          return keyboardKeyMarkup(id, layout, `flex-grow:${units}`);
         })
         .join("");
       return `<div class="kb-row">${keys}</div>`;
     }).join("");
 
-    const navKeys = NAV_KEYS.map(([id, label, col, row, colSpan = 1, rowSpan = 1]) =>
+    const navKeys = NAV_KEYS.map(([id, col, row, colSpan = 1, rowSpan = 1]) =>
       keyboardKeyMarkup(
         id,
-        keyboardDisplayLabel(id, label, layout),
+        layout,
         `grid-column:${col} / span ${colSpan};grid-row:${row} / span ${rowSpan}`,
       ),
     ).join("");
 
-    const numpadKeys = NUMPAD_KEYS.map(([id, label, col, row, colSpan = 1, rowSpan = 1]) =>
+    const numpadKeys = NUMPAD_KEYS.map(([id, col, row, colSpan = 1, rowSpan = 1]) =>
       keyboardKeyMarkup(
         id,
-        keyboardDisplayLabel(id, label, layout),
+        layout,
         `grid-column:${col} / span ${colSpan};grid-row:${row} / span ${rowSpan}`,
       ),
     ).join("");
@@ -2299,7 +2299,7 @@
     let content = "";
     const capturing = S.editor?.capture?.index === index;
     if (action.kind === "key") {
-      const label = capturing ? t("editor.press") : action.label || keyLabel(action.id);
+      const label = capturing ? t("editor.press") : keyLabel(action.id);
       const direction = action.down ? t("editor.pressDown") : t("editor.release");
       content = `<span class="step-icon">${icon("keyboard")}</span>
         <button type="button" class="step-key ${capturing ? "capturing" : ""}" data-edit-key="${index}" title="${esc(`${keyFullLabel(action.id)} — ${t("editor.changeKeyTitle")}`)}">${esc(label)}</button>
