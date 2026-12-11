@@ -1691,25 +1691,6 @@ body.step-dragging {
   font-size: 11.5px;
 }
 
-.feedback-pill {
-  flex: 1;
-  min-width: 200px;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 9px 12px;
-  border: 1px solid var(--outline-variant);
-  border-radius: var(--radius);
-  background: var(--surface-container);
-  color: var(--on-surface-variant);
-  font-size: 12px;
-}
-
-.feedback-pill .material-symbols-outlined {
-  font-size: 17px;
-  color: var(--primary);
-}
-
 /* Mouse diagram */
 
 .mouse-stage {

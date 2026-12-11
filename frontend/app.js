@@ -178,7 +178,6 @@
     device: "mouse",
     selectedType: "once",
     search: "",
-    feedback: "",
     dragMacroId: null,
     suppressMacroClickUntil: 0,
     suppressClickUntil: 0,
@@ -430,14 +429,6 @@
       el.style.transition = "opacity 160ms ease-out";
       setTimeout(() => el.remove(), 180);
     }, 3200);
-  }
-
-  function setFeedback(message) {
-    S.feedback = message;
-    const el = document.getElementById("feedback-pill");
-    if (el) {
-      el.innerHTML = `${icon("info")}<span>${esc(message)}</span>`;
-    }
   }
 
   function themeById(id) {
@@ -1617,7 +1608,6 @@
             });
           }
           await loadState();
-          setFeedback(t("macro.unboundFeedback"));
           toast(t("macro.unboundToast"));
           render();
         } catch {
@@ -1950,7 +1940,6 @@
       await api("set_binding", { device: S.device, buttonId, macroId });
       await loadState();
       const label = deviceButtonLabel(buttonId);
-      setFeedback(t("device.boundFeedback", { macro: macro.name, label }));
       toast(t("device.boundToast", { macro: macro.name, label }));
       render();
     } catch {
@@ -1999,7 +1988,6 @@
         await api("reset_binding", { device: S.device, buttonId });
         await loadState();
         closeDialog();
-        setFeedback(t("device.resetFeedback", { label }));
         toast(t("device.resetToast", { label }));
         render();
       } catch {
@@ -2013,7 +2001,6 @@
         await api("disable_binding", { device: S.device, buttonId });
         await loadState();
         closeDialog();
-        setFeedback(t("device.disabledFeedback", { label }));
         toast(t("device.disabledToast", { label }));
         render();
       } catch {
@@ -2079,7 +2066,6 @@
         await api("reset_binding", { device: S.device, buttonId });
         await loadState();
         closeDialog();
-        setFeedback(t("device.resetToDefaultFeedback", { label }));
         render();
       } catch {
         /* toast já exibido */
@@ -2093,7 +2079,6 @@
           await api("set_binding", { device: S.device, buttonId, macroId: macro.id });
           await loadState();
           closeDialog();
-          setFeedback(t("device.boundFeedback", { macro: macro.name, label }));
           toast(t("device.boundToast", { macro: macro.name, label }));
           render();
         } catch {
@@ -2133,14 +2118,6 @@
         keyboardLayout: next.layout,
       });
       await loadState();
-      const sizeItem = KEYBOARD_SIZES.find((item) => item.id === next.size);
-      const layoutItem = KEYBOARD_LAYOUTS.find((item) => item.id === next.layout);
-      const sizeLabel = sizeItem ? t(sizeItem.labelKey) : next.size;
-      const layoutLabel = layoutItem ? t(layoutItem.labelKey) : next.layout;
-      S.feedback = t("device.keyboardSettingsFeedback", {
-        size: sizeLabel,
-        layout: layoutLabel,
-      });
       render();
     } catch {
       /* toast já exibido */
@@ -2201,10 +2178,7 @@
             ${device === "mouse" ? mouseViewMarkup() : keyboardViewMarkup()}
           </div>
 
-          <div class="canvas-foot">
-            ${device === "keyboard" ? keyboardOptionsMarkup() : ""}
-            ${S.feedback ? `<div class="feedback-pill" id="feedback-pill">${icon("info")}<span>${esc(S.feedback)}</span></div>` : ""}
-          </div>
+          ${device === "keyboard" ? `<div class="canvas-foot">${keyboardOptionsMarkup()}</div>` : ""}
         </section>
       </main>
     </div>`;
@@ -2216,7 +2190,6 @@
         if (target !== S.device) {
           S.device = target;
           S.search = "";
-          S.feedback = "";
           nav(`#/device/${target}`);
         }
       }),
@@ -3010,7 +2983,6 @@
         toast(t("editor.created", { name: editor.name.trim() }));
       }
       const device = editor.device;
-      S.feedback = t("editor.savedFeedback", { name: editor.name.trim() });
       S.editor = null;
       await loadState();
       nav(`#/device/${device}`);
