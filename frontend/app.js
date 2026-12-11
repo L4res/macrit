@@ -157,7 +157,7 @@
     Enter: "Enter",
     Backspace: "Backspace",
     Delete: "Del",
-    Insert: "Insert",
+    Insert: "Ins",
     Home: "Home",
     End: "End",
     PageUp: "PgUp",
@@ -177,8 +177,10 @@
     Comma: ",",
     Period: ".",
     Slash: "/",
+    IntlBackslash: "\\",
+    IntlRo: "/",
     PrintScreen: "PrtSc",
-    ScrollLock: "Scroll",
+    ScrollLock: "ScrLk",
     Pause: "Pause",
     NumLock: "Num",
     MetaLeft: "Win",
@@ -201,6 +203,7 @@
       Quote: "~",
       Slash: ";",
       NumpadDecimal: ",",
+      AltRight: "Alt Gr",
     },
     usQwerty: {},
     latinAmericanQwerty: {
@@ -368,7 +371,9 @@
   function keyFullLabel(id, layout = keyboardSettings().layout) {
     if (id === "PrintScreen") return t("key.printScreenFull");
     if (id === "AltLeft") return t("key.altFull");
-    if (id === "AltRight") return t("key.altRightFull");
+    if (id === "AltRight") {
+      return layout === "abnt2" ? keyLabel(id, layout) : t("key.altRightFull");
+    }
     return keyLabel(id, layout);
   }
 
@@ -1725,9 +1730,8 @@
     </div>`;
   }
 
-  // Layout 100% (104 teclas): bloco principal + cluster de navegação + numpad.
-  // Cada linha do bloco principal usa unidades (1u = largura de uma tecla).
-  // Os rótulos vêm de keyLabel(id, layout); aqui ficam só posição e tamanho.
+  // Bloco principal do teclado: fileiras com posição e tamanho em unidades.
+  // O layout ABNT2 substitui as fileiras Tab/Caps/Shift na constante abaixo.
   const KEY_ROWS = [
     [
       ["Escape", 1],
@@ -1820,6 +1824,66 @@
     ],
   ];
 
+  // ABNT2 tem duas teclas extras, Enter alto e a tecla ] na fileira do Caps.
+  // As fileiras fecham em 15u, como no teclado físico.
+  const ABNT2_KEY_ROWS = [
+    KEY_ROWS[0],
+    KEY_ROWS[1],
+    [
+      ["Tab", 1.5],
+      ["KeyQ", 1],
+      ["KeyW", 1],
+      ["KeyE", 1],
+      ["KeyR", 1],
+      ["KeyT", 1],
+      ["KeyY", 1],
+      ["KeyU", 1],
+      ["KeyI", 1],
+      ["KeyO", 1],
+      ["KeyP", 1],
+      ["BracketLeft", 1],
+      ["BracketRight", 1],
+      ["Enter", 1.5],
+    ],
+    [
+      ["CapsLock", 1.75],
+      ["KeyA", 1],
+      ["KeyS", 1],
+      ["KeyD", 1],
+      ["KeyF", 1],
+      ["KeyG", 1],
+      ["KeyH", 1],
+      ["KeyJ", 1],
+      ["KeyK", 1],
+      ["KeyL", 1],
+      ["Semicolon", 1],
+      ["Quote", 1],
+      ["Backslash", 1],
+      ["", 1.25],
+    ],
+    [
+      ["ShiftLeft", 1.25],
+      ["IntlBackslash", 1],
+      ["KeyZ", 1],
+      ["KeyX", 1],
+      ["KeyC", 1],
+      ["KeyV", 1],
+      ["KeyB", 1],
+      ["KeyN", 1],
+      ["KeyM", 1],
+      ["Comma", 1],
+      ["Period", 1],
+      ["Slash", 1],
+      ["IntlRo", 1],
+      ["ShiftRight", 1.75],
+    ],
+    KEY_ROWS[5],
+  ];
+
+  function keyRowsForLayout(layout) {
+    return layout === "abnt2" ? ABNT2_KEY_ROWS : KEY_ROWS;
+  }
+
   // Cluster de navegação: [id, coluna, linha, colSpan, rowSpan].
   const NAV_KEYS = [
     ["PrintScreen", 1, 1],
@@ -1858,14 +1922,17 @@
     ["NumpadDecimal", 3, 5],
   ];
 
-  function keyboardKeyMarkup(id, layout, style = "") {
+  function keyboardKeyMarkup(id, layout, style = "", extraClass = "") {
     const label = keyLabel(id, layout);
     const state = bindingState("keyboard", id);
     const cls = state.kind === "macro" ? "bound" : state.kind === "disabled" ? "disabled" : "";
     const macroName = state.kind === "macro" ? state.macro.name : "";
     const title = `${label}${macroName ? ` — ${macroName}` : state.kind === "disabled" ? ` — ${t("macro.infoDisabled")}` : ""}`;
-    return `<button type="button" class="kb-key ${cls}" data-device-key="${esc(id)}" style="${style}" title="${esc(title)}">
-      <span class="key-main">${esc(label)}</span>
+    const compactLabel =
+      label.length > 5 || ["ScrollLock", "PrintScreen", "Pause"].includes(id);
+    const mainClass = compactLabel ? "key-main key-compact" : "key-main";
+    return `<button type="button" class="kb-key ${cls} ${extraClass}" data-device-key="${esc(id)}" style="${style}" title="${esc(title)}">
+      <span class="${mainClass}">${esc(label)}</span>
       ${macroName ? `<span class="key-macro">${esc(macroName)}</span>` : ""}
     </button>`;
   }
@@ -1873,14 +1940,16 @@
   function keyboardViewMarkup() {
     const { size, layout } = keyboardSettings();
     // 60% keyboards have no dedicated F-row, navigation cluster or numpad.
-    const visibleRows = size === "60" ? KEY_ROWS.slice(1) : KEY_ROWS;
+    const layoutRows = keyRowsForLayout(layout);
+    const visibleRows = size === "60" ? layoutRows.slice(1) : layoutRows;
     const mainRows = visibleRows.map((row) => {
       const keys = row
         .map(([id, units]) => {
           if (!id) {
             return `<span class="kb-spacer" style="flex-grow:${units}" aria-hidden="true"></span>`;
           }
-          return keyboardKeyMarkup(id, layout, `flex-grow:${units}`);
+          const extraClass = layout === "abnt2" && id === "Enter" ? "enter-key" : "";
+          return keyboardKeyMarkup(id, layout, `flex-grow:${units}`, extraClass);
         })
         .join("");
       return `<div class="kb-row">${keys}</div>`;

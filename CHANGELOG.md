@@ -10,6 +10,8 @@
 - Melhoria: o resultado das ações do dispositivo agora aparece só no aviso verde do canto; a caixa informativa do rodapé foi removida.
 - Corrigido: o quadradinho da macro, os avisos e os diálogos agora usam o mesmo rótulo da tecla do layout selecionado no perfil.
 - Corrigido: a tecla decimal do teclado numérico mostra vírgula nos layouts ABNT2 e latino-americano e ponto no US.
+- Corrigido: o mapa ABNT2 agora tem as teclas \ | e / ?, o Enter alto e a tecla ] na fileira correta.
+- Corrigido: o mapa ABNT2 agora mostra Alt Gr no Alt direito e usa rótulos curtos como Ins e ScrLk sem corte.
 
 ### es
 - Corregido: la tecla Alt ahora se graba y se ejecuta en las macros, incluido Alt izquierdo y Alt derecho.
@@ -19,6 +21,8 @@
 - Mejora: el resultado de las acciones del dispositivo ahora aparece solo en el aviso verde de la esquina; se eliminó el cuadro informativo del pie.
 - Corregido: el recuadro de la macro, los avisos y los diálogos ahora usan la misma etiqueta de tecla del diseño seleccionado en el perfil.
 - Corregido: la tecla decimal del teclado numérico muestra coma en los diseños ABNT2 y latinoamericano, y punto en US.
+- Corregido: el mapa ABNT2 ahora tiene las teclas \ | y / ?, el Enter alto y la tecla ] en la fila correcta.
+- Corregido: el mapa ABNT2 ahora muestra Alt Gr en el Alt derecho y usa etiquetas cortas como Ins y ScrLk sin recortes.
 
 ### en
 - Fixed: the Alt key is now recorded and executed in macros, including left and right Alt.
@@ -28,3 +32,5 @@
 - Improved: device action results now appear only in the corner toast; the footer info box was removed.
 - Fixed: macro badges, toasts and dialogs now use the same key label as the layout selected in the profile.
 - Fixed: the numpad decimal key shows a comma on ABNT2 and Latin American layouts, and a period on US.
+- Fixed: the ABNT2 map now has the \ | and / ? keys, the tall Enter and the ] key in the correct row.
+- Fixed: the ABNT2 map now shows Alt Gr on the right Alt key and uses short labels such as Ins and ScrLk without clipping.

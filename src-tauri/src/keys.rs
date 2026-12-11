@@ -86,6 +86,8 @@ pub fn vk_from_id(id: &str) -> Option<u16> {
         "Comma" => 0xBC,
         "Period" => 0xBE,
         "Slash" => 0xBF,
+        "IntlBackslash" => 0xE2,
+        "IntlRo" => 0xC1,
         "PrintScreen" => 0x2C,
         "ScrollLock" => 0x91,
         "Pause" => 0x13,
@@ -137,6 +139,8 @@ pub fn id_from_vk(vk: u16) -> String {
         0xBC => "Comma".into(),
         0xBE => "Period".into(),
         0xBF => "Slash".into(),
+        0xE2 => "IntlBackslash".into(),
+        0xC1 => "IntlRo".into(),
         0x2C => "PrintScreen".into(),
         0x91 => "ScrollLock".into(),
         0x13 => "Pause".into(),
@@ -166,7 +170,7 @@ pub fn label_for_id(id: &str) -> String {
         "Enter" => Some("Enter"),
         "Backspace" => Some("Backspace"),
         "Delete" => Some("Del"),
-        "Insert" => Some("Insert"),
+        "Insert" => Some("Ins"),
         "Home" => Some("Home"),
         "End" => Some("End"),
         "PageUp" => Some("PgUp"),
@@ -186,8 +190,10 @@ pub fn label_for_id(id: &str) -> String {
         "Comma" => Some(","),
         "Period" => Some("."),
         "Slash" => Some("/"),
+        "IntlBackslash" => Some("\\"),
+        "IntlRo" => Some("/"),
         "PrintScreen" => Some("Print"),
-        "ScrollLock" => Some("Scroll"),
+        "ScrollLock" => Some("ScrLk"),
         "Pause" => Some("Pause"),
         "NumLock" => Some("Num"),
         "MetaLeft" => Some("Win"),
@@ -255,5 +261,15 @@ mod tests {
         assert_eq!(vk_from_id("PrintScreen"), Some(0x2C));
         assert_eq!(id_from_vk(0x2C), "PrintScreen");
         assert_eq!(label_for_id("PrintScreen"), "Print");
+    }
+
+    #[test]
+    fn abnt2_extra_keys_round_trip() {
+        assert_eq!(vk_from_id("IntlBackslash"), Some(0xE2));
+        assert_eq!(vk_from_id("IntlRo"), Some(0xC1));
+        assert_eq!(id_from_vk(0xE2), "IntlBackslash");
+        assert_eq!(id_from_vk(0xC1), "IntlRo");
+        assert_eq!(label_for_id("IntlBackslash"), "\\");
+        assert_eq!(label_for_id("IntlRo"), "/");
     }
 }
