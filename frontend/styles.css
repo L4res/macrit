@@ -2050,7 +2050,9 @@ body.step-dragging {
 
 /* ABNT2: o Enter ocupa duas fileiras de 42px separadas por 5px (89px no total).
    A parte de cima tem 1,5u e a de baixo 1,25u, alinhada à direita. O recorte
-   no canto inferior esquerdo forma o L; 47,191% é a borda de baixo da 1ª fileira. */
+   no canto inferior esquerdo forma o L; 47,191% é a borda de baixo da 1ª fileira.
+   Os três cantos retangulares continuam arredondados pelo border-radius; o
+   recorte arredonda só o degrau e o pé do L, e deixa o canto interno reto. */
 .kb-key.enter-key {
   height: calc(42px + 5px + 42px);
   padding-bottom: 45px;
@@ -2059,23 +2061,67 @@ body.step-dragging {
     0 0,
     100% 0,
     100% 100%,
-    16.6667% 100%,
+    calc(16.6667% + 3px) 100%,
+    calc(16.6667% + 0.8787px) calc(100% - 0.8787px),
+    16.6667% calc(100% - 3px),
     16.6667% 47.191%,
-    0 47.191%
+    3px 47.191%,
+    0.8787px calc(47.191% - 0.8787px),
+    0 calc(47.191% - 3px)
   );
+}
+
+/* Só as duas arestas da reentrância do L, desenhadas por dentro do recorte.
+   A moldura retangular anterior criava uma divisória sobre toda a parte de baixo.
+   Os offsets em px compensam a border box (1px à esquerda e no topo) usada pelo
+   clip-path; a altura total da tecla é fixa em 89px (42 + 5 + 42). */
+.kb-key.enter-key::before {
+  content: "";
+  position: absolute;
+  left: -1px;
+  top: 38px;
+  width: calc(16.6667% + 1.3333px);
+  height: 3px;
+  box-sizing: border-box;
+  border-left: 1px solid;
+  border-bottom: 1px solid;
+  border-bottom-left-radius: 3px;
+  border-color: inherit;
+  pointer-events: none;
 }
 
 .kb-key.enter-key::after {
   content: "";
   position: absolute;
-  left: calc(16.6667% + 0.5px);
-  top: calc(47.191% + 0.5px);
-  width: calc(83.3333% - 0.5px);
-  height: calc(52.809% - 0.5px);
+  left: calc(16.6667% - 0.6667px);
+  top: 41px;
+  width: 3px;
+  height: 47px;
+  box-sizing: border-box;
   border-left: 1px solid;
-  border-top: 1px solid;
+  border-bottom: 1px solid;
+  border-bottom-left-radius: 3px;
   border-color: inherit;
   pointer-events: none;
+}
+
+/* A outline global fica fora do clip-path e desaparece no Enter. O foco usa
+   a própria borda, que segue o L inteiro. O arrasto também acompanha o L. */
+.kb-key.enter-key:focus-visible {
+  outline: none;
+  border-color: var(--primary);
+}
+
+.kb-key.enter-key.dragover {
+  outline: none;
+  border-color: var(--primary);
+  border-style: dashed;
+}
+
+.kb-key.enter-key.dragover::before,
+.kb-key.enter-key.dragover::after {
+  border-color: var(--primary);
+  border-style: dashed;
 }
 
 .kb-key.dragover {

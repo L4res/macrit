@@ -12,6 +12,7 @@
 - Corrigido: a tecla decimal do teclado numérico mostra vírgula nos layouts ABNT2 e latino-americano e ponto no US.
 - Corrigido: o mapa ABNT2 agora tem as teclas \ | e / ?, o Enter alto e a tecla ] na fileira correta.
 - Corrigido: o mapa ABNT2 agora mostra Alt Gr no Alt direito e usa rótulos curtos como Ins e ScrLk sem corte.
+- Corrigido: o Enter do mapa ABNT2 agora aparece como uma única tecla em L, sem a linha divisória no meio.
 
 ### es
 - Corregido: la tecla Alt ahora se graba y se ejecuta en las macros, incluido Alt izquierdo y Alt derecho.
@@ -23,6 +24,7 @@
 - Corregido: la tecla decimal del teclado numérico muestra coma en los diseños ABNT2 y latinoamericano, y punto en US.
 - Corregido: el mapa ABNT2 ahora tiene las teclas \ | y / ?, el Enter alto y la tecla ] en la fila correcta.
 - Corregido: el mapa ABNT2 ahora muestra Alt Gr en el Alt derecho y usa etiquetas cortas como Ins y ScrLk sin recortes.
+- Corregido: el Enter del mapa ABNT2 ahora aparece como una sola tecla en L, sin la línea divisoria en el medio.
 
 ### en
 - Fixed: the Alt key is now recorded and executed in macros, including left and right Alt.
@@ -34,3 +36,4 @@
 - Fixed: the numpad decimal key shows a comma on ABNT2 and Latin American layouts, and a period on US.
 - Fixed: the ABNT2 map now has the \ | and / ? keys, the tall Enter and the ] key in the correct row.
 - Fixed: the ABNT2 map now shows Alt Gr on the right Alt key and uses short labels such as Ins and ScrLk without clipping.
+- Fixed: the ABNT2 Enter now appears as a single L-shaped key, without the divider line in the middle.
