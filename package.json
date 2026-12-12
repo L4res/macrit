@@ -1,6 +1,6 @@
 {
   "name": "macrit",
-  "version": "1.0.2",
+  "version": "1.0.3",
   "private": true,
   "description": "Macrit - Central de Macros para teclado e mouse",
   "scripts": {
