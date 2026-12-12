@@ -1,12 +1,17 @@
 use crate::model::{
-    is_valid_profile_id, AppData, Macro, ProfileFile, SettingsFile, StartupWarning,
-    APP_DATA_VERSION, PROFILE_FILE_VERSION, SETTINGS_FILE_VERSION,
+    is_valid_profile_id, AppData, Macro, Profile, ProfileFile, SettingsFile, StartupWarning,
+    APP_DATA_VERSION, DEFAULT_PROFILE_ID, PROFILE_FILE_VERSION, SETTINGS_FILE_VERSION,
 };
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+const MAX_FILE_STEM_CHARS: usize = 100;
+const DEFAULT_FILE_STEM: &str = "default";
+const RENAME_RETRIES: usize = 5;
+const RENAME_RETRY_DELAY_MS: u64 = 50;
 
 /// `%APPDATA%\Macrit` on Windows. The fallback is only used when the system
 /// does not expose APPDATA (for example, in some test environments).
@@ -25,10 +30,6 @@ pub fn profiles_dir(root: &Path) -> PathBuf {
     root.join("profiles")
 }
 
-pub fn profile_file(root: &Path, profile_id: &str) -> PathBuf {
-    profiles_dir(root).join(format!("{profile_id}.json"))
-}
-
 pub fn legacy_data_file(root: &Path) -> PathBuf {
     root.join("macrit.json")
 }
@@ -37,10 +38,6 @@ fn backups_dir(root: &Path) -> PathBuf {
     root.join("backups")
 }
 
-/// Writes a file atomically: the contents go to a temporary file in the same
-/// directory, are flushed to disk, and only then replace the destination.
-/// `std::fs::rename` replaces an existing file on Windows (MOVEFILE_REPLACE_
-/// EXISTING) and on Unix, so a crash never leaves a half-written JSON.
 fn storage_error(code: &str, detail: impl std::fmt::Display) -> String {
     // The detail stays in stderr for diagnostics; the UI receives a stable
     // code that the frontend translates into the active language.
@@ -48,26 +45,66 @@ fn storage_error(code: &str, detail: impl std::fmt::Display) -> String {
     format!("i18n:error.{code}")
 }
 
-fn write_atomic(path: &Path, contents: &str) -> Result<(), String> {
+fn rename_with_retry(from: &Path, to: &Path) -> std::io::Result<()> {
+    let mut last_error = None;
+    for attempt in 0..RENAME_RETRIES {
+        match fs::rename(from, to) {
+            Ok(()) => return Ok(()),
+            Err(error) => {
+                last_error = Some(error);
+                if attempt + 1 < RENAME_RETRIES {
+                    std::thread::sleep(Duration::from_millis(RENAME_RETRY_DELAY_MS));
+                }
+            }
+        }
+    }
+    Err(last_error.unwrap_or_else(|| std::io::Error::other("rename failed")))
+}
+
+fn remove_with_retry(path: &Path) -> std::io::Result<()> {
+    let mut last_error = None;
+    for attempt in 0..RENAME_RETRIES {
+        match fs::remove_file(path) {
+            Ok(()) => return Ok(()),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(error) => {
+                last_error = Some(error);
+                if attempt + 1 < RENAME_RETRIES {
+                    std::thread::sleep(Duration::from_millis(RENAME_RETRY_DELAY_MS));
+                }
+            }
+        }
+    }
+    Err(last_error.unwrap_or_else(|| std::io::Error::other("remove failed")))
+}
+
+fn write_temp_file(parent: &Path, contents: &str) -> Result<PathBuf, String> {
+    let tmp = parent.join(format!(".macrit-{}.tmp", uuid::Uuid::new_v4()));
+    {
+        let mut file = fs::File::create(&tmp)
+            .map_err(|e| storage_error("storageWrite", format!("{e} ({}).", tmp.display())))?;
+        if let Err(error) = file
+            .write_all(contents.as_bytes())
+            .and_then(|_| file.sync_all())
+        {
+            let _ = fs::remove_file(&tmp);
+            return Err(storage_error(
+                "storageWrite",
+                format!("{error} ({}).", tmp.display()),
+            ));
+        }
+    }
+    Ok(tmp)
+}
+
+fn write_contents_to_path(path: &Path, contents: &str) -> Result<(), String> {
     let parent = path
         .parent()
         .ok_or_else(|| storage_error("storagePath", "caminho sem pasta"))?;
     fs::create_dir_all(parent)
         .map_err(|e| storage_error("storageCreateDir", format!("{e} (pasta de dados)")))?;
-    let name = path
-        .file_name()
-        .and_then(|name| name.to_str())
-        .ok_or_else(|| storage_error("storagePath", "nome inválido"))?;
-    let tmp = parent.join(format!(".{name}.tmp"));
-    {
-        let mut file = fs::File::create(&tmp)
-            .map_err(|e| storage_error("storageWrite", format!("{e} ({}).", tmp.display())))?;
-        file.write_all(contents.as_bytes())
-            .map_err(|e| storage_error("storageWrite", format!("{e} ({}).", tmp.display())))?;
-        file.sync_all()
-            .map_err(|e| storage_error("storageSync", format!("{e} ({}).", tmp.display())))?;
-    }
-    if let Err(error) = fs::rename(&tmp, path) {
+    let tmp = write_temp_file(parent, contents)?;
+    if let Err(error) = rename_with_retry(&tmp, path) {
         let _ = fs::remove_file(&tmp);
         return Err(storage_error(
             "storageRename",
@@ -77,43 +114,179 @@ fn write_atomic(path: &Path, contents: &str) -> Result<(), String> {
     Ok(())
 }
 
+fn write_atomic(path: &Path, contents: &str) -> Result<(), String> {
+    write_contents_to_path(path, contents)
+}
+
 fn write_json_atomic<T: serde::Serialize>(path: &Path, value: &T) -> Result<(), String> {
     let json =
         serde_json::to_string_pretty(value).map_err(|e| storage_error("storageSerialize", e))?;
     write_atomic(path, &json)
 }
 
-/// Keeps the damaged file as `<id>.bak` and removes it from the active folder
-/// so the rest of the application can keep working.
+fn file_name_key(value: &str) -> String {
+    #[cfg(windows)]
+    {
+        value.to_lowercase()
+    }
+    #[cfg(not(windows))]
+    {
+        value.to_string()
+    }
+}
+
+fn same_path_ignoring_case(a: &Path, b: &Path) -> bool {
+    #[cfg(windows)]
+    {
+        a.to_string_lossy().to_lowercase() == b.to_string_lossy().to_lowercase()
+    }
+    #[cfg(not(windows))]
+    {
+        a == b
+    }
+}
+
+fn truncate_stem(value: &str) -> String {
+    value.chars().take(MAX_FILE_STEM_CHARS).collect()
+}
+
+fn is_windows_reserved(stem: &str) -> bool {
+    let upper = stem.to_ascii_uppercase();
+    let base = upper.split('.').next().unwrap_or("");
+    if matches!(base, "CON" | "PRN" | "AUX" | "NUL") {
+        return true;
+    }
+    let bytes = base.as_bytes();
+    bytes.len() == 4
+        && (base.starts_with("COM") || base.starts_with("LPT"))
+        && (b'1'..=b'9').contains(&bytes[3])
+}
+
+fn avoid_reserved(stem: &str) -> String {
+    if !is_windows_reserved(stem) {
+        return stem.to_string();
+    }
+    let safe = match stem.find('.') {
+        Some(position) => format!("{}_file{}", &stem[..position], &stem[position..]),
+        None => format!("{stem}_file"),
+    };
+    truncate_stem(&safe)
+}
+
+/// Windows-safe file name stem derived only from the display name. The display
+/// name inside the JSON is never modified. IDs keep identifying profiles; the
+/// file name is just a human-friendly label.
+fn sanitize_profile_file_stem(name: &str) -> String {
+    let mut mapped = String::with_capacity(name.len());
+    for character in name.chars() {
+        if character.is_control()
+            || matches!(
+                character,
+                '\\' | '/' | ':' | '*' | '?' | '"' | '<' | '>' | '|'
+            )
+        {
+            mapped.push(' ');
+        } else {
+            mapped.push(character);
+        }
+    }
+    let collapsed = mapped.split_whitespace().collect::<Vec<_>>().join(" ");
+    let trimmed = collapsed.trim_matches(|c| c == ' ' || c == '.');
+    let stem = truncate_stem(trimmed)
+        .trim_matches(|c| c == ' ' || c == '.')
+        .to_string();
+    if stem.is_empty() || stem == "." || stem == ".." {
+        return "Perfil".to_string();
+    }
+    avoid_reserved(&stem)
+}
+
+fn base_file_stem(profile: &Profile) -> String {
+    if profile.id == DEFAULT_PROFILE_ID {
+        DEFAULT_FILE_STEM.to_string()
+    } else {
+        sanitize_profile_file_stem(&profile.name)
+    }
+}
+
+fn stem_with_index(base: &str, index: usize) -> String {
+    let base = if base.is_empty() { "Perfil" } else { base };
+    if index <= 1 {
+        return truncate_stem(base)
+            .trim_matches(|c| c == ' ' || c == '.')
+            .to_string();
+    }
+    let suffix = format!(" ({index})");
+    let max_head = MAX_FILE_STEM_CHARS.saturating_sub(suffix.chars().count()).max(1);
+    let head: String = base.chars().take(max_head).collect();
+    let head = head.trim_end_matches(|c| c == ' ' || c == '.');
+    format!("{head}{suffix}")
+}
+
+fn allocate_profile_file_names(
+    profiles: &[Profile],
+    existing: &[(PathBuf, String)],
+) -> HashMap<String, String> {
+    let used: HashSet<String> = existing
+        .iter()
+        .filter_map(|(path, _)| path.file_stem().and_then(|s| s.to_str()))
+        .map(file_name_key)
+        .collect();
+    let mut current: HashMap<String, String> = HashMap::new();
+    for (path, id) in existing {
+        if let Some(stem) = path.file_stem().and_then(|s| s.to_str()) {
+            current.entry(id.clone()).or_insert_with(|| stem.to_string());
+        }
+    }
+
+    let mut ordered: Vec<&Profile> = Vec::new();
+    if let Some(default) = profiles.iter().find(|p| p.id == DEFAULT_PROFILE_ID) {
+        ordered.push(default);
+    }
+    for profile in profiles {
+        if profile.id != DEFAULT_PROFILE_ID {
+            ordered.push(profile);
+        }
+    }
+
+    let mut claimed = HashSet::new();
+    let mut result = HashMap::new();
+    for profile in ordered {
+        let base = base_file_stem(profile);
+        let own = current.get(&profile.id);
+        if let Some(own_stem) = own {
+            if own_stem.as_str() == base.as_str()
+                && !claimed.contains(&file_name_key(own_stem))
+            {
+                result.insert(profile.id.clone(), own_stem.clone());
+                claimed.insert(file_name_key(own_stem));
+                continue;
+            }
+        }
+        let own_key = own.map(|value| file_name_key(value));
+        let mut index = 1;
+        loop {
+            let stem = stem_with_index(&base, index);
+            let key = file_name_key(&stem);
+            let owned_by_other_file =
+                used.contains(&key) && own_key.as_deref() != Some(key.as_str());
+            if !claimed.contains(&key) && !owned_by_other_file {
+                result.insert(profile.id.clone(), stem);
+                claimed.insert(key);
+                break;
+            }
+            index += 1;
+        }
+    }
+    result
+}
+
 fn isolate_corrupted(path: &Path) {
     let bak = path.with_extension("bak");
     let _ = fs::copy(path, &bak);
     let _ = fs::remove_file(path);
 }
 
-fn scan_profile_ids(root: &Path) -> Vec<String> {
-    let mut ids = Vec::new();
-    let Ok(entries) = fs::read_dir(profiles_dir(root)) else {
-        return ids;
-    };
-    for entry in entries.flatten() {
-        let path = entry.path();
-        if path.extension().and_then(|e| e.to_str()) != Some("json") {
-            continue;
-        }
-        if let Some(stem) = path.file_stem().and_then(|s| s.to_str()) {
-            if is_valid_profile_id(stem) {
-                ids.push(stem.to_string());
-            }
-        }
-    }
-    ids.sort();
-    ids
-}
-
-/// Applies the saved display order to a profile's macros. Unknown IDs are
-/// ignored and macros missing from the list keep their relative file order,
-/// which makes hand-edited or older files safe to load.
 fn reorder_macros(macros: &mut Vec<Macro>, order: &[String]) {
     if order.is_empty() {
         return;
@@ -129,63 +302,167 @@ fn reorder_macros(macros: &mut Vec<Macro>, order: &[String]) {
     *macros = ordered;
 }
 
-fn read_profile(
-    root: &Path,
-    profile_id: &str,
-    warnings: &mut Vec<StartupWarning>,
-) -> Option<ProfileFile> {
-    if !is_valid_profile_id(profile_id) {
-        warnings.push(StartupWarning::with_name("corruptedProfile", profile_id));
-        return None;
-    }
-    let path = profile_file(root, profile_id);
-    let raw = match fs::read_to_string(&path) {
-        Ok(raw) => raw,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            warnings.push(StartupWarning::with_name("missingProfile", profile_id));
-            return None;
-        }
-        Err(_) => {
-            // A transient read error (antivirus, permissions) must not delete
-            // the profile. It is skipped for this run only.
-            warnings.push(StartupWarning::with_name("unreadableProfile", profile_id));
-            return None;
-        }
-    };
-    let mut file: ProfileFile = match serde_json::from_str(&raw) {
-        Ok(file) => file,
-        Err(_) => {
-            isolate_corrupted(&path);
-            warnings.push(StartupWarning::with_name("corruptedProfile", profile_id));
-            return None;
-        }
-    };
-    if file.profile.id != profile_id {
-        // The file name and the internal ID must agree, otherwise two files
-        // could claim the same profile.
-        isolate_corrupted(&path);
-        warnings.push(StartupWarning::with_name("corruptedProfile", profile_id));
-        return None;
-    }
+struct ScannedFile {
+    path: PathBuf,
+    file: ProfileFile,
+    modified: SystemTime,
+}
 
-    // A profile file only owns its own macros and bindings. Forcing the owner
-    // here prevents a hand-edited file from injecting into another profile.
-    for mac in &mut file.macros {
-        mac.profile_id = profile_id.to_string();
+fn scan_existing_profile_files(root: &Path) -> Vec<(PathBuf, String)> {
+    let mut found = Vec::new();
+    let Ok(entries) = fs::read_dir(profiles_dir(root)) else {
+        return found;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.extension().and_then(|e| e.to_str()) != Some("json") || !path.is_file() {
+            continue;
+        }
+        let Ok(raw) = fs::read_to_string(&path) else {
+            continue;
+        };
+        let Ok(value) = serde_json::from_str::<serde_json::Value>(&raw) else {
+            continue;
+        };
+        let Some(id) = value.get("id").and_then(|value| value.as_str()) else {
+            continue;
+        };
+        if is_valid_profile_id(id) {
+            found.push((path, id.to_string()));
+        }
     }
-    reorder_macros(&mut file.macros, &file.macro_order);
-    for binding in &mut file.bindings {
-        binding.profile_id = profile_id.to_string();
+    found.sort_by(|a, b| a.0.cmp(&b.0));
+    found
+}
+
+fn scan_profile_files(root: &Path, warnings: &mut Vec<StartupWarning>) -> Vec<ScannedFile> {
+    let mut files = Vec::new();
+    let Ok(entries) = fs::read_dir(profiles_dir(root)) else {
+        return files;
+    };
+    let mut paths: Vec<PathBuf> = entries.flatten().map(|entry| entry.path()).collect();
+    paths.sort();
+    for path in paths {
+        if path.extension().and_then(|e| e.to_str()) != Some("json") || !path.is_file() {
+            continue;
+        }
+        let stem = path
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or("")
+            .to_string();
+        let raw = match fs::read_to_string(&path) {
+            Ok(raw) => raw,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(_) => {
+                warnings.push(StartupWarning::with_name("unreadableProfile", &stem));
+                continue;
+            }
+        };
+        let mut file: ProfileFile = match serde_json::from_str(&raw) {
+            Ok(file) => file,
+            Err(_) => {
+                isolate_corrupted(&path);
+                warnings.push(StartupWarning::with_name("corruptedProfile", &stem));
+                continue;
+            }
+        };
+        if !is_valid_profile_id(&file.profile.id) {
+            isolate_corrupted(&path);
+            warnings.push(StartupWarning::with_name("corruptedProfile", &stem));
+            continue;
+        }
+        let id = file.profile.id.clone();
+        for mac in &mut file.macros {
+            mac.profile_id = id.clone();
+        }
+        reorder_macros(&mut file.macros, &file.macro_order);
+        for binding in &mut file.bindings {
+            binding.profile_id = id.clone();
+        }
+        let macro_ids: HashSet<String> = file.macros.iter().map(|m| m.id.clone()).collect();
+        file.bindings.retain(|binding| {
+            binding
+                .macro_id
+                .as_ref()
+                .map(|id| macro_ids.contains(id))
+                .unwrap_or(true)
+        });
+        let modified = fs::metadata(&path)
+            .and_then(|metadata| metadata.modified())
+            .unwrap_or(UNIX_EPOCH);
+        files.push(ScannedFile {
+            path,
+            file,
+            modified,
+        });
     }
-    let macro_ids: HashSet<String> = file.macros.iter().map(|m| m.id.clone()).collect();
-    file.bindings.retain(|binding| {
-        binding
-            .macro_id
-            .as_ref()
-            .map(|id| macro_ids.contains(id))
-            .unwrap_or(true)
-    });
-    Some(file)
+    files
+}
+
+fn timestamp() -> u128 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|duration| duration.as_millis())
+        .unwrap_or(0)
+}
+
+fn unique_backup_path(dir: &Path, name: &str) -> PathBuf {
+    let mut target = dir.join(name);
+    let mut counter = 2;
+    while target.exists() {
+        target = dir.join(format!("{name}-{counter}"));
+        counter += 1;
+    }
+    target
+}
+
+fn backup_duplicate(root: &Path, path: &Path) -> Result<PathBuf, String> {
+    let dir = backups_dir(root);
+    fs::create_dir_all(&dir)
+        .map_err(|e| format!("Não foi possível criar a pasta de backups: {e}"))?;
+    let file_name = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or("perfil.json");
+    let target = unique_backup_path(
+        &dir,
+        &format!("duplicate-{}-{file_name}", timestamp()),
+    );
+    if fs::rename(path, &target).is_err() {
+        fs::copy(path, &target)
+            .map_err(|e| format!("Não foi possível copiar o perfil duplicado: {e}"))?;
+        let _ = remove_with_retry(path);
+    }
+    Ok(target)
+}
+
+fn dedupe_profiles(
+    root: &Path,
+    files: Vec<ScannedFile>,
+    warnings: &mut Vec<StartupWarning>,
+) -> Vec<ScannedFile> {
+    let mut kept: Vec<ScannedFile> = Vec::new();
+    let mut index_by_id: HashMap<String, usize> = HashMap::new();
+    for file in files {
+        let id = file.file.profile.id.clone();
+        if let Some(&position) = index_by_id.get(&id) {
+            if file.modified > kept[position].modified {
+                let older = std::mem::replace(&mut kept[position], file);
+                let _ = backup_duplicate(root, &older.path);
+            } else {
+                let _ = backup_duplicate(root, &file.path);
+            }
+            let name = kept[position].file.profile.name.clone();
+            let name = if name.is_empty() { id } else { name };
+            warnings.push(StartupWarning::with_name("duplicateProfile", name));
+        } else {
+            index_by_id.insert(id, kept.len());
+            kept.push(file);
+        }
+    }
+    kept.sort_by(|a, b| a.path.cmp(&b.path));
+    kept
 }
 
 fn load_new_format(root: &Path, warnings: &mut Vec<StartupWarning>) -> Result<AppData, String> {
@@ -194,25 +471,48 @@ fn load_new_format(root: &Path, warnings: &mut Vec<StartupWarning>) -> Result<Ap
     let settings: SettingsFile = serde_json::from_str(&raw)
         .map_err(|e| format!("O índice de perfis está corrompido: {e}"))?;
 
+    let files = scan_profile_files(root, warnings);
+    let files = dedupe_profiles(root, files, warnings);
+    let mut by_id: HashMap<String, ScannedFile> = files
+        .into_iter()
+        .map(|file| (file.file.profile.id.clone(), file))
+        .collect();
+
     let mut order = settings.profile_order;
     if order.is_empty() {
-        order = scan_profile_ids(root);
+        order = by_id.keys().cloned().collect();
+        order.sort();
     }
+
+    let mut ordered_ids = Vec::new();
+    let mut listed = HashSet::new();
+    for id in order {
+        if !listed.insert(id.clone()) {
+            continue;
+        }
+        if by_id.contains_key(&id) {
+            ordered_ids.push(id);
+        } else {
+            warnings.push(StartupWarning::with_name("missingProfile", id));
+        }
+    }
+    let mut remaining: Vec<String> = by_id
+        .keys()
+        .filter(|id| !listed.contains(*id))
+        .cloned()
+        .collect();
+    remaining.sort();
+    ordered_ids.extend(remaining);
 
     let mut profiles = Vec::new();
     let mut macros = Vec::new();
     let mut bindings = Vec::new();
-    let mut seen = HashSet::new();
-    for id in order {
-        if !seen.insert(id.clone()) {
-            continue;
+    for id in ordered_ids {
+        if let Some(file) = by_id.remove(&id) {
+            profiles.push(file.file.profile);
+            macros.extend(file.file.macros);
+            bindings.extend(file.file.bindings);
         }
-        let Some(file) = read_profile(root, &id, warnings) else {
-            continue;
-        };
-        profiles.push(file.profile);
-        macros.extend(file.macros);
-        bindings.extend(file.bindings);
     }
 
     let mut data = AppData {
@@ -230,24 +530,21 @@ fn load_new_format(root: &Path, warnings: &mut Vec<StartupWarning>) -> Result<Ap
     Ok(data)
 }
 
-/// Rebuilds the index from the profile files when `settings.json` itself is
-/// unreadable. Profile files are independent, so this recovers the data.
 fn rebuild_from_profiles(root: &Path, warnings: &mut Vec<StartupWarning>) -> AppData {
-    let ids = scan_profile_ids(root);
+    let files = scan_profile_files(root, warnings);
+    let files = dedupe_profiles(root, files, warnings);
     let mut profiles = Vec::new();
     let mut macros = Vec::new();
     let mut bindings = Vec::new();
-    for id in ids {
-        if let Some(file) = read_profile(root, &id, warnings) {
-            profiles.push(file.profile);
-            macros.extend(file.macros);
-            bindings.extend(file.bindings);
-        }
+    for file in files {
+        profiles.push(file.file.profile);
+        macros.extend(file.file.macros);
+        bindings.extend(file.file.bindings);
     }
     let mut data = AppData {
         version: APP_DATA_VERSION,
         profiles,
-        active_profile_id: crate::model::DEFAULT_PROFILE_ID.to_string(),
+        active_profile_id: DEFAULT_PROFILE_ID.to_string(),
         macros,
         bindings,
         ..AppData::default()
@@ -256,19 +553,12 @@ fn rebuild_from_profiles(root: &Path, warnings: &mut Vec<StartupWarning>) -> App
     data
 }
 
-fn timestamp() -> u128 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|duration| duration.as_millis())
-        .unwrap_or(0)
-}
-
 fn backup_legacy(root: &Path) -> Result<PathBuf, String> {
     let legacy = legacy_data_file(root);
     let dir = backups_dir(root);
     fs::create_dir_all(&dir)
         .map_err(|e| format!("Não foi possível criar a pasta de backups: {e}"))?;
-    let target = dir.join(format!("macrit-legacy-{}.json", timestamp()));
+    let target = unique_backup_path(&dir, &format!("macrit-legacy-{}.json", timestamp()));
     fs::copy(&legacy, &target)
         .map_err(|e| format!("Não foi possível criar a cópia de segurança: {e}"))?;
     Ok(target)
@@ -279,10 +569,6 @@ fn same_data(a: &AppData, b: &AppData) -> bool {
 }
 
 /// Converts the old single `macrit.json` into the split format.
-///
-/// A copy of the legacy file is made first. The new files are written and read
-/// back; only when the read-back matches the legacy data is `macrit.json`
-/// removed.
 fn migrate_legacy(root: &Path, warnings: &mut Vec<StartupWarning>) -> Result<AppData, String> {
     let raw = fs::read_to_string(legacy_data_file(root))
         .map_err(|e| format!("Não foi possível ler os dados antigos: {e}"))?;
@@ -292,12 +578,11 @@ fn migrate_legacy(root: &Path, warnings: &mut Vec<StartupWarning>) -> Result<App
 
     // Never migrate without a safety copy.
     backup_legacy(root)?;
-    save_to(root, &legacy)?;
+    save_to(root, &legacy, true)?;
 
     let mut validation_warnings = Vec::new();
     let check = load_new_format(root, &mut validation_warnings)?;
     if !same_data(&legacy, &check) {
-        // Keep the legacy file so the user can retry/recover.
         warnings.push(StartupWarning::new("legacyMigrationFailed"));
         return Err("Não foi possível validar a migração dos dados antigos.".into());
     }
@@ -305,6 +590,321 @@ fn migrate_legacy(root: &Path, warnings: &mut Vec<StartupWarning>) -> Result<App
     let _ = fs::remove_file(legacy_data_file(root));
     warnings.push(StartupWarning::new("legacyMigrated"));
     Ok(check)
+}
+
+fn backup_profiles_dir(root: &Path) -> Result<PathBuf, String> {
+    let source = profiles_dir(root);
+    let dir = backups_dir(root);
+    fs::create_dir_all(&dir)
+        .map_err(|e| format!("Não foi possível criar a pasta de backups: {e}"))?;
+    let target = unique_backup_path(&dir, &format!("profiles-{}", timestamp()));
+    fs::create_dir_all(&target)
+        .map_err(|e| format!("Não foi possível criar a cópia de segurança: {e}"))?;
+    let Ok(entries) = fs::read_dir(&source) else {
+        return Ok(target);
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if !path.is_file() {
+            continue;
+        }
+        let Some(name) = path.file_name() else {
+            continue;
+        };
+        fs::copy(&path, target.join(name)).map_err(|e| {
+            format!(
+                "Não foi possível copiar o arquivo {} para a pasta de backups: {e}",
+                path.display()
+            )
+        })?;
+    }
+    Ok(target)
+}
+
+fn build_profile_file(data: &AppData, profile: &Profile) -> ProfileFile {
+    let profile_macros: Vec<_> = data
+        .macros
+        .iter()
+        .filter(|m| m.profile_id == profile.id)
+        .cloned()
+        .collect();
+    ProfileFile {
+        version: PROFILE_FILE_VERSION,
+        profile: profile.clone(),
+        macro_order: profile_macros.iter().map(|m| m.id.clone()).collect(),
+        macros: profile_macros,
+        bindings: data
+            .bindings
+            .iter()
+            .filter(|b| b.profile_id == profile.id)
+            .cloned()
+            .collect(),
+    }
+}
+
+/// One-time migration for installations that still name profile files by the
+/// internal ID. The whole `profiles` folder is copied to `backups` first, and
+/// each old file is removed only after the new file was written and read back.
+fn migrate_legacy_profile_names(root: &Path, data: &AppData, warnings: &mut Vec<StartupWarning>) {
+    let existing = scan_existing_profile_files(root);
+    let mut legacy_ids = HashSet::new();
+    for profile in &data.profiles {
+        if profile.id == DEFAULT_PROFILE_ID {
+            continue;
+        }
+        let base = base_file_stem(profile);
+        if base == profile.id {
+            continue;
+        }
+        let old_path = profiles_dir(root).join(format!("{}.json", profile.id));
+        if existing
+            .iter()
+            .any(|(path, id)| id == &profile.id && path == &old_path)
+        {
+            legacy_ids.insert(profile.id.clone());
+        }
+    }
+    if legacy_ids.is_empty() {
+        return;
+    }
+    if backup_profiles_dir(root).is_err() {
+        warnings.push(StartupWarning::new("profileNameMigrationFailed"));
+        return;
+    }
+
+    let names = allocate_profile_file_names(&data.profiles, &existing);
+    let mut migrated = false;
+    let mut failed = false;
+    for profile in &data.profiles {
+        if !legacy_ids.contains(&profile.id) {
+            continue;
+        }
+        let old_path = profiles_dir(root).join(format!("{}.json", profile.id));
+        let name = names
+            .get(&profile.id)
+            .cloned()
+            .unwrap_or_else(|| base_file_stem(profile));
+        let target = profiles_dir(root).join(format!("{name}.json"));
+        if old_path == target {
+            migrated = true;
+            continue;
+        }
+        let file = build_profile_file(data, profile);
+        let json = match serde_json::to_string_pretty(&file) {
+            Ok(json) => json,
+            Err(_) => {
+                failed = true;
+                continue;
+            }
+        };
+        if write_contents_to_path(&target, &json).is_err() {
+            failed = true;
+            continue;
+        }
+        let read_back = fs::read_to_string(&target)
+            .ok()
+            .and_then(|raw| serde_json::from_str::<ProfileFile>(&raw).ok());
+        let valid = read_back
+            .map(|read| {
+                serde_json::to_value(&read).ok() == serde_json::to_value(&file).ok()
+            })
+            .unwrap_or(false);
+        if !valid || remove_with_retry(&old_path).is_err() {
+            failed = true;
+            continue;
+        }
+        migrated = true;
+    }
+    if migrated {
+        warnings.push(StartupWarning::new("profileNamesMigrated"));
+    }
+    if failed {
+        warnings.push(StartupWarning::new("profileNameMigrationFailed"));
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum ProfileWrite {
+    Written,
+    KeptOldName,
+    OldNotRemoved,
+}
+
+fn write_profile_safely(
+    target: &Path,
+    contents: &str,
+    old: Option<&Path>,
+) -> Result<ProfileWrite, String> {
+    let parent = target
+        .parent()
+        .ok_or_else(|| storage_error("storagePath", "caminho sem pasta"))?;
+    fs::create_dir_all(parent)
+        .map_err(|e| storage_error("storageCreateDir", format!("{e} (pasta de dados)")))?;
+    let tmp = write_temp_file(parent, contents)?;
+    let old = old.filter(|path| path.exists());
+
+    if let Some(old_path) = old {
+        if old_path != target && same_path_ignoring_case(old_path, target) {
+            // Windows does not reliably change only the casing of an existing
+            // entry. Move the old file aside, then create the new name.
+            let old_tmp = parent.join(format!(".macrit-{}.old", uuid::Uuid::new_v4()));
+            if rename_with_retry(old_path, &old_tmp).is_err() {
+                let _ = fs::remove_file(&tmp);
+                return match write_contents_to_path(old_path, contents) {
+                    Ok(()) => Ok(ProfileWrite::KeptOldName),
+                    Err(error) => Err(error),
+                };
+            }
+            if let Err(error) = rename_with_retry(&tmp, target) {
+                let _ = rename_with_retry(&old_tmp, old_path);
+                let _ = fs::remove_file(&tmp);
+                return match write_contents_to_path(old_path, contents) {
+                    Ok(()) => Ok(ProfileWrite::KeptOldName),
+                    Err(_) => Err(storage_error(
+                        "storageRename",
+                        format!("{error} ({}).", target.display()),
+                    )),
+                };
+            }
+            let _ = remove_with_retry(&old_tmp);
+            return Ok(ProfileWrite::Written);
+        }
+    }
+
+    match rename_with_retry(&tmp, target) {
+        Ok(()) => {
+            if let Some(old_path) = old {
+                if old_path != target && !same_path_ignoring_case(old_path, target) {
+                    if remove_with_retry(old_path).is_err() {
+                        return Ok(ProfileWrite::OldNotRemoved);
+                    }
+                }
+            }
+            Ok(ProfileWrite::Written)
+        }
+        Err(error) => {
+            let _ = fs::remove_file(&tmp);
+            if let Some(old_path) = old {
+                if old_path != target && write_contents_to_path(old_path, contents).is_ok() {
+                    return Ok(ProfileWrite::KeptOldName);
+                }
+            }
+            Err(storage_error(
+                "storageRename",
+                format!("{error} ({}).", target.display()),
+            ))
+        }
+    }
+}
+
+fn file_has_id(path: &Path, id: &str) -> bool {
+    fs::read_to_string(path)
+        .ok()
+        .and_then(|raw| serde_json::from_str::<serde_json::Value>(&raw).ok())
+        .and_then(|value| {
+            value
+                .get("id")
+                .and_then(|value| value.as_str())
+                .map(|value| value == id)
+        })
+        .unwrap_or(false)
+}
+
+fn current_path_for_id(existing: &[(PathBuf, String)], id: &str) -> Option<PathBuf> {
+    existing
+        .iter()
+        .find(|(_, file_id)| file_id == id)
+        .map(|(path, _)| path.clone())
+}
+
+fn save_to(
+    root: &Path,
+    data: &AppData,
+    reconcile_names: bool,
+) -> Result<Vec<StartupWarning>, String> {
+    fs::create_dir_all(profiles_dir(root)).map_err(|e| storage_error("storageProfilesDir", e))?;
+
+    let existing = scan_existing_profile_files(root);
+    let names = allocate_profile_file_names(&data.profiles, &existing);
+    let mut warnings = Vec::new();
+    let mut targets: HashMap<String, PathBuf> = HashMap::new();
+
+    for profile in &data.profiles {
+        if !is_valid_profile_id(&profile.id) {
+            return Err(storage_error("storageInvalidProfile", &profile.id));
+        }
+        let file = build_profile_file(data, profile);
+        let json =
+            serde_json::to_string_pretty(&file).map_err(|e| storage_error("storageSerialize", e))?;
+        let name = names.get(&profile.id).cloned().ok_or_else(|| {
+            storage_error("storageInvalidProfile", format!("sem nome: {}", profile.id))
+        })?;
+        let desired = profiles_dir(root).join(format!("{name}.json"));
+        let current = current_path_for_id(&existing, &profile.id);
+        let target = if reconcile_names {
+            desired
+        } else {
+            current.clone().unwrap_or(desired)
+        };
+        let old = if reconcile_names {
+            current.filter(|path| path != &target)
+        } else {
+            None
+        };
+        match write_profile_safely(&target, &json, old.as_deref())? {
+            ProfileWrite::Written => {}
+            ProfileWrite::KeptOldName | ProfileWrite::OldNotRemoved => warnings.push(
+                StartupWarning::with_name("profileFileRenameFailed", profile.name.clone()),
+            ),
+        }
+        targets.insert(profile.id.clone(), target);
+    }
+
+    // The index is written after the profile files: a crash in between leaves
+    // orphan profile files instead of an index pointing at missing files.
+    let settings = SettingsFile {
+        version: SETTINGS_FILE_VERSION,
+        active_profile_id: data.active_profile_id.clone(),
+        profile_order: data.profiles.iter().map(|p| p.id.clone()).collect(),
+        language: data.language.clone(),
+        close_to_tray: data.close_to_tray,
+        start_with_windows: data.start_with_windows,
+        tray_notice_shown: data.tray_notice_shown,
+    };
+    write_json_atomic(&settings_file(root), &settings)?;
+
+    // Remove files of deleted profiles and, when reconciling, old file names
+    // of profiles that were successfully written under the new name.
+    let valid: HashSet<&str> = data.profiles.iter().map(|p| p.id.as_str()).collect();
+    for (path, id) in scan_existing_profile_files(root) {
+        if !valid.contains(id.as_str()) {
+            remove_with_retry(&path).map_err(|e| {
+                storage_error("storageRemoveProfile", format!("{e} ({}).", path.display()))
+            })?;
+            continue;
+        }
+        if !reconcile_names {
+            continue;
+        }
+        let Some(target) = targets.get(&id) else {
+            continue;
+        };
+        if path != *target
+            && !same_path_ignoring_case(&path, target)
+            && target.exists()
+            && file_has_id(target, &id)
+            && remove_with_retry(&path).is_err()
+        {
+            let name = data
+                .profiles
+                .iter()
+                .find(|profile| profile.id == id)
+                .map(|profile| profile.name.clone())
+                .unwrap_or(id);
+            warnings.push(StartupWarning::with_name("profileFileRenameFailed", name));
+        }
+    }
+    Ok(warnings)
 }
 
 pub fn load() -> (AppData, Vec<StartupWarning>) {
@@ -317,21 +917,23 @@ fn load_from(root: &Path) -> (AppData, Vec<StartupWarning>) {
     if settings_file(root).exists() {
         match load_new_format(root, &mut warnings) {
             Ok(data) => {
+                migrate_legacy_profile_names(root, &data, &mut warnings);
                 // Persist the cleaned index when a profile was isolated, so a
-                // missing/corrupt file is not reported on every startup. A
-                // transient read error is not persisted; it may recover.
+                // missing/corrupt file is not reported on every startup. This
+                // write never renames profile files.
                 let should_persist = warnings
                     .iter()
                     .any(|w| w.code == "corruptedProfile" || w.code == "missingProfile");
                 if should_persist {
-                    let _ = save_to(root, &data);
+                    let _ = save_to(root, &data, false);
                 }
                 return (data, warnings);
             }
             Err(_) => {
                 warnings.push(StartupWarning::new("settingsCorrupted"));
                 let data = rebuild_from_profiles(root, &mut warnings);
-                let _ = save_to(root, &data);
+                migrate_legacy_profile_names(root, &data, &mut warnings);
+                let _ = save_to(root, &data, false);
                 return (data, warnings);
             }
         }
@@ -341,8 +943,6 @@ fn load_from(root: &Path) -> (AppData, Vec<StartupWarning>) {
         match migrate_legacy(root, &mut warnings) {
             Ok(data) => return (data, warnings),
             Err(_) => {
-                // Migration could not be validated. Keep working from the
-                // legacy data in memory and leave the old file untouched.
                 if let Ok(raw) = fs::read_to_string(legacy_data_file(root)) {
                     if let Ok(mut data) = serde_json::from_str::<AppData>(&raw) {
                         data.normalize();
@@ -354,82 +954,27 @@ fn load_from(root: &Path) -> (AppData, Vec<StartupWarning>) {
     }
 
     let data = AppData::default();
-    let _ = save_to(root, &data);
+    let _ = save_to(root, &data, false);
     (data, warnings)
 }
 
-pub fn save(data: &AppData) -> Result<(), String> {
-    save_to(&data_dir(), data)
+pub fn save_with_warnings(data: &AppData) -> Result<Vec<StartupWarning>, String> {
+    save_to(&data_dir(), data, true)
 }
 
-fn save_to(root: &Path, data: &AppData) -> Result<(), String> {
-    fs::create_dir_all(profiles_dir(root)).map_err(|e| storage_error("storageProfilesDir", e))?;
-
-    for profile in &data.profiles {
-        if !is_valid_profile_id(&profile.id) {
-            return Err(storage_error("storageInvalidProfile", &profile.id));
-        }
-        let profile_macros: Vec<_> = data
-            .macros
-            .iter()
-            .filter(|m| m.profile_id == profile.id)
-            .cloned()
-            .collect();
-        let file = ProfileFile {
-            version: PROFILE_FILE_VERSION,
-            profile: profile.clone(),
-            macro_order: profile_macros.iter().map(|m| m.id.clone()).collect(),
-            macros: profile_macros,
-            bindings: data
-                .bindings
-                .iter()
-                .filter(|b| b.profile_id == profile.id)
-                .cloned()
-                .collect(),
-        };
-        write_json_atomic(&profile_file(root, &profile.id), &file)?;
-    }
-
-    // The index is written after the profile files: a crash in between leaves
-    // orphan profile files (ignored) instead of an index pointing at missing
-    // files.
-    let settings = SettingsFile {
-        version: SETTINGS_FILE_VERSION,
-        active_profile_id: data.active_profile_id.clone(),
-        profile_order: data.profiles.iter().map(|p| p.id.clone()).collect(),
-        language: data.language.clone(),
-        close_to_tray: data.close_to_tray,
-        start_with_windows: data.start_with_windows,
-        tray_notice_shown: data.tray_notice_shown,
-    };
-    write_json_atomic(&settings_file(root), &settings)?;
-
-    // Remove files of profiles that were deleted. `.bak` files are kept.
-    let valid: HashSet<&str> = data.profiles.iter().map(|p| p.id.as_str()).collect();
-    if let Ok(entries) = fs::read_dir(profiles_dir(root)) {
-        for entry in entries.flatten() {
-            let path = entry.path();
-            if path.extension().and_then(|e| e.to_str()) != Some("json") {
-                continue;
-            }
-            let Some(stem) = path.file_stem().and_then(|s| s.to_str()) else {
-                continue;
-            };
-            if !valid.contains(stem) {
-                fs::remove_file(&path).map_err(|e| storage_error("storageRemoveProfile", e))?;
-            }
-        }
-    }
-    Ok(())
+/// Used when startup changes a setting; it must not rename files just because
+/// the application was opened.
+pub fn save_without_renaming(data: &AppData) -> Result<(), String> {
+    save_to(&data_dir(), data, false).map(|_| ())
 }
 
-/// Reads back the persisted files and tells whether a profile file still
-/// exists. Used to confirm that a deletion really reached the disk.
 pub fn profile_exists_on_disk(profile_id: &str) -> Result<bool, String> {
     if !is_valid_profile_id(profile_id) {
         return Ok(false);
     }
-    Ok(profile_file(&data_dir(), profile_id).exists())
+    Ok(scan_existing_profile_files(&data_dir())
+        .iter()
+        .any(|(_, id)| id == profile_id))
 }
 
 #[cfg(test)]
@@ -477,15 +1022,36 @@ mod tests {
         data
     }
 
+    fn profile_path(root: &Path, id: &str) -> PathBuf {
+        scan_existing_profile_files(root)
+            .into_iter()
+            .find(|(_, file_id)| file_id == id)
+            .map(|(path, _)| path)
+            .unwrap_or_else(|| panic!("perfil {id} não encontrado no disco"))
+    }
+
+    fn disk_file_names(root: &Path) -> Vec<String> {
+        let Ok(entries) = fs::read_dir(profiles_dir(root)) else {
+            return Vec::new();
+        };
+        let mut names: Vec<String> = entries
+            .flatten()
+            .filter(|entry| entry.path().extension().and_then(|e| e.to_str()) == Some("json"))
+            .filter_map(|entry| entry.file_name().to_str().map(str::to_string))
+            .collect();
+        names.sort();
+        names
+    }
+
     #[test]
     fn writes_one_file_per_profile_plus_index() {
         let root = temp_root();
         let data = data_with_two_profiles();
-        save_to(&root, &data).unwrap();
+        save_to(&root, &data, true).unwrap();
 
         assert!(settings_file(&root).exists());
-        assert!(profile_file(&root, "default").exists());
-        assert!(profile_file(&root, "p1").exists());
+        assert!(profiles_dir(&root).join("default.json").exists());
+        assert!(profiles_dir(&root).join("Game.json").exists());
         assert!(!legacy_data_file(&root).exists());
 
         let index: SettingsFile =
@@ -494,8 +1060,9 @@ mod tests {
         assert_eq!(index.profile_order, vec!["default", "p1"]);
 
         let p1: ProfileFile =
-            serde_json::from_str(&fs::read_to_string(profile_file(&root, "p1")).unwrap()).unwrap();
+            serde_json::from_str(&fs::read_to_string(profile_path(&root, "p1")).unwrap()).unwrap();
         assert_eq!(p1.version, PROFILE_FILE_VERSION);
+        assert_eq!(p1.profile.id, "p1");
         assert_eq!(p1.profile.name, "Game");
         assert_eq!(p1.macro_order, vec!["m1"]);
         assert_eq!(p1.macros.len(), 1);
@@ -507,7 +1074,7 @@ mod tests {
     #[test]
     fn loads_split_files_without_mixing_profiles() {
         let root = temp_root();
-        save_to(&root, &data_with_two_profiles()).unwrap();
+        save_to(&root, &data_with_two_profiles(), true).unwrap();
         let (loaded, warnings) = load_from(&root);
         assert!(warnings.is_empty());
         assert_eq!(loaded.profiles.len(), 2);
@@ -530,9 +1097,9 @@ mod tests {
                 actions: Vec::new(),
             });
         }
-        save_to(&root, &data).unwrap();
+        save_to(&root, &data, true).unwrap();
 
-        let path = profile_file(&root, DEFAULT_PROFILE_ID);
+        let path = profile_path(&root, DEFAULT_PROFILE_ID);
         let mut file: ProfileFile =
             serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
         file.macro_order = vec!["c".into(), "a".into(), "missing".into()];
@@ -548,11 +1115,9 @@ mod tests {
     #[test]
     fn loads_version_3_profile_without_screenshot_action() {
         let root = temp_root();
-        save_to(&root, &data_with_two_profiles()).unwrap();
+        save_to(&root, &data_with_two_profiles(), true).unwrap();
 
-        // Rewrites the profile with the previous format version and without
-        // macroOrder, as an older Macrit installation would have saved it.
-        let path = profile_file(&root, "p1");
+        let path = profile_path(&root, "p1");
         let mut file: ProfileFile =
             serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
         file.version = 3;
@@ -569,16 +1134,16 @@ mod tests {
     #[test]
     fn corrupt_profile_is_isolated_and_backed_up() {
         let root = temp_root();
-        save_to(&root, &data_with_two_profiles()).unwrap();
-        fs::write(profile_file(&root, "p1"), "{ not valid json").unwrap();
+        save_to(&root, &data_with_two_profiles(), true).unwrap();
+        let path = profile_path(&root, "p1");
+        fs::write(&path, "{ not valid json").unwrap();
 
         let (loaded, warnings) = load_from(&root);
         assert!(warnings
             .iter()
-            .any(|w| w.code == "corruptedProfile" && w.name.as_deref() == Some("p1")));
-        assert!(!profile_file(&root, "p1").exists());
-        assert!(profile_file(&root, "p1").with_extension("bak").exists());
-        // Default profile and the index keep working.
+            .any(|w| w.code == "corruptedProfile" && w.name.as_deref() == Some("Game")));
+        assert!(!path.exists());
+        assert!(path.with_extension("bak").exists());
         assert!(loaded.profiles.iter().any(|p| p.id == DEFAULT_PROFILE_ID));
         fs::remove_dir_all(root).unwrap();
     }
@@ -587,12 +1152,13 @@ mod tests {
     fn deleting_a_profile_removes_only_its_file() {
         let root = temp_root();
         let mut data = data_with_two_profiles();
-        save_to(&root, &data).unwrap();
+        save_to(&root, &data, true).unwrap();
+        let old_path = profile_path(&root, "p1");
         data.delete_profile("p1").unwrap();
-        save_to(&root, &data).unwrap();
+        save_to(&root, &data, true).unwrap();
 
-        assert!(!profile_file(&root, "p1").exists());
-        assert!(profile_file(&root, "default").exists());
+        assert!(!old_path.exists());
+        assert!(profiles_dir(&root).join("default.json").exists());
         let index: SettingsFile =
             serde_json::from_str(&fs::read_to_string(settings_file(&root)).unwrap()).unwrap();
         assert_eq!(index.profile_order, vec!["default"]);
@@ -613,7 +1179,7 @@ mod tests {
         let (loaded, warnings) = load_from(&root);
         assert!(warnings.iter().any(|w| w.code == "legacyMigrated"));
         assert!(!legacy_data_file(&root).exists());
-        assert!(profile_file(&root, "p1").exists());
+        assert_eq!(profile_path(&root, "p1").file_stem().unwrap(), "Game");
         assert!(settings_file(&root).exists());
         let backups: Vec<_> = fs::read_dir(backups_dir(&root))
             .unwrap()
@@ -628,7 +1194,7 @@ mod tests {
     #[test]
     fn rebuilds_from_profile_files_when_index_is_corrupted() {
         let root = temp_root();
-        save_to(&root, &data_with_two_profiles()).unwrap();
+        save_to(&root, &data_with_two_profiles(), true).unwrap();
         fs::write(settings_file(&root), "{ broken").unwrap();
 
         let (loaded, warnings) = load_from(&root);
@@ -637,4 +1203,256 @@ mod tests {
         assert_eq!(loaded.macros.len(), 1);
         fs::remove_dir_all(root).unwrap();
     }
+
+    #[test]
+    fn sanitizes_forbidden_characters_and_edges() {
+        assert_eq!(sanitize_profile_file_stem("Jogo: FPS?"), "Jogo FPS");
+        assert_eq!(
+            sanitize_profile_file_stem(r#"a\b/c:d*e?f"g<h>i|j"#),
+            "a b c d e f g h i j"
+        );
+        assert_eq!(sanitize_profile_file_stem("  .Nome.  "), "Nome");
+        assert_eq!(sanitize_profile_file_stem(""), "Perfil");
+        assert_eq!(sanitize_profile_file_stem(":::"), "Perfil");
+        assert_eq!(sanitize_profile_file_stem(".."), "Perfil");
+        assert_eq!(sanitize_profile_file_stem("Coração"), "Coração");
+    }
+
+    #[test]
+    fn avoids_windows_reserved_names() {
+        assert_eq!(sanitize_profile_file_stem("CON"), "CON_file");
+        assert_eq!(sanitize_profile_file_stem("con.txt"), "con_file.txt");
+        assert_eq!(sanitize_profile_file_stem("LPT9"), "LPT9_file");
+        assert_eq!(sanitize_profile_file_stem("COM1"), "COM1_file");
+        assert!(!is_windows_reserved("COM0"));
+    }
+
+    #[test]
+    fn limits_file_stem_length() {
+        let long = "a".repeat(150);
+        let stem = sanitize_profile_file_stem(&long);
+        assert_eq!(stem.chars().count(), MAX_FILE_STEM_CHARS);
+    }
+
+    #[test]
+    fn resolves_conflicts_ignoring_case() {
+        let root = temp_root();
+        let mut data = AppData::default();
+        data.profiles.push(profile("a", "Jogos"));
+        data.profiles.push(profile("b", "jogos"));
+        save_to(&root, &data, true).unwrap();
+
+        let names = disk_file_names(&root);
+        assert!(names.contains(&"Jogos.json".to_string()));
+        assert!(names.contains(&"jogos (2).json".to_string()));
+        assert_eq!(profile_path(&root, "a").file_stem().unwrap(), "Jogos");
+        assert_eq!(profile_path(&root, "b").file_stem().unwrap(), "jogos (2)");
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn renames_file_without_conflict() {
+        let root = temp_root();
+        let mut data = data_with_two_profiles();
+        save_to(&root, &data, true).unwrap();
+        let old_path = profile_path(&root, "p1");
+        data.profiles
+            .iter_mut()
+            .find(|p| p.id == "p1")
+            .unwrap()
+            .name = "Novo".into();
+        save_to(&root, &data, true).unwrap();
+
+        assert!(!old_path.exists());
+        assert_eq!(profile_path(&root, "p1").file_stem().unwrap(), "Novo");
+        let (loaded, _) = load_from(&root);
+        assert!(loaded.profiles.iter().any(|p| p.id == "p1" && p.name == "Novo"));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn renames_file_with_conflict() {
+        let root = temp_root();
+        let mut data = data_with_two_profiles();
+        data.profiles.push(profile("p2", "Other"));
+        save_to(&root, &data, true).unwrap();
+
+        data.profiles
+            .iter_mut()
+            .find(|p| p.id == "p2")
+            .unwrap()
+            .name = "Game".into();
+        save_to(&root, &data, true).unwrap();
+
+        let names = disk_file_names(&root);
+        assert!(names.contains(&"Game.json".to_string()));
+        assert!(names.contains(&"Game (2).json".to_string()));
+        assert_eq!(profile_path(&root, "p1").file_stem().unwrap(), "Game");
+        assert_eq!(profile_path(&root, "p2").file_stem().unwrap(), "Game (2)");
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn renames_file_when_only_case_changes() {
+        let root = temp_root();
+        let mut data = AppData::default();
+        data.profiles.push(profile("p1", "jogos"));
+        save_to(&root, &data, true).unwrap();
+        assert!(disk_file_names(&root).contains(&"jogos.json".to_string()));
+
+        data.profiles
+            .iter_mut()
+            .find(|p| p.id == "p1")
+            .unwrap()
+            .name = "Jogos".into();
+        save_to(&root, &data, true).unwrap();
+
+        let names = disk_file_names(&root);
+        assert!(names.contains(&"Jogos.json".to_string()));
+        assert!(!names.contains(&"jogos.json".to_string()));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn loads_profile_renamed_by_hand_and_only_fixes_it_on_save() {
+        let root = temp_root();
+        let data = data_with_two_profiles();
+        save_to(&root, &data, true).unwrap();
+        let old_path = profile_path(&root, "p1");
+        let manual = profiles_dir(&root).join("manual.json");
+        fs::rename(&old_path, &manual).unwrap();
+
+        let (loaded, warnings) = load_from(&root);
+        assert!(warnings.is_empty());
+        assert!(manual.exists());
+        assert!(!old_path.exists());
+        assert!(loaded.profiles.iter().any(|p| p.id == "p1"));
+
+        save_to(&root, &loaded, true).unwrap();
+        assert!(!manual.exists());
+        assert_eq!(profile_path(&root, "p1").file_stem().unwrap(), "Game");
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn keeps_newest_file_when_ids_are_duplicated() {
+        let root = temp_root();
+        save_to(&root, &data_with_two_profiles(), true).unwrap();
+        let original = profile_path(&root, "p1");
+        let copy = profiles_dir(&root).join("copy.json");
+        fs::copy(&original, &copy).unwrap();
+        std::thread::sleep(Duration::from_millis(30));
+        let contents = fs::read(&original).unwrap();
+        fs::write(&copy, contents).unwrap();
+
+        let (loaded, warnings) = load_from(&root);
+        assert!(warnings.iter().any(|w| w.code == "duplicateProfile"));
+        assert!(!original.exists());
+        assert!(copy.exists());
+        assert!(loaded.profiles.iter().any(|p| p.id == "p1"));
+        let backups: Vec<_> = fs::read_dir(backups_dir(&root))
+            .unwrap()
+            .flatten()
+            .filter(|entry| {
+                entry
+                    .file_name()
+                    .to_str()
+                    .map(|name| name.contains("Game.json"))
+                    .unwrap_or(false)
+            })
+            .collect();
+        assert_eq!(backups.len(), 1);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn failed_rename_keeps_old_file_with_new_content() {
+        let root = temp_root();
+        let dir = profiles_dir(&root);
+        fs::create_dir_all(&dir).unwrap();
+        let old_path = dir.join("Game.json");
+        let target = dir.join("Novo.json");
+        fs::write(&old_path, "old").unwrap();
+        fs::create_dir(&target).unwrap();
+
+        let outcome = write_profile_safely(&target, "new content", Some(&old_path)).unwrap();
+        assert_eq!(outcome, ProfileWrite::KeptOldName);
+        assert_eq!(fs::read_to_string(&old_path).unwrap(), "new content");
+        assert!(target.is_dir());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn migrates_legacy_id_file_names_with_backup_and_is_idempotent() {
+        let root = temp_root();
+        let mut data = data_with_two_profiles();
+        data.profiles
+            .iter_mut()
+            .find(|p| p.id == "p1")
+            .unwrap()
+            .name = "Jogo: FPS?".into();
+
+        fs::create_dir_all(profiles_dir(&root)).unwrap();
+        let default_file = build_profile_file(&data, &data.profiles[0]);
+        fs::write(
+            profiles_dir(&root).join("default.json"),
+            serde_json::to_string_pretty(&default_file).unwrap(),
+        )
+        .unwrap();
+        let p1_file = build_profile_file(&data, &data.profiles[1]);
+        fs::write(
+            profiles_dir(&root).join("p1.json"),
+            serde_json::to_string_pretty(&p1_file).unwrap(),
+        )
+        .unwrap();
+        let mut settings = SettingsFile::default();
+        settings.profile_order = vec!["default".into(), "p1".into()];
+        fs::write(
+            settings_file(&root),
+            serde_json::to_string_pretty(&settings).unwrap(),
+        )
+        .unwrap();
+
+        let (loaded, warnings) = load_from(&root);
+        assert!(warnings.iter().any(|w| w.code == "profileNamesMigrated"));
+        assert!(profiles_dir(&root).join("Jogo FPS.json").exists());
+        assert!(!profiles_dir(&root).join("p1.json").exists());
+        assert!(loaded
+            .profiles
+            .iter()
+            .any(|p| p.id == "p1" && p.name == "Jogo: FPS?"));
+
+        let backups: Vec<PathBuf> = fs::read_dir(backups_dir(&root))
+            .unwrap()
+            .flatten()
+            .map(|entry| entry.path())
+            .filter(|path| {
+                path.file_name()
+                    .and_then(|name| name.to_str())
+                    .map(|name| name.starts_with("profiles-"))
+                    .unwrap_or(false)
+            })
+            .collect();
+        assert_eq!(backups.len(), 1);
+        assert!(backups[0].join("p1.json").exists());
+
+        let (_, warnings_again) = load_from(&root);
+        assert!(!warnings_again
+            .iter()
+            .any(|w| w.code == "profileNamesMigrated"));
+        let backups_again: Vec<_> = fs::read_dir(backups_dir(&root))
+            .unwrap()
+            .flatten()
+            .filter(|entry| {
+                entry
+                    .file_name()
+                    .to_str()
+                    .map(|name| name.starts_with("profiles-"))
+                    .unwrap_or(false)
+            })
+            .collect();
+        assert_eq!(backups_again.len(), 1);
+        fs::remove_dir_all(root).unwrap();
+    }
+
 }

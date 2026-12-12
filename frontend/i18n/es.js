@@ -245,6 +245,10 @@ window.MacritI18n.es = {
   "warning.settingsCorrupted": "El índice de perfiles estaba dañado; los perfiles se recargaron desde los archivos.",
   "warning.legacyMigrated": "Tus datos antiguos fueron migrados. Se mantuvo una copia de seguridad en la carpeta de copias.",
   "warning.legacyMigrationFailed": "No se pudo validar la migración de los datos antiguos. Los datos antiguos se conservaron.",
+  "warning.duplicateProfile": "Había dos archivos para el perfil \"{name}\". Se mantuvo el más reciente y el otro se movió a la carpeta de copias de seguridad.",
+  "warning.profileNamesMigrated": "Los archivos de los perfiles antiguos se renombraron para usar el nombre de cada perfil. Se mantuvo una copia de seguridad en la carpeta de copias.",
+  "warning.profileNameMigrationFailed": "No se pudieron migrar los nombres de los archivos de los perfiles. Se conservaron los archivos antiguos.",
+  "warning.profileFileRenameFailed": "No se pudo renombrar el archivo del perfil \"{name}\" ahora. El perfil se guardó con el nombre de archivo anterior y se ajustará en la próxima grabación.",
 
   "editor.brand": "Editor de macro",
   "editor.back": "Volver al dispositivo",

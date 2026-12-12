@@ -245,6 +245,10 @@ window.MacritI18n["pt-BR"] = {
   "warning.settingsCorrupted": "O índice de perfis estava corrompido; os perfis foram recarregados a partir dos arquivos.",
   "warning.legacyMigrated": "Seus dados antigos foram migrados. Uma cópia de segurança foi mantida na pasta de backups.",
   "warning.legacyMigrationFailed": "A migração dos dados antigos não pôde ser validada. Os dados antigos foram preservados.",
+  "warning.duplicateProfile": "Havia dois arquivos para o perfil \"{name}\". O mais recente foi mantido e o outro foi movido para a pasta de backups.",
+  "warning.profileNamesMigrated": "Os arquivos dos perfis antigos foram renomeados para usar o nome de cada perfil. Uma cópia de segurança foi mantida na pasta de backups.",
+  "warning.profileNameMigrationFailed": "Não foi possível migrar os nomes dos arquivos dos perfis. Os arquivos antigos foram preservados.",
+  "warning.profileFileRenameFailed": "Não foi possível renomear o arquivo do perfil \"{name}\" agora. O perfil foi salvo com o nome antigo do arquivo e será ajustado na próxima gravação.",
 
   "editor.brand": "Editor de macro",
   "editor.back": "Voltar ao dispositivo",

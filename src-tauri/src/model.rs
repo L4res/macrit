@@ -14,8 +14,9 @@ pub const PROFILE_FILE_VERSION: u32 = 4;
 pub const DEFAULT_KEYBOARD_SIZE: &str = "100";
 pub const DEFAULT_KEYBOARD_LAYOUT: &str = "abnt2";
 
-/// A profile ID becomes part of a file name, so only characters that are safe
-/// on every supported filesystem are accepted.
+/// The profile ID is stored inside the JSON and referenced by the index. It
+/// no longer names the file, but it is still kept in a conservative format so
+/// old files and hand-edited data remain unambiguous.
 pub fn is_valid_profile_id(id: &str) -> bool {
     !id.is_empty()
         && id.len() <= 64
@@ -214,8 +215,9 @@ impl Default for SettingsFile {
     }
 }
 
-/// One file per profile, named by the profile ID. Macros and bindings are
-/// flattened with the profile fields for readability.
+/// One file per profile, normally named after the display name. The `id` inside
+/// the file identifies the profile; the file name is only a friendly label.
+/// Macros and bindings are flattened with the profile fields for readability.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProfileFile {
@@ -313,9 +315,10 @@ impl AppData {
         }
         self.language = normalize_language(&self.language);
 
-        // IDs become file names, so remap anything unsafe (for example data
-        // created by an older build or edited by hand) while keeping macros
-        // and bindings attached to the same profile.
+        // IDs are referenced by the index and by profile files, so remap
+        // anything unsafe (for example data created by an older build or
+        // edited by hand) while keeping macros and bindings attached to the
+        // same profile.
         let mut remapped: std::collections::HashMap<String, String> =
             std::collections::HashMap::new();
         for profile in &mut self.profiles {
@@ -338,7 +341,7 @@ impl AppData {
             }
         }
 
-        // Duplicate IDs could make two profiles fight over the same file.
+        // Duplicate IDs would make two profiles indistinguishable in the index.
         let mut seen_ids = HashSet::new();
         self.profiles.retain(|p| seen_ids.insert(p.id.clone()));
 

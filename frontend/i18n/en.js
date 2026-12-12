@@ -245,6 +245,10 @@ window.MacritI18n.en = {
   "warning.settingsCorrupted": "The profile index was corrupted; profiles were reloaded from their files.",
   "warning.legacyMigrated": "Your old data was migrated. A backup was kept in the backups folder.",
   "warning.legacyMigrationFailed": "The migration of old data could not be validated. The old data was preserved.",
+  "warning.duplicateProfile": "There were two files for profile \"{name}\". The most recent was kept and the other was moved to the backups folder.",
+  "warning.profileNamesMigrated": "Old profile files were renamed to use each profile's name. A backup was kept in the backups folder.",
+  "warning.profileNameMigrationFailed": "The profile file names could not be migrated. The old files were preserved.",
+  "warning.profileFileRenameFailed": "The profile file for \"{name}\" could not be renamed now. The profile was saved with the previous file name and will be adjusted on the next save.",
 
   "editor.brand": "Macro editor",
   "editor.back": "Back to device",

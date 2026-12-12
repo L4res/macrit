@@ -20,6 +20,9 @@
 - Corrigido: o X voltou a funcionar depois de abrir o Macrit pelo atalho enquanto ele estava na bandeja; a opção de ir para a bandeja agora vale para qualquer forma de abrir a janela.
 - Novo: com "Abrir junto com o Windows" e "Ir para a bandeja ao clicar em fechar" ligados, o Macrit inicia direto na bandeja, sem mostrar a janela e com as macros ativas.
 - Novo: ação de sistema "Captura de tela" nas macros, equivalente a Win + Shift + S.
+- Melhoria: o arquivo de cada perfil agora usa o nome do perfil; renomear o perfil também renomeia o arquivo com segurança.
+- Melhoria: os arquivos dos perfis antigos são renomeados na primeira abertura, com uma cópia de segurança em backups.
+- Novo: aviso quando o arquivo do perfil não puder ser renomeado; os dados são preservados e o ajuste é tentado na próxima gravação.
 
 ### es
 - Corregido: durante la grabación, las combinaciones con Win, como Win + Shift + S, se graban sin ejecutar la acción de Windows.
@@ -39,6 +42,9 @@
 - Corregido: la X volvió a funcionar después de abrir Macrit desde el acceso directo mientras estaba en la bandeja; la opción de ir a la bandeja ahora se respeta al abrir la ventana de cualquier forma.
 - Nuevo: con "Abrir junto con Windows" y "Ir a la bandeja al cerrar" activados, Macrit inicia directamente en la bandeja, sin mostrar la ventana y con las macros activas.
 - Nuevo: acción de sistema "Captura de pantalla" en las macros, equivalente a Win + Shift + S.
+- Mejora: el archivo de cada perfil ahora usa el nombre del perfil; renombrar el perfil también renombra el archivo de forma segura.
+- Mejora: los archivos de los perfiles antiguos se renombran en la primera apertura, con una copia de seguridad en la carpeta de copias.
+- Nuevo: aviso cuando no se pueda renombrar el archivo del perfil; los datos se conservan y el ajuste se intenta en la próxima grabación.
 
 ### en
 - Fixed: while recording, Win combinations such as Win + Shift + S are recorded without running the Windows action.
@@ -58,3 +64,6 @@
 - Fixed: the X button works again after opening Macrit from the shortcut while it was in the tray; the close-to-tray option now applies however the window is opened.
 - New: with both "Start with Windows" and "Go to tray when closing" enabled, Macrit starts directly in the tray, without showing the window and with macros active.
 - New: "Screenshot" system action in macros, equivalent to Win + Shift + S.
+- Improved: each profile file now uses the profile name; renaming the profile also safely renames the file.
+- Improved: old profile files are renamed on the first launch, with a backup copy in the backups folder.
+- New: warning when the profile file cannot be renamed; data is preserved and the adjustment is retried on the next save.

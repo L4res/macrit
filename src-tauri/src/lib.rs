@@ -50,8 +50,12 @@ fn snapshot(state: &AppState) -> PublicState {
     }
 }
 
-fn save_locked(data: &AppData) -> Result<(), String> {
-    store::save(data)
+fn save_locked(state: &AppState, data: &AppData) -> Result<(), String> {
+    let warnings = store::save_with_warnings(data)?;
+    if !warnings.is_empty() {
+        state.warnings.lock().unwrap().extend(warnings);
+    }
+    Ok(())
 }
 
 #[tauri::command]
@@ -98,7 +102,7 @@ fn create_profile(
     };
     data.profiles.push(profile.clone());
     data.active_profile_id = profile.id.clone();
-    save_locked(&data)?;
+    save_locked(&state, &data)?;
     state.engine.stop_all();
     Ok(profile)
 }
@@ -118,7 +122,7 @@ fn update_profile_keyboard(
     };
     profile.keyboard_size = keyboard_size;
     profile.keyboard_layout = keyboard_layout;
-    save_locked(&data)?;
+    save_locked(&state, &data)?;
     drop(data);
     Ok(snapshot(&state))
 }
@@ -140,11 +144,11 @@ fn rename_profile(
     let Some(profile) = data.profiles.iter_mut().find(|p| p.id == profile_id) else {
         return Err("Perfil não encontrado.".into());
     };
-    // Renaming only touches the display name inside the profile file; the ID
-    // and the file name stay the same.
+    // Renaming updates the display name inside the profile file and makes the
+    // next save move the file to the new name. The internal ID never changes.
     profile.name = name;
     let updated = profile.clone();
-    save_locked(&data)?;
+    save_locked(&state, &data)?;
     Ok(updated)
 }
 
@@ -158,7 +162,7 @@ fn select_profile(
         return Err("Perfil não encontrado.".into());
     }
     data.active_profile_id = profile_id;
-    save_locked(&data)?;
+    save_locked(&state, &data)?;
     drop(data);
     state.engine.stop_all();
     Ok(snapshot(&state))
@@ -175,11 +179,11 @@ fn delete_profile(
     let mut data = state.data.lock().unwrap();
     let mut next = data.clone();
     next.delete_profile(&profile_id)?;
-    save_locked(&next)?;
+    save_locked(&state, &next)?;
     // Each profile has its own file; read it back to confirm the profile file
     // is really gone from disk before accepting the deletion in memory.
     if store::profile_exists_on_disk(&profile_id).unwrap_or(true) {
-        let _ = save_locked(&data);
+        let _ = save_locked(&state, &data);
         return Err("Não foi possível confirmar a remoção do perfil.".into());
     }
     *data = next;
@@ -210,7 +214,7 @@ fn create_macro(
         actions,
     };
     data.macros.push(mac.clone());
-    save_locked(&data)?;
+    save_locked(&state, &data)?;
     Ok(mac)
 }
 
@@ -237,7 +241,7 @@ fn update_macro(
     mac.macro_type = macro_type;
     mac.actions = actions;
     let updated = mac.clone();
-    save_locked(&data)?;
+    save_locked(&state, &data)?;
     drop(data);
     state.engine.stop_all();
     Ok(updated)
@@ -249,7 +253,7 @@ fn delete_macro(state: tauri::State<'_, AppState>, id: String) -> Result<(), Str
     data.macros.retain(|m| m.id != id);
     data.bindings
         .retain(|b| b.macro_id.as_deref() != Some(id.as_str()));
-    save_locked(&data)?;
+    save_locked(&state, &data)?;
     drop(data);
     state.engine.stop_all();
     Ok(())
@@ -317,7 +321,7 @@ fn reorder_macros(
             }
         })
         .collect();
-    save_locked(&data)?;
+    save_locked(&state, &data)?;
     Ok(())
 }
 
@@ -350,7 +354,7 @@ fn set_binding(
             && b.macro_id.as_deref() == Some(macro_id.as_str()))
     });
     upsert_binding(&mut data, device, button_id, Some(macro_id), false);
-    save_locked(&data)?;
+    save_locked(&state, &data)?;
     drop(data);
     state.engine.stop_all();
     Ok(())
@@ -367,7 +371,7 @@ fn reset_binding(
     data.bindings.retain(|b| {
         !(b.profile_id == profile_id && b.device == device && b.button_id == button_id)
     });
-    save_locked(&data)?;
+    save_locked(&state, &data)?;
     drop(data);
     state.engine.stop_all();
     Ok(())
@@ -384,7 +388,7 @@ fn disable_binding(
     }
     let mut data = state.data.lock().unwrap();
     upsert_binding(&mut data, device, button_id, None, true);
-    save_locked(&data)?;
+    save_locked(&state, &data)?;
     drop(data);
     state.engine.stop_all();
     Ok(())
@@ -467,7 +471,7 @@ fn set_settings(
     let mut data = state.data.lock().unwrap();
     data.close_to_tray = close_to_tray;
     data.start_with_windows = autostart::is_enabled();
-    save_locked(&data)?;
+    save_locked(&state, &data)?;
     drop(data);
     Ok(snapshot(&state))
 }
@@ -483,7 +487,7 @@ fn set_ui_language(
         let mut data = state.data.lock().unwrap();
         if data.language != language {
             data.language = language.clone();
-            save_locked(&data)?;
+            save_locked(&state, &data)?;
         }
     }
     tray::refresh_language(&app, &language)
@@ -598,7 +602,7 @@ pub fn run() {
             let startup_enabled = autostart::is_enabled();
             if loaded.start_with_windows != startup_enabled {
                 loaded.start_with_windows = startup_enabled;
-                let _ = store::save(&loaded);
+                let _ = store::save_without_renaming(&loaded);
             }
             // Instalações antigas gravaram o comando sem `--autostart`; a
             // migração também corrige o caminho após atualizações.
@@ -693,7 +697,7 @@ fn maybe_show_tray_notice(app: &tauri::AppHandle, state: &AppState) {
         }
         data.tray_notice_shown = true;
         let language = data.language.clone();
-        let _ = save_locked(&data);
+        let _ = save_locked(&state, &data);
         (true, language)
     };
     if show {

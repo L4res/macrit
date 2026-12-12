@@ -70,9 +70,9 @@ Essas preferÃªncias alteram apenas a exibiÃ§Ã£o e as legendas do teclado visual.
 ## ADR-010 — Um arquivo JSON por perfil
 **Status:** adotada
 
-Os dados deixam de ficar em um único `macrit.json`. `settings.json` guarda apenas o índice (perfil ativo, ordem dos perfis, idioma e opções do sistema) e cada perfil tem seu próprio `profiles/<id>.json`, nomeado por um ID estável. O nome exibido fica dentro do arquivo do perfil, então renomear não move nem renomeia o arquivo.
+Os dados deixam de ficar em um único `macrit.json`. `settings.json` guarda apenas o índice (perfil ativo, ordem dos perfis, idioma e opções do sistema) e cada perfil tem seu próprio arquivo em `profiles/`, identificado pelo `id` interno. O nome do arquivo é derivado do nome exibido ao gravar; ao renomear o perfil, o arquivo também é renomeado. O `id` continua estável dentro do JSON e o índice referencia perfis apenas por ID.
 
-As gravações são atômicas e arquivos corrompidos são isolados como `.bak` sem impedir o carregamento dos demais perfis. O formato antigo é migrado automaticamente, com cópia em `backups/` e validação antes de remover o arquivo antigo.
+As gravações são atômicas e arquivos corrompidos são isolados como `.bak` sem impedir o carregamento dos demais perfis. O formato antigo é migrado automaticamente, com cópia em `backups/` e validação antes de remover o arquivo antigo. Na primeira abertura da versão que usa nomes de perfil, toda a pasta `profiles/` é copiada para `backups/` e os antigos `<id>.json` são renomeados, com releitura e comparação antes de remover o original.
 
 **Motivo:** evitar que um perfil corrompido derrube todos os outros, eliminar conflitos entre perfis e permitir evolução independente do formato de cada arquivo.
 
@@ -81,6 +81,15 @@ As gravações são atômicas e arquivos corrompidos são isolados como `.bak` sem im
 
 A ação de sistema `screenshot` (Captura de tela) injeta Win + Shift + S pela mesma rotina de teclas do motor, com a sequência cancelável e as teclas incluídas no controle de teclas presas. Ela é aditiva no formato do perfil, que passa para a versão 4; perfis das versões anteriores continuam abertos normalmente.
 
-Uma versão antiga do Macrit que não conhece `screenshot` considera o arquivo de perfil inválido. Por isso o perfil inteiro, e não apenas a macro, fica indisponível nessa versão: o arquivo é copiado para `profiles/<id>.bak` e removido da pasta ativa, preservando todos os dados. Recuperação: com a versão nova instalada, renomear o `.bak` de volta para `<id>.json` na pasta `profiles` e reabrir o programa.
+Uma versão antiga do Macrit que não conhece `screenshot` considera o arquivo de perfil inválido. Por isso o perfil inteiro, e não apenas a macro, fica indisponível nessa versão: o arquivo é copiado para `profiles/<nome do arquivo>.bak` e removido da pasta ativa, preservando todos os dados. Recuperação: com a versão nova instalada, renomear o `.bak` de volta para qualquer `.json` na pasta `profiles` e reabrir o programa; o `id` interno identifica o perfil.
 
 **Motivo:** registrar a nova ação sem migração destrutiva e deixar explícito o comportamento entre versões.
+
+## ADR-012 - Nome do arquivo derivado do perfil
+**Status:** adotada
+
+O arquivo de cada perfil passa a usar o nome exibido, e não o ID. O perfil continua identificado pelo id interno no JSON e o índice settings.json continua referenciando apenas IDs. O perfil reservado usa sempre default.json. Nomes repetidos são permitidos: o primeiro fica com o nome base e os seguintes recebem  (2),  (3) etc., comparando sem diferenciar maiúsculas.
+
+Ao gravar, o nome é limpo (caracteres proibidos, controles, espaços/pontos nas pontas), cortado em 100 caracteres, protegido contra nomes reservados do Windows e contra caminhos (.., separadores). Nome vazio vira Perfil. O nome exibido nunca é alterado. A abertura não renomeia arquivos, exceto a migração única dos antigos <id>.json; arquivos renomeados à mão continuam válidos pelo id e são ajustados na próxima gravação. O rename é feito com arquivo temporário completo, tentativas curtas e aviso traduzido se falhar, preservando os dados.
+
+**Motivo:** deixar a pasta de perfis legível para o usuário sem perder a identidade estável que mantém macros, vínculos e índice consistentes.
