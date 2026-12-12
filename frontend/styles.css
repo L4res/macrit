@@ -2061,14 +2061,23 @@ body.step-dragging {
     0 0,
     100% 0,
     100% 100%,
-    calc(16.6667% + 3px) 100%,
-    calc(16.6667% + 0.8787px) calc(100% - 0.8787px),
-    16.6667% calc(100% - 3px),
-    16.6667% 47.191%,
+    calc(16.6667% + 1.6667px) 100%,
+    calc(16.6667% - 0.4546px) calc(100% - 0.8787px),
+    calc(16.6667% - 1.3333px) calc(100% - 3px),
+    calc(16.6667% - 1.3333px) 47.191%,
     3px 47.191%,
     0.8787px calc(47.191% - 0.8787px),
     0 calc(47.191% - 3px)
   );
+}
+
+/* O slot à direita do Caps acompanha o box das teclas (padding + borda), por
+   isso o 1,25u tem a mesma unidade do topo do Enter. O espaçador continua
+   invisível e sem eventos. Sem isso a base do Enter invade a tecla ]. */
+.kb-spacer-enter {
+  padding: 2px 3px;
+  border: 1px solid transparent;
+  border-bottom-width: 2px;
 }
 
 /* Só as duas arestas da reentrância do L, desenhadas por dentro do recorte.
@@ -2080,7 +2089,7 @@ body.step-dragging {
   position: absolute;
   left: -1px;
   top: 38px;
-  width: calc(16.6667% + 1.3333px);
+  width: 16.6667%;
   height: 3px;
   box-sizing: border-box;
   border-left: 1px solid;
@@ -2093,7 +2102,7 @@ body.step-dragging {
 .kb-key.enter-key::after {
   content: "";
   position: absolute;
-  left: calc(16.6667% - 0.6667px);
+  left: calc(16.6667% - 2px);
   top: 41px;
   width: 3px;
   height: 47px;

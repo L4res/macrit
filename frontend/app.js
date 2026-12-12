@@ -1946,7 +1946,12 @@
       const keys = row
         .map(([id, units]) => {
           if (!id) {
-            return `<span class="kb-spacer" style="flex-grow:${units}" aria-hidden="true"></span>`;
+            // O slot de 1,25u à direita do Caps precisa do mesmo box de uma tecla
+            // para o Enter em L alinhar a base com o gap padrão. Só o ABNT2 usa
+            // esse spacer; os espaços da fileira F continuam sem padding/borda.
+            const spacerClass =
+              layout === "abnt2" && units === 1.25 ? " kb-spacer-enter" : "";
+            return `<span class="kb-spacer${spacerClass}" style="flex-grow:${units}" aria-hidden="true"></span>`;
           }
           const extraClass = layout === "abnt2" && id === "Enter" ? "enter-key" : "";
           return keyboardKeyMarkup(id, layout, `flex-grow:${units}`, extraClass);
