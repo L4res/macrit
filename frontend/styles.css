@@ -1421,8 +1421,11 @@ button:disabled {
   font-size: 12px;
   font-weight: 600;
   white-space: nowrap;
+  width: max-content;
+  max-width: 60vw;
+  overflow: hidden;
+  text-overflow: ellipsis;
   box-shadow: var(--shadow-drag);
-  transform: translate(-50%, -150%);
 }
 
 body.macro-dragging {

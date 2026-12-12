@@ -1322,6 +1322,71 @@
     bindMacroList();
   }
 
+  const DRAG_GHOST_MARGIN = 8;
+  const DRAG_GHOST_MAX_WIDTH_RATIO = 0.6;
+
+  function positionDragGhost(ghost, clientX, clientY) {
+    const viewportWidth = window.innerWidth;
+    const viewportHeight = window.innerHeight;
+    const margin = DRAG_GHOST_MARGIN;
+    const maxWidth = Math.max(
+      0,
+      Math.min(viewportWidth - margin * 2, viewportWidth * DRAG_GHOST_MAX_WIDTH_RATIO),
+    );
+    ghost.style.maxWidth = `${maxWidth}px`;
+    const rect = ghost.getBoundingClientRect();
+
+    // Padrão: à direita e abaixo do cursor, sem cobrir o ponto em que ele está.
+    let left = clientX + margin;
+    if (left + rect.width > viewportWidth - margin) {
+      left = clientX - rect.width - margin;
+    }
+    let top = clientY + margin;
+    if (top + rect.height > viewportHeight - margin) {
+      top = clientY - rect.height - margin;
+    }
+
+    left = Math.min(
+      Math.max(left, margin),
+      Math.max(margin, viewportWidth - margin - rect.width),
+    );
+    top = Math.min(
+      Math.max(top, margin),
+      Math.max(margin, viewportHeight - margin - rect.height),
+    );
+
+    ghost.style.left = `${left}px`;
+    ghost.style.top = `${top}px`;
+  }
+
+  function createDragGhost(text, clientX, clientY) {
+    const ghost = document.createElement("div");
+    ghost.className = "drag-ghost";
+    ghost.textContent = text;
+    // Mede o elemento fora da área visível para não piscar no canto antes de posicionar.
+    ghost.style.left = "-9999px";
+    ghost.style.top = "-9999px";
+    document.body.appendChild(ghost);
+    positionDragGhost(ghost, clientX, clientY);
+    return ghost;
+  }
+
+  function watchDragAbort(onAbort) {
+    const onKeyDown = (event) => {
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      event.stopPropagation();
+      onAbort();
+    };
+    const onBlur = () => onAbort();
+    document.addEventListener("keydown", onKeyDown, true);
+    window.addEventListener("blur", onBlur);
+    return () => {
+      document.removeEventListener("keydown", onKeyDown, true);
+      window.removeEventListener("blur", onBlur);
+    };
+  }
+
   function beginMacroDrag(event, item) {
     const macroId = item.dataset.macroId;
     const macro = macroById(macroId);
@@ -1332,6 +1397,7 @@
     let dragging = false;
     let ghost = null;
     let hovered = null;
+    let stopWatchingAbort = null;
 
     const clearHover = () => {
       if (hovered) hovered.classList.remove("dragover");
@@ -1342,12 +1408,15 @@
       document.removeEventListener("pointermove", onMove);
       document.removeEventListener("pointerup", onUp);
       document.removeEventListener("pointercancel", onUp);
+      if (stopWatchingAbort) stopWatchingAbort();
+      stopWatchingAbort = null;
       clearHover();
       if (ghost) ghost.remove();
       ghost = null;
       item.classList.remove("dragging");
       document.body.classList.remove("macro-dragging");
       S.dragMacroId = null;
+      dragging = false;
     };
 
     const onMove = (moveEvent) => {
@@ -1359,15 +1428,11 @@
         S.dragMacroId = macroId;
         item.classList.add("dragging");
         document.body.classList.add("macro-dragging");
-        ghost = document.createElement("div");
-        ghost.className = "drag-ghost";
-        ghost.textContent = macro.name;
-        document.body.appendChild(ghost);
+        ghost = createDragGhost(macro.name, moveEvent.clientX, moveEvent.clientY);
       }
       moveEvent.preventDefault();
       if (ghost) {
-        ghost.style.left = `${moveEvent.clientX}px`;
-        ghost.style.top = `${moveEvent.clientY}px`;
+        positionDragGhost(ghost, moveEvent.clientX, moveEvent.clientY);
       }
       const under = document.elementFromPoint(moveEvent.clientX, moveEvent.clientY);
       const target = under ? under.closest("[data-device-key]") : null;
@@ -1399,6 +1464,7 @@
     } catch {
       /* captura opcional */
     }
+    stopWatchingAbort = watchDragAbort(finish);
     document.addEventListener("pointermove", onMove, { passive: false });
     document.addEventListener("pointerup", onUp);
     document.addEventListener("pointercancel", onUp);
@@ -1429,6 +1495,7 @@
     let lastY = event.clientY;
     let scrollDirection = 0;
     let scrollFrame = null;
+    let stopWatchingAbort = null;
 
     const clearDrop = () => {
       if (dropTarget) {
@@ -1494,6 +1561,8 @@
       document.removeEventListener("pointermove", onMove);
       document.removeEventListener("pointerup", onUp);
       document.removeEventListener("pointercancel", onUp);
+      if (stopWatchingAbort) stopWatchingAbort();
+      stopWatchingAbort = null;
       if (scrollFrame !== null) cancelAnimationFrame(scrollFrame);
       scrollFrame = null;
       scrollDirection = 0;
@@ -1503,6 +1572,7 @@
       item.classList.remove("dragging");
       document.body.classList.remove("macro-dragging");
       S.dragMacroId = null;
+      dragging = false;
     };
 
     const onMove = (moveEvent) => {
@@ -1514,17 +1584,17 @@
         S.dragMacroId = null;
         item.classList.add("dragging");
         document.body.classList.add("macro-dragging");
-        ghost = document.createElement("div");
-        ghost.className = "drag-ghost";
-        ghost.textContent = macroById(fromId)?.name || "";
-        document.body.appendChild(ghost);
+        ghost = createDragGhost(
+          macroById(fromId)?.name || "",
+          moveEvent.clientX,
+          moveEvent.clientY,
+        );
       }
       moveEvent.preventDefault();
       lastX = moveEvent.clientX;
       lastY = moveEvent.clientY;
       if (ghost) {
-        ghost.style.left = `${lastX}px`;
-        ghost.style.top = `${lastY}px`;
+        positionDragGhost(ghost, lastX, lastY);
       }
       updateTarget();
       if (sidebar) {
@@ -1565,6 +1635,7 @@
     } catch {
       /* captura opcional */
     }
+    stopWatchingAbort = watchDragAbort(finish);
     document.addEventListener("pointermove", onMove, { passive: false });
     document.addEventListener("pointerup", onUp);
     document.addEventListener("pointercancel", onUp);
@@ -2536,6 +2607,7 @@
     let ghost = null;
     let hovered = null;
     let targetIndex = null;
+    let stopWatchingAbort = null;
 
     const clearHover = () => {
       if (hovered) hovered.classList.remove("dragover");
@@ -2547,11 +2619,14 @@
       document.removeEventListener("pointermove", onMove);
       document.removeEventListener("pointerup", onUp);
       document.removeEventListener("pointercancel", onUp);
+      if (stopWatchingAbort) stopWatchingAbort();
+      stopWatchingAbort = null;
       clearHover();
       if (ghost) ghost.remove();
       ghost = null;
       row.classList.remove("dragging");
       document.body.classList.remove("step-dragging");
+      dragging = false;
     };
 
     const onMove = (moveEvent) => {
@@ -2562,15 +2637,15 @@
         dragging = true;
         row.classList.add("dragging");
         document.body.classList.add("step-dragging");
-        ghost = document.createElement("div");
-        ghost.className = "drag-ghost";
-        ghost.textContent = t("editor.dragStep", { step: from + 1 });
-        document.body.appendChild(ghost);
+        ghost = createDragGhost(
+          t("editor.dragStep", { step: from + 1 }),
+          moveEvent.clientX,
+          moveEvent.clientY,
+        );
       }
       moveEvent.preventDefault();
       if (ghost) {
-        ghost.style.left = `${moveEvent.clientX}px`;
-        ghost.style.top = `${moveEvent.clientY}px`;
+        positionDragGhost(ghost, moveEvent.clientX, moveEvent.clientY);
       }
       const under = document.elementFromPoint(moveEvent.clientX, moveEvent.clientY);
       const target = under ? under.closest(".step") : null;
@@ -2601,6 +2676,7 @@
     } catch {
       /* captura opcional */
     }
+    stopWatchingAbort = watchDragAbort(finish);
     document.addEventListener("pointermove", onMove, { passive: false });
     document.addEventListener("pointerup", onUp);
     document.addEventListener("pointercancel", onUp);

@@ -14,6 +14,7 @@
 - Corrigido: o mapa ABNT2 agora mostra Alt Gr no Alt direito e usa rótulos curtos como Ins e ScrLk sem corte.
 - Corrigido: o Enter do mapa ABNT2 agora aparece como uma única tecla em L, sem a linha divisória no meio.
 - Corrigido: o espaço entre a tecla ] e a base do Enter no mapa ABNT2 agora é igual ao das demais teclas.
+- Corrigido: o nome da macro durante o arrasto não é mais cortado; ele fica dentro da janela, muda de lado perto das bordas e encurta nomes longos com reticências.
 
 ### es
 - Corregido: la tecla Alt ahora se graba y se ejecuta en las macros, incluido Alt izquierdo y Alt derecho.
@@ -27,6 +28,7 @@
 - Corregido: el mapa ABNT2 ahora muestra Alt Gr en el Alt derecho y usa etiquetas cortas como Ins y ScrLk sin recortes.
 - Corregido: el Enter del mapa ABNT2 ahora aparece como una sola tecla en L, sin la línea divisoria en el medio.
 - Corregido: el espacio entre la tecla ] y la base del Enter en el mapa ABNT2 ahora es igual al de las demás teclas.
+- Corregido: el nombre de la macro al arrastrar ya no se recorta; queda dentro de la ventana, cambia de lado cerca de los bordes y acorta los nombres largos con puntos suspensivos.
 
 ### en
 - Fixed: the Alt key is now recorded and executed in macros, including left and right Alt.
@@ -40,3 +42,4 @@
 - Fixed: the ABNT2 map now shows Alt Gr on the right Alt key and uses short labels such as Ins and ScrLk without clipping.
 - Fixed: the ABNT2 Enter now appears as a single L-shaped key, without the divider line in the middle.
 - Fixed: the gap between the ] key and the Enter base on the ABNT2 map now matches the other keys.
+- Fixed: the macro name shown while dragging is no longer clipped; it stays inside the window, flips sides near the edges and shortens long names with an ellipsis.
