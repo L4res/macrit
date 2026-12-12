@@ -11,25 +11,23 @@ use std::time::{Duration, Instant};
 use tauri::Emitter;
 
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
+use windows::Win32::System::Threading::{GetCurrentProcessId, GetCurrentThreadId};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    MapVirtualKeyW, SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE, KEYBDINPUT,
-    KEYBD_EVENT_FLAGS, KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, KEYEVENTF_SCANCODE,
+    GetAsyncKeyState, MapVirtualKeyW, RegisterHotKey, SendInput, INPUT, INPUT_0, INPUT_KEYBOARD,
+    INPUT_MOUSE, KEYBDINPUT, KEYBD_EVENT_FLAGS, KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP,
+    KEYEVENTF_SCANCODE, MAPVK_VK_TO_VSC, MOD_CONTROL, MOD_NOREPEAT, MOD_SHIFT,
     MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP, MOUSEEVENTF_MIDDLEDOWN, MOUSEEVENTF_MIDDLEUP,
     MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP, MOUSEEVENTF_WHEEL, MOUSEEVENTF_XDOWN,
-    MOUSEEVENTF_XUP, MOUSEINPUT, MOUSE_EVENT_FLAGS, MAPVK_VK_TO_VSC, VIRTUAL_KEY,
-    GetAsyncKeyState, RegisterHotKey,
-    MOD_CONTROL, MOD_NOREPEAT, MOD_SHIFT, VK_CONTROL, VK_LCONTROL, VK_LMENU, VK_LSHIFT, VK_LWIN,
-    VK_MENU, VK_RCONTROL, VK_RMENU, VK_RSHIFT, VK_RWIN, VK_SHIFT, VK_SNAPSHOT,
+    MOUSEEVENTF_XUP, MOUSEINPUT, MOUSE_EVENT_FLAGS, VIRTUAL_KEY, VK_CONTROL, VK_LCONTROL, VK_LMENU,
+    VK_LSHIFT, VK_LWIN, VK_MENU, VK_RCONTROL, VK_RMENU, VK_RSHIFT, VK_RWIN, VK_SHIFT, VK_SNAPSHOT,
 };
-use windows::Win32::System::Threading::{GetCurrentProcessId, GetCurrentThreadId};
 use windows::Win32::UI::WindowsAndMessaging::{
     CallNextHookEx, DispatchMessageW, GetAncestor, GetForegroundWindow, GetMessageW,
     GetWindowThreadProcessId, PostThreadMessageW, SetWindowsHookExW, TranslateMessage,
-    UnhookWindowsHookEx, WindowFromPoint, GA_ROOT, KBDLLHOOKSTRUCT, LLKHF_INJECTED,
-    LLMHF_INJECTED, MSG, MSLLHOOKSTRUCT, WH_KEYBOARD_LL, WH_MOUSE_LL, WM_APP, WM_KEYDOWN,
-    WM_KEYUP, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEWHEEL,
-    WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SYSKEYDOWN, WM_SYSKEYUP, WM_XBUTTONDOWN, WM_XBUTTONUP,
-    WM_HOTKEY,
+    UnhookWindowsHookEx, WindowFromPoint, GA_ROOT, KBDLLHOOKSTRUCT, LLKHF_INJECTED, LLMHF_INJECTED,
+    MSG, MSLLHOOKSTRUCT, WH_KEYBOARD_LL, WH_MOUSE_LL, WM_APP, WM_HOTKEY, WM_KEYDOWN, WM_KEYUP,
+    WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEWHEEL, WM_RBUTTONDOWN,
+    WM_RBUTTONUP, WM_SYSKEYDOWN, WM_SYSKEYUP, WM_XBUTTONDOWN, WM_XBUTTONUP,
 };
 
 static ENGINE: OnceLock<Arc<EngineShared>> = OnceLock::new();
@@ -37,7 +35,8 @@ static ENGINE: OnceLock<Arc<EngineShared>> = OnceLock::new();
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 // Identificador do atalho global Ctrl+Shift+M (pausa/retoma).
 const PAUSE_HOTKEY_ID: i32 = 0x4D43;
-const PAUSE_HOTKEY_VK: u32 = 0x4D; // tecla M
+// Tecla M.
+const PAUSE_HOTKEY_VK: u32 = 0x4D;
 // Pedido para reinstalar o hook de teclado no início de cada gravação. O hook
 // do WebView2 pode ser instalado depois do nosso e consumir o key-down do
 // Print Screen antes que ele chegue ao Macrit; reinstalar coloca o nosso na
@@ -47,6 +46,69 @@ const REFRESH_KEYBOARD_HOOK_MSG: u32 = WM_APP + 0x4D;
 // key-down entre eles, os dois viram um par pressionar/soltar sintético e o
 // Print aparece duplicado. Um key-up repetido dentro dessa janela é ignorado.
 const PRINT_DUPLICATE_RELEASE_MS: u64 = 80;
+// O Windows pode injetar teclas próprias ao tratar o Win (por exemplo, um Ctrl
+// fantasma). O hook ignora eventos injetados, mas o webview ainda pode reportá-
+// los. Um evento do webview igual a uma injeção recente é descartado.
+const INJECTED_FALLBACK_WINDOW_MS: u64 = 100;
+
+fn is_win_key(vk: u16) -> bool {
+    vk == VK_LWIN.0 || vk == VK_RWIN.0
+}
+
+fn is_alt_key(vk: u16) -> bool {
+    vk == VK_LMENU.0 || vk == VK_RMENU.0 || vk == VK_MENU.0
+}
+
+fn is_print_screen(vk: u16) -> bool {
+    vk == VK_SNAPSHOT.0
+}
+
+/// Estado próprio dos modificadores durante a gravação. As decisões não
+/// consultam o Windows: o hook atualiza este estado mesmo quando o evento é
+/// bloqueado, então soltar as teclas fora de ordem continua correto.
+#[derive(Default)]
+struct RecordingModifiers {
+    win_left: bool,
+    win_right: bool,
+    shift_left: bool,
+    shift_right: bool,
+    ctrl_left: bool,
+    ctrl_right: bool,
+    alt_left: bool,
+    alt_right: bool,
+}
+
+impl RecordingModifiers {
+    fn update(&mut self, vk: u16, down: bool) {
+        match vk {
+            v if v == VK_LWIN.0 => self.win_left = down,
+            v if v == VK_RWIN.0 => self.win_right = down,
+            v if v == VK_LSHIFT.0 => self.shift_left = down,
+            v if v == VK_RSHIFT.0 => self.shift_right = down,
+            v if v == VK_SHIFT.0 => {
+                self.shift_left = down;
+                self.shift_right = down;
+            }
+            v if v == VK_LCONTROL.0 => self.ctrl_left = down,
+            v if v == VK_RCONTROL.0 => self.ctrl_right = down,
+            v if v == VK_CONTROL.0 => {
+                self.ctrl_left = down;
+                self.ctrl_right = down;
+            }
+            v if v == VK_LMENU.0 => self.alt_left = down,
+            v if v == VK_RMENU.0 => self.alt_right = down,
+            v if v == VK_MENU.0 => {
+                self.alt_left = down;
+                self.alt_right = down;
+            }
+            _ => {}
+        }
+    }
+
+    fn win_down(&self) -> bool {
+        self.win_left || self.win_right
+    }
+}
 
 // Um "clique" de roda no Windows vale 120 unidades. Mouses de alta resolução
 // e touchpads enviam frações, então a gravação acumula o resto.
@@ -65,6 +127,16 @@ struct RecordingState {
     last: Option<Instant>,
     started: Instant,
     down_keys: HashSet<u16>,
+    // Ordem real dos pressionares, usada para completar os "soltar" na ordem
+    // inversa quando a gravação termina com teclas ainda pressionadas.
+    down_order: Vec<u16>,
+    // Teclas cujo pressionar foi bloqueado por causa do Win. O soltar delas
+    // também precisa ser bloqueado, mesmo que o Win já tenha sido solto.
+    win_combo_keys: HashSet<u16>,
+    modifiers: RecordingModifiers,
+    // Teclas fisicamente pressionadas, independentemente de serem gravadas
+    // pelo hook ou pelo fallback do webview.
+    physical_down_keys: HashSet<u16>,
     down_buttons: HashSet<String>,
     scroll_remainder: i32,
     last_print_release: Option<Instant>,
@@ -78,6 +150,10 @@ impl RecordingState {
             last: None,
             started: Instant::now(),
             down_keys: HashSet::new(),
+            down_order: Vec::new(),
+            win_combo_keys: HashSet::new(),
+            modifiers: RecordingModifiers::default(),
+            physical_down_keys: HashSet::new(),
             down_buttons: HashSet::new(),
             scroll_remainder: 0,
             last_print_release: None,
@@ -107,15 +183,18 @@ impl RecordingState {
     /// observed. Keeping the timestamp in the caller lets the tests reproduce
     /// exact gaps and keeps the synthetic Print pair on the release instant.
     fn record_key_at(&mut self, vk: u16, down: bool, now: Instant) {
-        let is_print = vk == VK_SNAPSHOT.0;
+        self.modifiers.update(vk, down);
+        let is_print = is_print_screen(vk);
         let synth_print_down = if down {
             // A new press invalidates a previous release used for deduplication.
             self.last_print_release = None;
             if !self.down_keys.insert(vk) {
                 return;
             }
+            self.down_order.push(vk);
             false
         } else if self.down_keys.remove(&vk) {
+            self.down_order.retain(|key| *key != vk);
             false
         } else if is_print {
             if let Some(last) = self.last_print_release {
@@ -146,6 +225,50 @@ impl RecordingState {
         self.push_at(Action::Key { id, label, down }, now);
         if is_print && !down {
             self.last_print_release = Some(now);
+        }
+    }
+
+    /// Atualiza o estado próprio do teclado e decide se o evento deve ser
+    /// bloqueado durante a gravação. Combinações com Win são consumidas por
+    /// inteiro: o pressionar e o soltar da tecla de apoio não chegam ao
+    /// sistema, então nenhum atalho do Windows é executado.
+    fn apply_key_policy(&mut self, vk: u16, down: bool) -> bool {
+        self.modifiers.update(vk, down);
+        let is_win = is_win_key(vk);
+        let win_down = self.modifiers.win_down();
+        let mut suppress = is_win || is_alt_key(vk) || is_print_screen(vk);
+
+        if down {
+            let was_down = !self.physical_down_keys.insert(vk);
+            if win_down && !is_win {
+                // Se a tecla já estava pressionada antes do Win, o pressionar
+                // chegou ao sistema e o soltar também precisa chegar; marcá-la
+                // aqui deixaria a tecla presa no sistema.
+                if !was_down {
+                    self.win_combo_keys.insert(vk);
+                }
+                suppress = true;
+            } else if self.win_combo_keys.contains(&vk) {
+                // Repetição automática de uma tecla marcada, mesmo depois de
+                // o Win ter sido solto.
+                suppress = true;
+            }
+        } else {
+            self.physical_down_keys.remove(&vk);
+            if self.win_combo_keys.remove(&vk) {
+                suppress = true;
+            }
+        }
+
+        suppress
+    }
+
+    /// Completa os "soltar" de todas as teclas ainda pressionadas, na ordem
+    /// inversa dos pressionares, para que a macro nunca fique com tecla presa.
+    fn append_missing_releases(&mut self, now: Instant) {
+        let pressed = std::mem::take(&mut self.down_order);
+        for vk in pressed.into_iter().rev() {
+            self.record_key_at(vk, false, now);
         }
     }
 }
@@ -228,6 +351,9 @@ pub struct EngineShared {
     hotkey_modifiers_until: Mutex<Option<Instant>>,
     app_hwnd: AtomicIsize,
     hook_thread_id: AtomicU32,
+    // Eventos injetados recentemente pelo sistema, usados para não gravar o
+    // mesmo evento quando o webview também o reporta como fallback.
+    injected_keys: Mutex<Vec<(u16, bool, Instant)>>,
     app: tauri::AppHandle,
 }
 
@@ -254,6 +380,7 @@ impl Engine {
             hotkey_modifiers_until: Mutex::new(None),
             app_hwnd: AtomicIsize::new(app_hwnd),
             hook_thread_id: AtomicU32::new(0),
+            injected_keys: Mutex::new(Vec::new()),
             app,
         });
         let _ = ENGINE.set(shared.clone());
@@ -292,21 +419,12 @@ impl Engine {
             return;
         }
         unsafe {
-            let _ = PostThreadMessageW(
-                thread_id,
-                REFRESH_KEYBOARD_HOOK_MSG,
-                WPARAM(0),
-                LPARAM(0),
-            );
+            let _ = PostThreadMessageW(thread_id, REFRESH_KEYBOARD_HOOK_MSG, WPARAM(0), LPARAM(0));
         }
     }
 
     pub fn stop_recording(&self, drop_stop_click: bool) -> Vec<Action> {
-        let mut actions = self.shared.finish_recording();
-        if drop_stop_click {
-            remove_trailing_primary_click(&mut actions);
-        }
-        actions
+        self.shared.finish_recording(drop_stop_click)
     }
 
     pub fn recording_status(&self) -> (bool, usize) {
@@ -321,6 +439,11 @@ impl Engine {
     /// while the Macrit window is focused.
     pub fn record_ui_key(&self, id: &str, down: bool) {
         if let Some(vk) = keys::vk_from_id(id) {
+            // Mesmo evento que o hook acabou de ver como injetado (por
+            // exemplo, o Ctrl fantasma do Windows): não é uma tecla física.
+            if self.shared.take_recent_injected_key(vk, down) {
+                return;
+            }
             self.shared.record_key(vk, down);
         }
     }
@@ -484,18 +607,71 @@ impl EngineShared {
     /// ended. The actions are handed over by the subsequent `stop_recording`
     /// call (the frontend polls `recording_status`).
     fn halt_recording(&self) {
+        self.halt_recording_inner(false);
+    }
+
+    fn halt_recording_inner(&self, drop_stop_click: bool) {
         let mut rec = self.recording.lock().unwrap();
         rec.active = false;
+        // O clique em "Parar" precisa continuar sendo o último evento para ser
+        // removido; os "soltar" automáticos entram depois dele.
+        if drop_stop_click {
+            remove_trailing_primary_click(&mut rec.actions);
+        }
+        // Antes de liberar o estado, completa os "soltar" das teclas que ainda
+        // estavam pressionadas quando o usuário parou (F9 ou botão Parar).
+        rec.append_missing_releases(Instant::now());
         rec.last = None;
         rec.down_keys.clear();
+        rec.down_order.clear();
+        rec.win_combo_keys.clear();
+        rec.modifiers = RecordingModifiers::default();
+        rec.physical_down_keys.clear();
         rec.down_buttons.clear();
         rec.scroll_remainder = 0;
     }
 
-    fn finish_recording(&self) -> Vec<Action> {
-        self.halt_recording();
+    fn finish_recording(&self, drop_stop_click: bool) -> Vec<Action> {
+        self.halt_recording_inner(drop_stop_click);
         let mut rec = self.recording.lock().unwrap();
         std::mem::take(&mut rec.actions)
+    }
+
+    /// Guarda um evento injetado para que o fallback do webview não o grave.
+    /// O hook ignora injeções (inclusive as do próprio Macrit), mas o webview
+    /// pode recebê-las e reportá-las como se fossem teclas físicas.
+    fn note_injected_key(&self, vk: u16, down: bool) {
+        let now = Instant::now();
+        let mut events = self.injected_keys.lock().unwrap();
+        events.retain(|(_, _, at)| {
+            now.saturating_duration_since(*at) < Duration::from_millis(INJECTED_FALLBACK_WINDOW_MS)
+        });
+        events.push((vk, down, now));
+    }
+
+    fn take_recent_injected_key(&self, vk: u16, down: bool) -> bool {
+        let now = Instant::now();
+        let mut events = self.injected_keys.lock().unwrap();
+        events.retain(|(_, _, at)| {
+            now.saturating_duration_since(*at) < Duration::from_millis(INJECTED_FALLBACK_WINDOW_MS)
+        });
+        if let Some(index) = events
+            .iter()
+            .rposition(|(key, is_down, _)| *key == vk && *is_down == down)
+        {
+            events.remove(index);
+            true
+        } else {
+            false
+        }
+    }
+
+    fn handle_recording_key(&self, vk: u16, down: bool) -> bool {
+        let mut rec = self.recording.lock().unwrap();
+        if !rec.active {
+            return false;
+        }
+        rec.apply_key_policy(vk, down)
     }
 
     fn record_key(&self, vk: u16, down: bool) {
@@ -503,6 +679,7 @@ impl EngineShared {
         if !rec.active {
             return;
         }
+        rec.modifiers.update(vk, down);
         // The webview fallback may deliver the chord modifiers after the hook
         // already recognised Ctrl+Shift+M. Never let them into the macro.
         if Self::is_hotkey_modifier_key(vk)
@@ -578,7 +755,10 @@ impl EngineShared {
                 return;
             }
         }
-        rec.push(Action::Scroll { direction, clicks: amount });
+        rec.push(Action::Scroll {
+            direction,
+            clicks: amount,
+        });
     }
 
     /// Returns `true` while recording, so the hook consumes the wheel event
@@ -631,7 +811,9 @@ impl EngineShared {
             && (self.pause_hotkey_down.load(Ordering::Relaxed)
                 || self.hotkey_modifiers_suppressed())
         {
-            self.recording.lock().unwrap().down_keys.remove(&vk);
+            let mut rec = self.recording.lock().unwrap();
+            rec.down_keys.remove(&vk);
+            rec.down_order.retain(|key| *key != vk);
             return false;
         }
 
@@ -644,10 +826,13 @@ impl EngineShared {
         }
 
         if recording {
-            // Win, Alt e Print Screen são consumidos para não acionar o menu
-            // Iniciar, o menu da janela (Alt, Alt+F4, Alt+Espaço) ou a captura
-            // de tela do sistema. O hook registra pressionar e soltar.
-            if Self::is_win_key(vk) || Self::is_alt_key(vk) || Self::is_print_screen(vk) {
+            // A política da gravação mantém o estado próprio de Win/Shift/
+            // Ctrl/Alt e decide o que o sistema pode ver. Win, Alt e Print
+            // Screen continuam sempre bloqueados; qualquer tecla pressionada
+            // enquanto o Win está em baixo também é bloqueada, junto com o
+            // soltar correspondente, para nenhum atalho do Windows executar.
+            let suppress = self.handle_recording_key(vk, down);
+            if suppress {
                 self.record_key(vk, down);
                 return true;
             }
@@ -674,18 +859,6 @@ impl EngineShared {
             return false;
         }
         self.trigger(Device::Keyboard, &id, down)
-    }
-
-    fn is_win_key(vk: u16) -> bool {
-        vk == VK_LWIN.0 || vk == VK_RWIN.0
-    }
-
-    fn is_alt_key(vk: u16) -> bool {
-        vk == VK_LMENU.0 || vk == VK_RMENU.0 || vk == VK_MENU.0
-    }
-
-    fn is_print_screen(vk: u16) -> bool {
-        vk == VK_SNAPSHOT.0
     }
 
     fn track_hotkey_modifier(&self, vk: u16, down: bool) {
@@ -914,15 +1087,15 @@ impl EngineShared {
             running.insert(macro_id.clone(), execution.clone());
         }
 
-        let looping = matches!(
-            macro_type,
-            MacroType::WhilePressed | MacroType::Toggle
-        );
+        let looping = matches!(macro_type, MacroType::WhilePressed | MacroType::Toggle);
         let shared = self.clone_shared_for_thread();
         thread::spawn(move || {
             let mac = {
                 let data = shared.data.lock().unwrap();
-                data.macros.iter().find(|m| m.id == execution.macro_id).cloned()
+                data.macros
+                    .iter()
+                    .find(|m| m.id == execution.macro_id)
+                    .cloned()
             };
             if let Some(mac) = mac {
                 execute_macro(shared.clone(), mac, execution.cancel.clone(), looping);
@@ -964,11 +1137,7 @@ fn remove_trailing_primary_click(actions: &mut Vec<Action>) {
             .iter()
             .rposition(|a| is_primary_click(a, true))
         {
-            Some(index)
-                if !actions[index + 1..last_index].iter().any(|a| !is_delay(a)) =>
-            {
-                index
-            }
+            Some(index) if !actions[index + 1..last_index].iter().any(|a| !is_delay(a)) => index,
             _ => return,
         }
     } else if is_primary_click(&actions[last_index], true) {
@@ -982,12 +1151,7 @@ fn remove_trailing_primary_click(actions: &mut Vec<Action>) {
     }
 }
 
-fn execute_macro(
-    shared: Arc<EngineShared>,
-    mac: Macro,
-    cancel: Arc<CancelToken>,
-    looping: bool,
-) {
+fn execute_macro(shared: Arc<EngineShared>, mac: Macro, cancel: Arc<CancelToken>, looping: bool) {
     loop {
         if cancel.is_cancelled() || shared.paused.load(Ordering::Relaxed) {
             break;
@@ -1105,8 +1269,23 @@ fn wait_cancelable(ms: u64, cancel: &CancelToken, paused: &AtomicBool) -> bool {
 fn is_extended_key(vk: u16) -> bool {
     matches!(
         vk,
-        0x21 | 0x22 | 0x23 | 0x24 | 0x25 | 0x26 | 0x27 | 0x28 | 0x2D | 0x2E | 0x2C | 0x90
-            | 0x6F | 0xA3 | 0xA5 | 0x5B | 0x5C | 0x5D
+        0x21 | 0x22
+            | 0x23
+            | 0x24
+            | 0x25
+            | 0x26
+            | 0x27
+            | 0x28
+            | 0x2D
+            | 0x2E
+            | 0x2C
+            | 0x90
+            | 0x6F
+            | 0xA3
+            | 0xA5
+            | 0x5B
+            | 0x5C
+            | 0x5D
     )
 }
 
@@ -1276,7 +1455,8 @@ fn run_hooks(shared: Arc<EngineShared>) {
             PAUSE_HOTKEY_VK,
         );
         if let Err(err) = &hotkey {
-            let message = format!("[macrit] não foi possível registrar o atalho Ctrl+Shift+M: {err}");
+            let message =
+                format!("[macrit] não foi possível registrar o atalho Ctrl+Shift+M: {err}");
             eprintln!("{message}");
             log_hotkey_failure(&message);
         }
@@ -1331,15 +1511,18 @@ fn run_hooks(shared: Arc<EngineShared>) {
 unsafe extern "system" fn keyboard_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     if code >= 0 {
         let info = &*(lparam.0 as *const KBDLLHOOKSTRUCT);
-        if !info.flags.contains(LLKHF_INJECTED) {
-            let message = wparam.0 as u32;
-            let down = message == WM_KEYDOWN || message == WM_SYSKEYDOWN;
-            let up = message == WM_KEYUP || message == WM_SYSKEYUP;
-            if down || up {
-                if let Some(engine) = ENGINE.get() {
-                    if engine.handle_keyboard(info.vkCode as u16, down) {
-                        return LRESULT(1);
-                    }
+        let message = wparam.0 as u32;
+        let down = message == WM_KEYDOWN || message == WM_SYSKEYDOWN;
+        let up = message == WM_KEYUP || message == WM_SYSKEYUP;
+        if down || up {
+            if let Some(engine) = ENGINE.get() {
+                if info.flags.contains(LLKHF_INJECTED) {
+                    // Injeções nunca são gravadas nem acionam macros. Guardar
+                    // o evento permite descartar a cópia que o webview pode
+                    // reportar como fallback (por exemplo, o Ctrl fantasma).
+                    engine.note_injected_key(info.vkCode as u16, down);
+                } else if engine.handle_keyboard(info.vkCode as u16, down) {
+                    return LRESULT(1);
                 }
             }
         }
@@ -1413,9 +1596,7 @@ mod tests {
         let cancel = Arc::new(CancelToken::new());
         let paused = AtomicBool::new(false);
         let worker_cancel = cancel.clone();
-        let worker = thread::spawn(move || {
-            wait_cancelable(5000, &worker_cancel, &paused)
-        });
+        let worker = thread::spawn(move || wait_cancelable(5000, &worker_cancel, &paused));
 
         thread::sleep(Duration::from_millis(20));
         let sent = Instant::now();
@@ -1569,6 +1750,163 @@ mod tests {
             Action::Key { id, down: false, .. } if id == "MetaLeft"
         ));
         assert_eq!(rec.actions.len(), 11);
+    }
+
+    #[test]
+    fn win_combination_is_blocked_even_after_win_is_released() {
+        let mut rec = RecordingState::new();
+        rec.active = true;
+
+        // Win, Shift e S são bloqueados enquanto o Win está em baixo.
+        assert!(rec.apply_key_policy(0x5B, true));
+        assert!(rec.apply_key_policy(0xA0, true));
+        assert!(rec.apply_key_policy(0x53, true));
+
+        // O usuário solta o Win primeiro: o soltar de S e Shift continua
+        // bloqueado para o sistema não receber uma combinação incompleta.
+        assert!(rec.apply_key_policy(0x5B, false));
+        assert!(rec.apply_key_policy(0x53, false));
+        assert!(rec.apply_key_policy(0xA0, false));
+
+        assert!(!rec.modifiers.win_down());
+        assert!(rec.win_combo_keys.is_empty());
+        assert!(rec.physical_down_keys.is_empty());
+    }
+
+    #[test]
+    fn key_held_before_win_still_releases_to_the_system() {
+        let mut rec = RecordingState::new();
+        rec.active = true;
+
+        // A foi pressionada antes do Win, então o pressionar chegou ao
+        // sistema. O soltar precisa continuar chegando para A não ficar presa.
+        assert!(!rec.apply_key_policy(0x41, true));
+        assert!(rec.apply_key_policy(0x5B, true));
+        assert!(!rec.apply_key_policy(0x41, false));
+    }
+
+    #[test]
+    fn win_shift_s_records_the_real_release_order() {
+        let mut rec = RecordingState::new();
+        rec.active = true;
+        let base = Instant::now();
+
+        rec.record_key_at(0x5B, true, base);
+        rec.record_key_at(0xA0, true, base + Duration::from_millis(100));
+        rec.record_key_at(0x53, true, base + Duration::from_millis(200));
+        // Solta o Win primeiro, depois S e Shift.
+        rec.record_key_at(0x5B, false, base + Duration::from_millis(300));
+        rec.record_key_at(0x53, false, base + Duration::from_millis(400));
+        rec.record_key_at(0xA0, false, base + Duration::from_millis(500));
+
+        let expected = [
+            ("MetaLeft", true),
+            ("ShiftLeft", true),
+            ("KeyS", true),
+            ("MetaLeft", false),
+            ("KeyS", false),
+            ("ShiftLeft", false),
+        ];
+        let keys: Vec<(&str, bool)> = rec
+            .actions
+            .iter()
+            .filter_map(|action| match action {
+                Action::Key { id, down, .. } => Some((id.as_str(), *down)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(keys, expected);
+        assert_eq!(rec.actions.len(), 11);
+        assert!(matches!(&rec.actions[1], Action::Delay { ms: 100 }));
+        assert!(matches!(&rec.actions[3], Action::Delay { ms: 100 }));
+        assert!(matches!(&rec.actions[5], Action::Delay { ms: 100 }));
+        assert!(matches!(&rec.actions[7], Action::Delay { ms: 100 }));
+        assert!(matches!(&rec.actions[9], Action::Delay { ms: 100 }));
+    }
+
+    #[test]
+    fn stopping_with_keys_down_completes_the_releases() {
+        let mut rec = RecordingState::new();
+        rec.active = true;
+        let base = Instant::now();
+
+        rec.record_key_at(0x5B, true, base);
+        rec.record_key_at(0xA0, true, base + Duration::from_millis(100));
+        rec.record_key_at(0x53, true, base + Duration::from_millis(200));
+        rec.append_missing_releases(base + Duration::from_millis(300));
+
+        let keys: Vec<(&str, bool)> = rec
+            .actions
+            .iter()
+            .filter_map(|action| match action {
+                Action::Key { id, down, .. } => Some((id.as_str(), *down)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            keys,
+            [
+                ("MetaLeft", true),
+                ("ShiftLeft", true),
+                ("KeyS", true),
+                ("KeyS", false),
+                ("ShiftLeft", false),
+                ("MetaLeft", false),
+            ]
+        );
+        // Um novo pedido não pode duplicar os "soltar".
+        rec.append_missing_releases(base + Duration::from_millis(400));
+        assert_eq!(
+            rec.actions
+                .iter()
+                .filter(|action| matches!(action, Action::Key { .. }))
+                .count(),
+            6
+        );
+        assert!(rec.down_keys.is_empty());
+        assert!(rec.down_order.is_empty());
+    }
+
+    #[test]
+    fn stopping_with_the_button_still_removes_that_click() {
+        let mut rec = RecordingState::new();
+        rec.active = true;
+        let base = Instant::now();
+
+        rec.record_key_at(0x41, true, base);
+        rec.push_at(
+            Action::Mouse {
+                button: "M1".into(),
+                label: "Clique primário".into(),
+                down: true,
+            },
+            base + Duration::from_millis(100),
+        );
+        rec.push_at(
+            Action::Mouse {
+                button: "M1".into(),
+                label: "Clique primário".into(),
+                down: false,
+            },
+            base + Duration::from_millis(120),
+        );
+
+        remove_trailing_primary_click(&mut rec.actions);
+        rec.append_missing_releases(base + Duration::from_millis(200));
+
+        let keys: Vec<(&str, bool)> = rec
+            .actions
+            .iter()
+            .filter_map(|action| match action {
+                Action::Key { id, down, .. } => Some((id.as_str(), *down)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(keys, [("KeyA", true), ("KeyA", false)]);
+        assert!(!rec
+            .actions
+            .iter()
+            .any(|action| matches!(action, Action::Mouse { .. })));
     }
 
     #[test]

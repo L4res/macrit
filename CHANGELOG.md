@@ -3,6 +3,8 @@
 ## Não lançado
 
 ### pt-BR
+- Corrigido: durante a gravação, combinações com Win, como Win + Shift + S, são gravadas sem executar a ação do Windows.
+- Corrigido: ao parar a gravação com teclas pressionadas, os "soltar" que faltavam são completados e nenhuma tecla fica presa.
 - Corrigido: a tecla Alt agora é gravada e executada nas macros, incluindo Alt esquerdo e Alt direito.
 - Corrigido: a tecla Print Screen agora é gravada e executada nas macros.
 - Corrigido: os atrasos antes e depois do Print Screen agora são gravados nas macros.
@@ -19,6 +21,8 @@
 - Novo: com "Abrir junto com o Windows" e "Ir para a bandeja ao clicar em fechar" ligados, o Macrit inicia direto na bandeja, sem mostrar a janela e com as macros ativas.
 
 ### es
+- Corregido: durante la grabación, las combinaciones con Win, como Win + Shift + S, se graban sin ejecutar la acción de Windows.
+- Corregido: al detener la grabación con teclas presionadas, se completan los "soltar" que faltaban y ninguna tecla queda atascada.
 - Corregido: la tecla Alt ahora se graba y se ejecuta en las macros, incluido Alt izquierdo y Alt derecho.
 - Corregido: la tecla Impr Pant ahora se graba y se ejecuta en las macros.
 - Corregido: los retrasos antes y después de Impr Pant ahora se graban en las macros.
@@ -35,6 +39,8 @@
 - Nuevo: con "Abrir junto con Windows" y "Ir a la bandeja al cerrar" activados, Macrit inicia directamente en la bandeja, sin mostrar la ventana y con las macros activas.
 
 ### en
+- Fixed: while recording, Win combinations such as Win + Shift + S are recorded without running the Windows action.
+- Fixed: stopping a recording with keys still pressed now completes the missing releases, so no key stays stuck.
 - Fixed: the Alt key is now recorded and executed in macros, including left and right Alt.
 - Fixed: the Print Screen key is now recorded and executed in macros.
 - Fixed: delays before and after Print Screen are now recorded in macros.
