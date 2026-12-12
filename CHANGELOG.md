@@ -23,6 +23,8 @@
 - Melhoria: o arquivo de cada perfil agora usa o nome do perfil; renomear o perfil também renomeia o arquivo com segurança.
 - Melhoria: os arquivos dos perfis antigos são renomeados na primeira abertura, com uma cópia de segurança em backups.
 - Novo: aviso quando o arquivo do perfil não puder ser renomeado; os dados são preservados e o ajuste é tentado na próxima gravação.
+- Melhoria: o botão Abrir pasta de dados agora fica em Configurações.
+- Novo: a versão em Configurações > Sobre abre a página da release no GitHub.
 
 ### es
 - Corregido: durante la grabación, las combinaciones con Win, como Win + Shift + S, se graban sin ejecutar la acción de Windows.
@@ -45,6 +47,8 @@
 - Mejora: el archivo de cada perfil ahora usa el nombre del perfil; renombrar el perfil también renombra el archivo de forma segura.
 - Mejora: los archivos de los perfiles antiguos se renombran en la primera apertura, con una copia de seguridad en la carpeta de copias.
 - Nuevo: aviso cuando no se pueda renombrar el archivo del perfil; los datos se conservan y el ajuste se intenta en la próxima grabación.
+- Mejora: el botón Abrir carpeta de datos ahora está en Configuración.
+- Nuevo: la versión en Configuración > Acerca de abre la página de la release en GitHub.
 
 ### en
 - Fixed: while recording, Win combinations such as Win + Shift + S are recorded without running the Windows action.
@@ -67,3 +71,5 @@
 - Improved: each profile file now uses the profile name; renaming the profile also safely renames the file.
 - Improved: old profile files are renamed on the first launch, with a backup copy in the backups folder.
 - New: warning when the profile file cannot be renamed; data is preserved and the adjustment is retried on the next save.
+- Improved: the Open data folder button now lives in Settings.
+- New: the version in Settings > About opens the GitHub release page.

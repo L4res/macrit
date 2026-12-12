@@ -829,6 +829,10 @@ button:disabled {
   color: var(--on-surface-variant);
 }
 
+.settings-action-row {
+  align-items: center;
+}
+
 .switch {
   position: relative;
   flex: 0 0 auto;
@@ -2941,10 +2945,22 @@ body.step-dragging {
   align-items: center;
   justify-content: space-between;
   gap: 16px;
+  width: 100%;
   padding: 10px 12px;
   border: 1px solid var(--outline-variant);
   border-radius: var(--radius);
   background: var(--surface-low);
+  color: inherit;
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: background 80ms ease-out, border-color 80ms ease-out;
+}
+
+.settings-version-row:hover,
+.settings-version-row:focus-visible {
+  background: var(--surface-high);
+  border-color: var(--outline);
 }
 
 .settings-version-label {
@@ -2953,9 +2969,20 @@ body.step-dragging {
 }
 
 .settings-version-value {
+  margin-left: auto;
   color: var(--on-surface);
   font-family: var(--font-mono);
   font-size: 12px;
+}
+
+.settings-version-icon {
+  font-size: 16px;
+  color: var(--on-surface-variant);
+}
+
+.settings-version-row:hover .settings-version-icon,
+.settings-version-row:focus-visible .settings-version-icon {
+  color: var(--primary);
 }
 
 .update-dialog {

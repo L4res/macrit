@@ -5,7 +5,8 @@
   const modalRoot = document.getElementById("modal-root");
   const toastRoot = document.getElementById("toast-root");
 
-  const OPEN_SOURCE_URL = "https://github.com/L4res/macrit";
+  const GITHUB_REPO_URL = "https://github.com/L4res/macrit";
+  const OPEN_SOURCE_URL = GITHUB_REPO_URL;
 
   const I18N = window.MacritI18n || {};
   const DEFAULT_LANGUAGE = "pt-BR";
@@ -431,6 +432,20 @@
     invoke("plugin:opener|open_url", { url }).catch(() => {});
   }
 
+  function normalizedVersion(version) {
+    return String(version ?? "").trim().replace(/^v/i, "");
+  }
+
+  function versionLabel(version) {
+    const clean = normalizedVersion(version);
+    return clean ? `v${clean}` : "—";
+  }
+
+  function releaseUrl(version) {
+    const clean = normalizedVersion(version);
+    return clean ? `${GITHUB_REPO_URL}/releases/tag/v${clean}` : GITHUB_REPO_URL;
+  }
+
   function toast(message, type = "success") {
     const el = document.createElement("div");
     el.className = `toast ${type === "error" ? "error" : ""}`;
@@ -531,12 +546,27 @@
           ${toggle("closeToTray", "settings.closeToTray.title", "settings.closeToTray.desc", S.closeToTray)}
         </div>
       </section>
+      <section class="settings-section">
+        <h3 class="settings-section-title">${esc(t("settings.data"))}</h3>
+        <div class="settings-toggle-list">
+          <div class="settings-toggle settings-action-row">
+            <div class="settings-toggle-copy">
+              <span class="settings-toggle-title">${esc(t("settings.openDataFolder.title"))}</span>
+              <span class="settings-toggle-desc">${esc(t("settings.openDataFolder.desc"))}</span>
+            </div>
+            <button type="button" class="btn btn-icon" id="settings-open-data-folder" title="${esc(t("settings.openDataFolder.title"))}" aria-label="${esc(t("settings.openDataFolder.title"))}">
+              ${icon("folder_open")}
+            </button>
+          </div>
+        </div>
+      </section>
       <section class="settings-section settings-about">
         <h3 class="settings-section-title">${esc(t("settings.about"))}</h3>
-        <div class="settings-version-row">
+        <button type="button" class="settings-version-row" id="settings-version-link" title="${esc(t("settings.version.tooltip"))}" aria-label="${esc(t("settings.version.tooltip"))}">
           <span class="settings-version-label">${esc(t("settings.version"))}</span>
-          <span class="settings-version-value">v${esc(S.appVersion || "—")}</span>
-        </div>
+          <span class="settings-version-value">${esc(versionLabel(S.appVersion))}</span>
+          <span class="material-symbols-outlined settings-version-icon" aria-hidden="true">open_in_new</span>
+        </button>
       </section>
     </div>`;
   }
@@ -571,6 +601,24 @@
     modal.querySelectorAll("[data-setting-toggle]").forEach((button) => {
       button.addEventListener("click", () => toggleSystemSetting(button.dataset.settingToggle));
     });
+    const openDataFolder = modal.querySelector("#settings-open-data-folder");
+    if (openDataFolder) {
+      openDataFolder.addEventListener("click", async () => {
+        try {
+          await api("open_data_folder");
+          toast(t("settings.openDataFolder.opened"));
+        } catch {
+          /* toast já exibido */
+        }
+      });
+    }
+    const versionLink = modal.querySelector("#settings-version-link");
+    if (versionLink) {
+      versionLink.addEventListener("click", () => {
+        if (!normalizedVersion(S.appVersion)) return;
+        openExternalUrl(releaseUrl(S.appVersion));
+      });
+    }
   }
 
   function updateProgressElements(modal) {
@@ -622,7 +670,7 @@
     try {
       S.appVersion = await invoke("get_app_version");
       const value = document.querySelector(".settings-version-value");
-      if (value) value.textContent = `v${S.appVersion}`;
+      if (value) value.textContent = versionLabel(S.appVersion);
     } catch {
       /* a versão é apenas informativa */
     }
@@ -1065,9 +1113,6 @@
           <button type="button" class="btn btn-primary" id="top-create-profile">
             ${icon("add")} ${esc(t("device.createProfile"))}
           </button>
-          <button type="button" class="btn btn-ghost btn-icon" id="open-data-folder" title="${esc(t("device.openDataFolder"))}" aria-label="${esc(t("device.openDataFolder"))}">
-            ${icon("folder_open")}
-          </button>
         </div>
       </header>
 
@@ -1158,14 +1203,6 @@
       menuBtn.setAttribute("aria-expanded", String(!menu.hidden));
     });
     document.getElementById("top-create-profile").addEventListener("click", openProfileDialog);
-    document.getElementById("open-data-folder").addEventListener("click", async () => {
-      try {
-        await api("open_data_folder");
-        toast(t("device.dataFolderOpened"));
-      } catch {
-        /* toast já exibido */
-      }
-    });
     document.querySelectorAll("[data-open-profile]").forEach((el) =>
       el.addEventListener("click", openProfileDialog),
     );
