@@ -228,6 +228,7 @@ Funcionalidades **concluídas pelo usuário; validação técnica pendente**. A 
 - **ScrollUp/ScrollDown continuam não sendo botões/gatilhos.** A roda é capturada apenas como etapa de macro durante a gravação; fora dela mantém o comportamento normal.
 - **Alt-combos não são graváveis atualmente.** A gravação ignora combinações com Alt.
 - **F9 e CTRL + SHIFT + M são atalhos reservados.** F9 encerra a gravação; CTRL + SHIFT + M pausa/retoma a engine.
+- **Alguns atalhos do Windows não podem ser bloqueados durante a gravação.** Ctrl + Alt + Del, Win + L e os atalhos da Xbox Game Bar (Win + G, Win + Alt + R e Win + K) são tratados pelo sistema acima do hook de baixo nível e podem ser executados mesmo com a gravação ativa.
 - **A injeção por scan code depende do layout ativo do Windows.** A conversão Virtual-Key → scan code usa o layout vigente do sistema.
 - **Não existem comandos de exclusão/renomeação de perfil.** O contrato atual só cria e seleciona perfis.
 - **Não existe importação/exportação de configurações.**

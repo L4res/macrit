@@ -69,3 +69,4 @@ A versão instalada aparece em **Configurações > Sobre**. Se preferir atualiza
 
 - Programas executados como administrador podem ignorar as macros se o Macrit não estiver rodando como administrador também.
 - Alguns jogos, principalmente online com anti-cheat, podem bloquear ou não aceitar entradas simuladas. Use por sua conta e risco.
+- Alguns atalhos do próprio Windows não podem ser bloqueados durante a gravação: **Ctrl + Alt + Del**, **Win + L** e os atalhos da Xbox Game Bar (**Win + G**, **Win + Alt + R** e **Win + K**). Eles podem ser executados pelo sistema mesmo com a gravação ativa.
