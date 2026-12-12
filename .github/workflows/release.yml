@@ -22,22 +22,38 @@ jobs:
           $tag = $env:GITHUB_REF_NAME
           $ver = $tag -replace '^v', ''
 
+          # O checkout transforma tags anotadas em tags leves.
+          # Busca as tags de novo para recuperar a mensagem da tag.
+          git fetch --tags --force
+
+          # Exige tag anotada (git tag -a). Com tag leve, as notas viriam da mensagem do commit.
+          $type = git cat-file -t "refs/tags/$tag"
+          if ($type -ne 'tag') {
+            throw "A tag $tag e leve (sem mensagem). Crie a tag anotada: git tag -a $tag -m 'notas da versao'"
+          }
+
+          # Troca apenas a primeira ocorrencia da versao em cada arquivo.
+          $confRe = [regex]'"version":\s*"[^"]+"'
           $conf = Get-Content src-tauri/tauri.conf.json -Raw
-          $conf = $conf -replace '"version":\s*"[^"]+"', "`"version`": `"$ver`""
+          $conf = $confRe.Replace($conf, "`"version`": `"$ver`"", 1)
           Set-Content src-tauri/tauri.conf.json $conf -NoNewline
 
           if (Test-Path src-tauri/Cargo.toml) {
+            $cargoRe = [regex]'(?m)^version\s*=\s*"[^"]+"'
             $cargo = Get-Content src-tauri/Cargo.toml -Raw
-            $cargo = $cargo -replace '(?m)^version\s*=\s*"[^"]+"', "version = `"$ver`""
+            $cargo = $cargoRe.Replace($cargo, "version = `"$ver`"", 1)
             Set-Content src-tauri/Cargo.toml $cargo -NoNewline
           }
 
           $notes = git tag -l --format='%(contents)' $tag
+          if (-not (($notes -join '').Trim())) {
+            throw "A tag $tag nao tem mensagem. Crie a tag com uma mensagem de notas."
+          }
+
           $eof = [guid]::NewGuid().ToString()
           "notes<<$eof" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
           $notes | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
           "$eof" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
-
 
       - name: Set up Node.js
         uses: actions/setup-node@v4
@@ -65,7 +81,7 @@ jobs:
         with:
           tagName: ${{ github.ref_name }}
           releaseName: "Macrit ${{ github.ref_name }}"
-          releaseBody: "${{ steps.meta.outputs.notes }}\n\nInstalador do Macrit ${{ github.ref_name }}. Atualizações automáticas usam o arquivo latest.json anexado a esta versão."
+          releaseBody: ${{ steps.meta.outputs.notes }}
           releaseDraft: false
           prerelease: false
           includeUpdaterJson: true
