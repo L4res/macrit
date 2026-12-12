@@ -28,8 +28,80 @@ fn wide(value: &str) -> Vec<u16> {
 
 fn current_exe_command() -> String {
     std::env::current_exe()
-        .map(|path| format!("\"{}\"", path.display()))
-        .unwrap_or_else(|_| "\"macrit.exe\"".to_string())
+        .map(|path| format!("\"{}\" --autostart", path.display()))
+        .unwrap_or_else(|_| "\"macrit.exe\" --autostart".to_string())
+}
+
+fn has_autostart_argument(command: &str) -> bool {
+    command.split_whitespace().any(|arg| arg == "--autostart")
+}
+
+fn wide_bytes_to_string(data: &[u8]) -> String {
+    let units: Vec<u16> = data
+        .chunks_exact(2)
+        .map(|pair| u16::from_le_bytes([pair[0], pair[1]]))
+        .take_while(|unit| *unit != 0)
+        .collect();
+    String::from_utf16_lossy(&units)
+}
+
+/// Lê o comando gravado hoje em `Run`, sem alterar o registro.
+fn run_command() -> Option<String> {
+    unsafe {
+        let key = open_key(RUN_KEY, KEY_READ)?;
+        let value = read_value(key, &wide(VALUE_NAME));
+        let _ = RegCloseKey(key);
+        let (kind, data) = value?;
+        if kind != REG_SZ.0 {
+            return None;
+        }
+        Some(wide_bytes_to_string(&data))
+    }
+}
+
+fn write_run_command(command: &str) -> Result<(), String> {
+    unsafe {
+        let key = wide(RUN_KEY);
+        let mut hkey = HKEY::default();
+        let status = RegCreateKeyExW(
+            HKEY_CURRENT_USER,
+            PCWSTR(key.as_ptr()),
+            None,
+            PCWSTR::null(),
+            REG_OPTION_NON_VOLATILE,
+            KEY_SET_VALUE,
+            None,
+            &mut hkey,
+            None,
+        );
+        if status != ERROR_SUCCESS {
+            return Err("Não foi possível abrir o registro de inicialização.".into());
+        }
+
+        let value = wide(command);
+        let bytes = std::slice::from_raw_parts(value.as_ptr() as *const u8, value.len() * 2);
+        let name = wide(VALUE_NAME);
+        let status = RegSetValueExW(hkey, PCWSTR(name.as_ptr()), None, REG_SZ, Some(bytes));
+        let _ = RegCloseKey(hkey);
+        if status != ERROR_SUCCESS {
+            return Err("Não foi possível registrar o Macrit na inicialização.".into());
+        }
+        Ok(())
+    }
+}
+
+/// Migra a entrada antiga (sem `--autostart`) e corrige o caminho do executável
+/// depois de atualizações ou reinstalações. Só age quando o estado real do
+/// registro indica que a inicialização está habilitada.
+pub fn ensure_autostart_argument() -> Result<(), String> {
+    if !is_enabled() {
+        return Ok(());
+    }
+    let expected = current_exe_command();
+    match run_command() {
+        Some(command) if command == expected && has_autostart_argument(&command) => Ok(()),
+        _ => write_run_command(&expected),
+    }
 }
 
 unsafe fn read_value(hkey: HKEY, name: &[u16]) -> Option<(u32, Vec<u8>)> {
@@ -110,36 +182,12 @@ pub fn is_enabled() -> bool {
 pub fn set_enabled(enabled: bool) -> Result<(), String> {
     unsafe {
         if enabled {
-            let key = wide(RUN_KEY);
-            let mut hkey = HKEY::default();
-            let status = RegCreateKeyExW(
-                HKEY_CURRENT_USER,
-                PCWSTR(key.as_ptr()),
-                None,
-                PCWSTR::null(),
-                REG_OPTION_NON_VOLATILE,
-                KEY_SET_VALUE,
-                None,
-                &mut hkey,
-                None,
-            );
-            if status != ERROR_SUCCESS {
-                return Err("Não foi possível abrir o registro de inicialização.".into());
-            }
-
-            let command = wide(&current_exe_command());
-            let bytes =
-                std::slice::from_raw_parts(command.as_ptr() as *const u8, command.len() * 2);
-            let name = wide(VALUE_NAME);
-            let status = RegSetValueExW(hkey, PCWSTR(name.as_ptr()), None, REG_SZ, Some(bytes));
-            let _ = RegCloseKey(hkey);
-            if status != ERROR_SUCCESS {
-                return Err("Não foi possível registrar o Macrit na inicialização.".into());
-            }
+            write_run_command(&current_exe_command())?;
 
             // Remove uma eventual desativação anterior feita pelo Gerenciador
             // de Tarefas para que a próxima sessão realmente inicie o Macrit.
             let approved = wide(APPROVED_KEY);
+            let name = wide(VALUE_NAME);
             let _ = RegDeleteKeyValueW(
                 HKEY_CURRENT_USER,
                 PCWSTR(approved.as_ptr()),
@@ -160,5 +208,21 @@ pub fn set_enabled(enabled: bool) -> Result<(), String> {
                 Err("Não foi possível remover o Macrit da inicialização.".into())
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::has_autostart_argument;
+
+    #[test]
+    fn recognizes_the_autostart_argument() {
+        assert!(has_autostart_argument(
+            r#""C:\Program Files\Macrit\macrit.exe" --autostart"#
+        ));
+        assert!(!has_autostart_argument(
+            r#""C:\Program Files\Macrit\macrit.exe""#
+        ));
+        assert!(has_autostart_argument(&super::current_exe_command()));
     }
 }

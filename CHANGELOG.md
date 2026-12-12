@@ -15,6 +15,8 @@
 - Corrigido: o Enter do mapa ABNT2 agora aparece como uma única tecla em L, sem a linha divisória no meio.
 - Corrigido: o espaço entre a tecla ] e a base do Enter no mapa ABNT2 agora é igual ao das demais teclas.
 - Corrigido: o nome da macro durante o arrasto não é mais cortado; ele fica dentro da janela, muda de lado perto das bordas e encurta nomes longos com reticências.
+- Corrigido: o X voltou a funcionar depois de abrir o Macrit pelo atalho enquanto ele estava na bandeja; a opção de ir para a bandeja agora vale para qualquer forma de abrir a janela.
+- Novo: com "Abrir junto com o Windows" e "Ir para a bandeja ao clicar em fechar" ligados, o Macrit inicia direto na bandeja, sem mostrar a janela e com as macros ativas.
 
 ### es
 - Corregido: la tecla Alt ahora se graba y se ejecuta en las macros, incluido Alt izquierdo y Alt derecho.
@@ -29,6 +31,8 @@
 - Corregido: el Enter del mapa ABNT2 ahora aparece como una sola tecla en L, sin la línea divisoria en el medio.
 - Corregido: el espacio entre la tecla ] y la base del Enter en el mapa ABNT2 ahora es igual al de las demás teclas.
 - Corregido: el nombre de la macro al arrastrar ya no se recorta; queda dentro de la ventana, cambia de lado cerca de los bordes y acorta los nombres largos con puntos suspensivos.
+- Corregido: la X volvió a funcionar después de abrir Macrit desde el acceso directo mientras estaba en la bandeja; la opción de ir a la bandeja ahora se respeta al abrir la ventana de cualquier forma.
+- Nuevo: con "Abrir junto con Windows" y "Ir a la bandeja al cerrar" activados, Macrit inicia directamente en la bandeja, sin mostrar la ventana y con las macros activas.
 
 ### en
 - Fixed: the Alt key is now recorded and executed in macros, including left and right Alt.
@@ -43,3 +47,5 @@
 - Fixed: the ABNT2 Enter now appears as a single L-shaped key, without the divider line in the middle.
 - Fixed: the gap between the ] key and the Enter base on the ABNT2 map now matches the other keys.
 - Fixed: the macro name shown while dragging is no longer clipped; it stays inside the window, flips sides near the edges and shortens long names with an ellipsis.
+- Fixed: the X button works again after opening Macrit from the shortcut while it was in the tray; the close-to-tray option now applies however the window is opened.
+- New: with both "Start with Windows" and "Go to tray when closing" enabled, Macrit starts directly in the tray, without showing the window and with macros active.

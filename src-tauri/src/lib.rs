@@ -512,19 +512,40 @@ fn claim_single_instance() -> bool {
     }
 }
 
+/// Evento nomeado usado para avisar a instância já em execução que a janela
+/// deve ser trazida para frente. O evento em si não mostra a janela: quem a
+/// mostra é o Tauri, dentro da instância existente, para manter o estado
+/// interno de visibilidade/minimização sincronizado.
 #[cfg(windows)]
-fn focus_existing_instance() {
+fn create_show_event() -> Option<isize> {
+    use windows::core::w;
+    use windows::Win32::System::Threading::CreateEventW;
+
+    unsafe {
+        CreateEventW(None, false, false, w!("Local\\MacritShowWindow"))
+            .ok()
+            .map(|handle| handle.0 as isize)
+    }
+}
+
+#[cfg(windows)]
+fn notify_existing_instance() {
     use std::time::Duration;
     use windows::core::w;
-    use windows::Win32::UI::WindowsAndMessaging::{
-        FindWindowW, SetForegroundWindow, ShowWindow, SW_RESTORE,
-    };
+    use windows::Win32::System::Threading::{OpenEventW, SetEvent, EVENT_MODIFY_STATE};
+    use windows::Win32::UI::WindowsAndMessaging::{AllowSetForegroundWindow, ASFW_ANY};
 
-    for _ in 0..20 {
+    // A segunda instância acabou de ser aberta pelo usuário, então pode
+    // transferir o direito de ficar em primeiro plano para a instância antiga.
+    unsafe {
+        let _ = AllowSetForegroundWindow(ASFW_ANY);
+    }
+
+    for _ in 0..40 {
         unsafe {
-            if let Ok(hwnd) = FindWindowW(None, w!("Macrit")) {
-                let _ = ShowWindow(hwnd, SW_RESTORE);
-                let _ = SetForegroundWindow(hwnd);
+            if let Ok(handle) = OpenEventW(EVENT_MODIFY_STATE, false, w!("Local\\MacritShowWindow"))
+            {
+                let _ = SetEvent(handle);
                 return;
             }
         }
@@ -532,20 +553,46 @@ fn focus_existing_instance() {
     }
 }
 
+#[cfg(windows)]
+fn spawn_show_listener(app: tauri::AppHandle, event: isize) {
+    use windows::Win32::Foundation::{HANDLE, WAIT_OBJECT_0};
+    use windows::Win32::System::Threading::{WaitForSingleObject, INFINITE};
+
+    std::thread::spawn(move || unsafe {
+        let handle = HANDLE(event as _);
+        loop {
+            if WaitForSingleObject(handle, INFINITE) != WAIT_OBJECT_0 {
+                break;
+            }
+            let handle = app.clone();
+            let _ = app.run_on_main_thread(move || {
+                tray::show_main_window(&handle);
+            });
+        }
+    });
+}
+
 pub fn run() {
+    let launched_by_autostart = std::env::args().any(|arg| arg == "--autostart");
+
     #[cfg(windows)]
-    {
+    let show_event = {
         if !claim_single_instance() {
-            focus_existing_instance();
+            // Um início automático enquanto já existe uma instância não deve
+            // trazer a janela para frente; apenas uma abertura manual deve.
+            if !launched_by_autostart {
+                notify_existing_instance();
+            }
             return;
         }
-    }
+        create_show_event()
+    };
 
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(updater::PendingUpdate::default())
-        .setup(|app| {
+        .setup(move |app| {
             let (mut loaded, warnings) = store::load();
             // O registro é a fonte de verdade para a inicialização automática.
             let startup_enabled = autostart::is_enabled();
@@ -553,6 +600,10 @@ pub fn run() {
                 loaded.start_with_windows = startup_enabled;
                 let _ = store::save(&loaded);
             }
+            // Instalações antigas gravaram o comando sem `--autostart`; a
+            // migração também corrige o caminho após atualizações.
+            let _ = autostart::ensure_autostart_argument();
+            let start_hidden = launched_by_autostart && loaded.close_to_tray;
             let language = loaded.language.clone();
             let data = Arc::new(Mutex::new(loaded));
             let hwnd = app
@@ -568,6 +619,15 @@ pub fn run() {
                 warnings: Mutex::new(warnings),
             });
             tray::create(app.handle(), &language)?;
+            #[cfg(windows)]
+            if let Some(event) = show_event {
+                spawn_show_listener(app.handle().clone(), event);
+            }
+            // O início automático só fica oculto quando o usuário escolheu ir
+            // para a bandeja ao fechar. Abertura manual sempre mostra a janela.
+            if !start_hidden {
+                tray::show_main_window(app.handle());
+            }
             Ok(())
         })
         .on_window_event(|window, event| {
