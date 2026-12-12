@@ -95,6 +95,8 @@ window.MacritI18n.en = {
   "system.suspend.desc": "Puts the computer to sleep",
   "system.taskManager.label": "Open Task Manager",
   "system.taskManager.desc": "Opens Task Manager",
+  "system.screenshot.label": "Screenshot",
+  "system.screenshot.desc": "Opens the Windows screen clipping tool",
   "actions.system": "System",
 
   "mouse.M1": "Primary click",

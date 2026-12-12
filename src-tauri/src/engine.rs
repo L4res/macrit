@@ -1221,7 +1221,16 @@ fn execute_macro(shared: Arc<EngineShared>, mac: Macro, cancel: Arc<CancelToken>
                     launch_app(path);
                 }
                 Action::System { action } => {
-                    run_system_action(action);
+                    if matches!(action, SystemAction::Screenshot) {
+                        // A captura de tela é uma sequência de teclas
+                        // cancelável: entra no controle de teclas presas para
+                        // que uma parada no meio solte S, Shift e Win.
+                        if run_screenshot(&cancel, &shared.paused, &mut held_keys) {
+                            break;
+                        }
+                    } else {
+                        run_system_action(action);
+                    }
                 }
             }
         }
@@ -1425,7 +1434,48 @@ fn run_system_action(action: &SystemAction) {
             run_hidden("rundll32.exe", &["powrprof.dll,SetSuspendState", "0,1,0"])
         }
         SystemAction::TaskManager => run_hidden("taskmgr.exe", &[]),
+        // A captura de tela é executada em `execute_macro`, que controla o
+        // cancelamento e as teclas presas durante a sequência Win + Shift + S.
+        SystemAction::Screenshot => {}
     }
+}
+
+/// Intervalo entre os eventos da captura de tela. Curto o bastante para o
+/// Windows reconhecer a combinação, mas cancelável entre cada tecla.
+const SCREENSHOT_KEY_INTERVAL_MS: u64 = 15;
+
+/// Sequência exata enviada pela ação "Captura de tela". Fica separada para
+/// que os testes verifiquem a ordem sem injetar eventos no sistema.
+const SCREENSHOT_SEQUENCE: [(&str, bool); 6] = [
+    ("MetaLeft", true),
+    ("ShiftLeft", true),
+    ("KeyS", true),
+    ("KeyS", false),
+    ("ShiftLeft", false),
+    ("MetaLeft", false),
+];
+
+/// Injeta Win + Shift + S usando a mesma rotina de teclas do motor. Retorna
+/// `true` quando o cancelamento ou a pausa interrompeu a sequência; nesse
+/// caso `execute_macro` solta as teclas que continuarem em `held_keys`.
+fn run_screenshot(cancel: &CancelToken, paused: &AtomicBool, held_keys: &mut Vec<String>) -> bool {
+    for (id, down) in SCREENSHOT_SEQUENCE {
+        if cancel.is_cancelled() || paused.load(Ordering::Relaxed) {
+            return true;
+        }
+        send_key(id, down);
+        if down {
+            if !held_keys.iter().any(|held| held == id) {
+                held_keys.push(id.to_string());
+            }
+        } else {
+            held_keys.retain(|held| held != id);
+        }
+        if wait_cancelable(SCREENSHOT_KEY_INTERVAL_MS, cancel, paused) {
+            return true;
+        }
+    }
+    false
 }
 
 fn log_hotkey_failure(message: &str) {
@@ -1936,5 +1986,20 @@ mod tests {
             Action::Key { id, down: true, .. } if id == "KeyA"
         ));
         assert_eq!(rec.actions.len(), 5);
+    }
+
+    #[test]
+    fn screenshot_sends_win_shift_s_in_the_expected_order() {
+        assert_eq!(
+            SCREENSHOT_SEQUENCE,
+            [
+                ("MetaLeft", true),
+                ("ShiftLeft", true),
+                ("KeyS", true),
+                ("KeyS", false),
+                ("ShiftLeft", false),
+                ("MetaLeft", false),
+            ]
+        );
     }
 }

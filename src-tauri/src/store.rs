@@ -546,6 +546,27 @@ mod tests {
     }
 
     #[test]
+    fn loads_version_3_profile_without_screenshot_action() {
+        let root = temp_root();
+        save_to(&root, &data_with_two_profiles()).unwrap();
+
+        // Rewrites the profile with the previous format version and without
+        // macroOrder, as an older Macrit installation would have saved it.
+        let path = profile_file(&root, "p1");
+        let mut file: ProfileFile =
+            serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+        file.version = 3;
+        file.macro_order.clear();
+        fs::write(&path, serde_json::to_string_pretty(&file).unwrap()).unwrap();
+
+        let (loaded, warnings) = load_from(&root);
+        assert!(warnings.is_empty());
+        assert!(loaded.profiles.iter().any(|p| p.id == "p1"));
+        assert!(loaded.macros.iter().any(|m| m.id == "m1"));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn corrupt_profile_is_isolated_and_backed_up() {
         let root = temp_root();
         save_to(&root, &data_with_two_profiles()).unwrap();

@@ -75,3 +75,12 @@ Os dados deixam de ficar em um único `macrit.json`. `settings.json` guarda apena
 As gravações são atômicas e arquivos corrompidos são isolados como `.bak` sem impedir o carregamento dos demais perfis. O formato antigo é migrado automaticamente, com cópia em `backups/` e validação antes de remover o arquivo antigo.
 
 **Motivo:** evitar que um perfil corrompido derrube todos os outros, eliminar conflitos entre perfis e permitir evolução independente do formato de cada arquivo.
+
+## ADR-011 - Ação de sistema Captura de tela e compatibilidade do perfil
+**Status:** adotada
+
+A ação de sistema `screenshot` (Captura de tela) injeta Win + Shift + S pela mesma rotina de teclas do motor, com a sequência cancelável e as teclas incluídas no controle de teclas presas. Ela é aditiva no formato do perfil, que passa para a versão 4; perfis das versões anteriores continuam abertos normalmente.
+
+Uma versão antiga do Macrit que não conhece `screenshot` considera o arquivo de perfil inválido. Por isso o perfil inteiro, e não apenas a macro, fica indisponível nessa versão: o arquivo é copiado para `profiles/<id>.bak` e removido da pasta ativa, preservando todos os dados. Recuperação: com a versão nova instalada, renomear o `.bak` de volta para `<id>.json` na pasta `profiles` e reabrir o programa.
+
+**Motivo:** registrar a nova ação sem migração destrutiva e deixar explícito o comportamento entre versões.

@@ -19,6 +19,7 @@
 - Corrigido: o nome da macro durante o arrasto não é mais cortado; ele fica dentro da janela, muda de lado perto das bordas e encurta nomes longos com reticências.
 - Corrigido: o X voltou a funcionar depois de abrir o Macrit pelo atalho enquanto ele estava na bandeja; a opção de ir para a bandeja agora vale para qualquer forma de abrir a janela.
 - Novo: com "Abrir junto com o Windows" e "Ir para a bandeja ao clicar em fechar" ligados, o Macrit inicia direto na bandeja, sem mostrar a janela e com as macros ativas.
+- Novo: ação de sistema "Captura de tela" nas macros, equivalente a Win + Shift + S.
 
 ### es
 - Corregido: durante la grabación, las combinaciones con Win, como Win + Shift + S, se graban sin ejecutar la acción de Windows.
@@ -37,6 +38,7 @@
 - Corregido: el nombre de la macro al arrastrar ya no se recorta; queda dentro de la ventana, cambia de lado cerca de los bordes y acorta los nombres largos con puntos suspensivos.
 - Corregido: la X volvió a funcionar después de abrir Macrit desde el acceso directo mientras estaba en la bandeja; la opción de ir a la bandeja ahora se respeta al abrir la ventana de cualquier forma.
 - Nuevo: con "Abrir junto con Windows" y "Ir a la bandeja al cerrar" activados, Macrit inicia directamente en la bandeja, sin mostrar la ventana y con las macros activas.
+- Nuevo: acción de sistema "Captura de pantalla" en las macros, equivalente a Win + Shift + S.
 
 ### en
 - Fixed: while recording, Win combinations such as Win + Shift + S are recorded without running the Windows action.
@@ -55,3 +57,4 @@
 - Fixed: the macro name shown while dragging is no longer clipped; it stays inside the window, flips sides near the edges and shortens long names with an ellipsis.
 - Fixed: the X button works again after opening Macrit from the shortcut while it was in the tray; the close-to-tray option now applies however the window is opened.
 - New: with both "Start with Windows" and "Go to tray when closing" enabled, Macrit starts directly in the tray, without showing the window and with macros active.
+- New: "Screenshot" system action in macros, equivalent to Win + Shift + S.

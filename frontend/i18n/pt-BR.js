@@ -95,6 +95,8 @@ window.MacritI18n["pt-BR"] = {
   "system.suspend.desc": "Coloca o computador em suspensão",
   "system.taskManager.label": "Abrir Gerenciador de Tarefas",
   "system.taskManager.desc": "Abre o Gerenciador de Tarefas",
+  "system.screenshot.label": "Captura de tela",
+  "system.screenshot.desc": "Abre a ferramenta de recorte de tela do Windows",
   "actions.system": "Sistema",
 
   "mouse.M1": "Clique primário",

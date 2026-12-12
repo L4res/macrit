@@ -7,9 +7,10 @@ pub const DEFAULT_PROFILE_ID: &str = "default";
 pub const APP_DATA_VERSION: u32 = 4;
 pub const SETTINGS_FILE_VERSION: u32 = 1;
 /// Version 2 adds the `scroll` macro step. Version 3 adds the persisted
-/// `macroOrder` list. Older files stay readable because both fields are
-/// additive and no existing shape changed.
-pub const PROFILE_FILE_VERSION: u32 = 3;
+/// `macroOrder` list. Version 4 adds the `screenshot` system action. Older
+/// files stay readable because all changes are additive and no existing shape
+/// changed.
+pub const PROFILE_FILE_VERSION: u32 = 4;
 pub const DEFAULT_KEYBOARD_SIZE: &str = "100";
 pub const DEFAULT_KEYBOARD_LAYOUT: &str = "abnt2";
 
@@ -88,6 +89,7 @@ pub enum SystemAction {
     Restart,
     Suspend,
     TaskManager,
+    Screenshot,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -602,5 +604,54 @@ mod tests {
             .bindings
             .iter()
             .any(|b| b.macro_id.as_deref() == Some("m1")));
+    }
+
+    #[test]
+    fn screenshot_system_action_round_trips() {
+        let action = Action::System {
+            action: SystemAction::Screenshot,
+        };
+        let value = serde_json::to_value(&action).unwrap();
+        assert_eq!(
+            value,
+            serde_json::json!({"kind": "system", "action": "screenshot"})
+        );
+        let parsed: Action = serde_json::from_value(value).unwrap();
+        assert!(matches!(
+            parsed,
+            Action::System {
+                action: SystemAction::Screenshot
+            }
+        ));
+    }
+
+    #[test]
+    fn version_3_profile_without_screenshot_still_deserializes() {
+        let raw = r#"{
+            "version": 3,
+            "id": "default",
+            "name": "Default",
+            "isDefault": true,
+            "keyboardSize": "100",
+            "keyboardLayout": "abnt2",
+            "macroOrder": ["m1"],
+            "macros": [{
+                "id": "m1",
+                "profileId": "default",
+                "name": "Sistema",
+                "macroType": "once",
+                "actions": [{"kind": "system", "action": "taskManager"}]
+            }],
+            "bindings": []
+        }"#;
+        let file: ProfileFile = serde_json::from_str(raw).unwrap();
+        assert_eq!(file.version, 3);
+        assert_eq!(file.macros.len(), 1);
+        assert!(matches!(
+            file.macros[0].actions[0],
+            Action::System {
+                action: SystemAction::TaskManager
+            }
+        ));
     }
 }

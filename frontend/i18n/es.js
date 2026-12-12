@@ -95,6 +95,8 @@ window.MacritI18n.es = {
   "system.suspend.desc": "Pone el equipo en suspensión",
   "system.taskManager.label": "Abrir Administrador de tareas",
   "system.taskManager.desc": "Abre el Administrador de tareas",
+  "system.screenshot.label": "Captura de pantalla",
+  "system.screenshot.desc": "Abre la herramienta de recorte de pantalla de Windows",
   "actions.system": "Sistema",
 
   "mouse.M1": "Clic primario",

@@ -23,7 +23,7 @@ O Macrit permite criar macros, que são sequências de ações executadas com um
 
 - **Perfis independentes:** crie um perfil para cada programa ou jogo. Cada perfil tem suas próprias macros e atribuições. O perfil `Default` é o padrão do sistema e não executa macros.
 - **Gravação de macros:** grave teclas e cliques do mouse (M1 a M5) e os intervalos entre eles, ou monte a sequência manualmente.
-- **Outras ações:** além de teclas e cliques, uma macro pode abrir um programa (.exe), controlar o sistema (bloquear, desligar, reiniciar, suspender ou abrir o Gerenciador de Tarefas) e esperar um tempo (atraso) entre as etapas.
+- **Outras ações:** além de teclas e cliques, uma macro pode abrir um programa (.exe), controlar o sistema (bloquear, desligar, reiniciar, suspender, abrir o Gerenciador de Tarefas ou abrir a ferramenta de captura de tela, equivalente a Win + Shift + S) e esperar um tempo (atraso) entre as etapas.
 - **Três tipos de macro:**
 
   | Tipo | Como funciona |

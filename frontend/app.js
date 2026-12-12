@@ -88,6 +88,11 @@
       icon: "task_alt",
       descKey: "system.taskManager.desc",
     },
+    screenshot: {
+      labelKey: "system.screenshot.label",
+      icon: "screenshot",
+      descKey: "system.screenshot.desc",
+    },
   };
 
   const MOUSE_KEYS = { M1: "M1", M2: "M2", M3: "M3", M4: "M4", M5: "M5" };
