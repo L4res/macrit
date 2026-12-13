@@ -54,7 +54,7 @@ Dicas rápidas:
 
 Como o instalador ainda não tem certificado de assinatura de código (que é pago), o Windows pode mostrar o aviso "O Windows protegeu o computador" na primeira vez. Para continuar, clique em **Mais informações** e depois em **Executar assim mesmo**.
 
-Para desinstalar, use **Configurações do Windows > Aplicativos instalados**. Seus perfis e macros ficam guardados em `%APPDATA%\Macrit` e não são apagados na desinstalação.
+Para desinstalar, use **Configurações do Windows > Aplicativos instalados**. Seus perfis e macros ficam guardados em `%APPDATA%\Macrit`. Por padrão, eles continuam lá depois da desinstalação; para apagá-los, marque a opção **Remover dados do programa** na tela de desinstalação. Essa opção também apaga a pasta `%APPDATA%\Macrit` inteira, incluindo perfis, macros, backups e configurações, e não pode ser desfeita. Atualizações nunca apagam esses dados.
 
 ## Como atualizar
 

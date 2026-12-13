@@ -3,6 +3,7 @@
 ## Não lançado
 
 ### pt-BR
+- Melhoria: ao desinstalar, a opção "Remover dados do programa" agora também apaga seus perfis e macros em `%APPDATA%\Macrit`.
 - Corrigido: durante a gravação, combinações com Win, como Win + Shift + S, são gravadas sem executar a ação do Windows.
 - Corrigido: ao parar a gravação com teclas pressionadas, os "soltar" que faltavam são completados e nenhuma tecla fica presa.
 - Corrigido: a tecla Alt agora é gravada e executada nas macros, incluindo Alt esquerdo e Alt direito.
@@ -30,6 +31,7 @@
 - Melhoria: ao importar um perfil, o seletor de arquivos agora abre na pasta Downloads.
 
 ### es
+- Mejora: al desinstalar, la opción "Eliminar datos de la aplicación" ahora también borra tus perfiles y macros en `%APPDATA%\Macrit`.
 - Corregido: durante la grabación, las combinaciones con Win, como Win + Shift + S, se graban sin ejecutar la acción de Windows.
 - Corregido: al detener la grabación con teclas presionadas, se completan los "soltar" que faltaban y ninguna tecla queda atascada.
 - Corregido: la tecla Alt ahora se graba y se ejecuta en las macros, incluido Alt izquierdo y Alt derecho.
@@ -57,6 +59,7 @@
 - Mejora: al importar un perfil, el selector de archivos ahora se abre en la carpeta Descargas.
 
 ### en
+- Improved: when uninstalling, the "Remove app data" option now also deletes your profiles and macros in `%APPDATA%\Macrit`.
 - Fixed: while recording, Win combinations such as Win + Shift + S are recorded without running the Windows action.
 - Fixed: stopping a recording with keys still pressed now completes the missing releases, so no key stays stuck.
 - Fixed: the Alt key is now recorded and executed in macros, including left and right Alt.

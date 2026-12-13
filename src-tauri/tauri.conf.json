@@ -42,7 +42,8 @@
         "displayLanguageSelector": true,
         "installerIcon": "icons/macrit.ico",
         "uninstallerIcon": "icons/macrit.ico",
-        "startMenuFolder": "Macrit"
+        "startMenuFolder": "Macrit",
+        "installerHooks": "nsis/installer-hooks.nsh"
       }
     }
   },
