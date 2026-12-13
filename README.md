@@ -1,16 +1,18 @@
-<h1 align="center">Macrit</h1>
-
-<img src="frontend/assets/logo.png" alt="Logo do Macrit" width="170" align="left">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/macrit-logo-dark.png">
+  <source media="(prefers-color-scheme: light)" srcset="docs/images/macrit-logo-light.png">
+  <img src="docs/images/macrit-logo-dark.png" alt="Macrit" width="170" align="left">
+</picture>
 
 <p align="center">
-  <br>
+  <br><br>
   Central de macros para teclado e mouse no Windows.<br>
   Gratuito, sem anúncios e de código aberto.
 </p>
 
 <p align="center">
   <a href="https://github.com/L4res/macrit/releases/latest"><strong>Baixar a última versão</strong></a>
-  <br><br><br>
+  <br><br>
 </p>
 
 <br clear="left">
