@@ -33,3 +33,6 @@ src-tauri/target/
 
 # Agents
 AGENTS.md
+
+# Changelog local (não versionado)
+CHANGELOG.md

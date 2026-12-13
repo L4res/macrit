@@ -230,3 +230,11 @@ A futura tela de dispositivos deve distinguir:
 - correção manual independente para padrão físico e layout lógico.
 
 Não afirmar que o sistema identificou o padrão físico só porque identificou VID/PID.
+
+## 10. Patch notes e CHANGELOG local
+
+`CHANGELOG.md` é um arquivo local, listado no `.gitignore`: não é versionado, não aparece no GitHub e nenhum documento do repositório deve apontar para ele. Ele guarda as notas em pt-BR, es e en em `## Não lançado` e `## Lançado`, com as versões mais novas no topo de "Lançado".
+
+`scripts/changelog-release.mjs` é Node.js puro, sem dependências, executado da raiz como `node scripts/changelog-release.mjs vX.Y.Z`. Ele valida a tag, move todo o conteúdo de "Não lançado" para `### <tag> - <data local AAAA-MM-DD>` no topo de "Lançado" (criando a seção se faltar), esvazia "Não lançado" mantendo o título, é idempotente por versão e grava atomicamente preservando LF/CRLF, BOM e o restante do texto. Com "Não lançado" vazio ele não grava e informa; com arquivo ausente ou fora do formato esperado ele não altera nada e sai com código de erro.
+
+**Contrato do alias:** o alias global `git new-release` não faz parte do repositório. Depois do push bem-sucedido da tag, ele roda o script quando `CHANGELOG.md` e `scripts/changelog-release.mjs` existem e, se o script falhar, apenas mostra um aviso, porque a release já foi publicada. O script nunca faz commit, tag nem push. Testes: `npm test` (`scripts/changelog-release.test.mjs`).
