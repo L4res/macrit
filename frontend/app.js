@@ -212,6 +212,10 @@
     return `<span class="material-symbols-outlined ${cls}" aria-hidden="true">${name}</span>`;
   }
 
+  function reorderArrowsIcon() {
+    return `<svg class="macro-grip-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linejoin="miter" stroke-linecap="butt" aria-hidden="true" focusable="false"><path d="M7 3v16M2 14l5 5 5-5"/><path d="M17 21V5M12 10l5-5 5 5"/></svg>`;
+  }
+
   function logoMarkup() {
     return `<img class="brand-logo" src="assets/logo.png" alt="Macrit" draggable="false" />`;
   }
@@ -1369,7 +1373,7 @@
       ? t("macro.reorderDisabled")
       : t("macro.reorderHandle");
     return `<div class="macro-item" role="button" tabindex="0" draggable="false" data-macro-id="${esc(macro.id)}" title="${esc(t("macro.dragHint"))}" aria-label="${esc(`${macro.name} — ${t("macro.dragHint")}`)}">
-      <button type="button" class="macro-grip ${reorderDisabled ? "disabled" : ""}" data-reorder-handle="${esc(macro.id)}" title="${esc(reorderLabel)}" aria-label="${esc(reorderLabel)}" ${reorderDisabled ? 'aria-disabled="true" disabled' : ""}>${icon("drag_indicator")}</button>
+      <button type="button" class="macro-grip ${reorderDisabled ? "disabled" : ""}" data-reorder-handle="${esc(macro.id)}" title="${esc(reorderLabel)}" aria-label="${esc(reorderLabel)}" ${reorderDisabled ? 'aria-disabled="true" disabled' : ""}>${reorderArrowsIcon()}</button>
       ${macroBadgesMarkup(macro)}
       <span class="macro-info">
         <span class="macro-name">${esc(macro.name)}</span>

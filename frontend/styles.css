@@ -1357,9 +1357,10 @@ button:disabled {
     border-color 80ms ease-out;
 }
 
-.macro-grip .material-symbols-outlined {
-  font-size: 16px;
-  line-height: 1;
+.macro-grip .macro-grip-icon {
+  display: block;
+  width: 16px;
+  height: 16px;
 }
 
 .macro-item:hover .macro-grip,

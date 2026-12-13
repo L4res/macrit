@@ -32,6 +32,7 @@
 - Melhoria: ao importar um perfil, o seletor de arquivos agora abre na pasta Downloads.
 - Melhoria: o tema "Night" agora se chama "Noite" em português.
 - Melhoria: a mensagem da tela inicial agora é exibida em duas linhas.
+- Melhoria: novo ícone de setas para reorganizar as macros da lista.
 
 ### es
 - Mejora: el diseño QWERTY latinoamericano ahora sigue el teclado en español, con Enter en forma de L (Intro) y etiquetas en español.
@@ -63,6 +64,7 @@
 - Mejora: al importar un perfil, el selector de archivos ahora se abre en la carpeta Descargas.
 - Mejora: el tema "Night" ahora se llama "Noite" en portugués.
 - Mejora: el mensaje de la pantalla de inicio ahora se muestra en dos líneas.
+- Mejora: nuevo icono de flechas para reordenar las macros de la lista.
 
 ### en
 - Improved: the Latin American QWERTY layout now follows the Spanish keyboard, with an L-shaped Enter (Intro) and Spanish labels.
@@ -94,3 +96,4 @@
 - Improved: when importing a profile, the file picker now opens in the Downloads folder.
 - Improved: the "Night" theme is now called "Noite" in Portuguese.
 - Improved: the home screen message is now displayed on two lines.
+- Improved: new arrows icon for reordering macros in the list.
