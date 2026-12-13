@@ -3,6 +3,8 @@
 ## Não lançado
 
 ### pt-BR
+- Melhoria: cadeado do botão M1 melhor centralizado no mouse
+- Melhoria: nos temas claros, o botão M1 do mouse agora é mais escuro que o M2
 - Melhoria: o layout Latin American QWERTY agora segue o teclado em espanhol, com Enter em formato L (Intro) e rótulos em espanhol.
 - Melhoria: ao desinstalar, a opção "Remover dados do programa" agora também apaga seus perfis e macros em `%APPDATA%\Macrit`.
 - Corrigido: durante a gravação, combinações com Win, como Win + Shift + S, são gravadas sem executar a ação do Windows.
@@ -35,6 +37,8 @@
 - Melhoria: novo ícone de setas para reorganizar as macros da lista.
 
 ### es
+- Mejora: el candado del botón M1 está mejor centrado en el ratón
+- Mejora: en los temas claros, el botón M1 del ratón ahora es más oscuro que el M2
 - Mejora: el diseño QWERTY latinoamericano ahora sigue el teclado en español, con Enter en forma de L (Intro) y etiquetas en español.
 - Mejora: al desinstalar, la opción "Eliminar datos de la aplicación" ahora también borra tus perfiles y macros en `%APPDATA%\Macrit`.
 - Corregido: durante la grabación, las combinaciones con Win, como Win + Shift + S, se graban sin ejecutar la acción de Windows.
@@ -67,6 +71,8 @@
 - Mejora: nuevo icono de flechas para reordenar las macros de la lista.
 
 ### en
+- Improved: the M1 button lock is better centered on the mouse
+- Improved: on light themes, the mouse M1 button is now darker than M2
 - Improved: the Latin American QWERTY layout now follows the Spanish keyboard, with an L-shaped Enter (Intro) and Spanish labels.
 - Improved: when uninstalling, the "Remove app data" option now also deletes your profiles and macros in `%APPDATA%\Macrit`.
 - Fixed: while recording, Win combinations such as Win + Shift + S are recorded without running the Windows action.

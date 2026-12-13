@@ -79,9 +79,14 @@
   --svg-line: #cfd4dc;
   --svg-body: #eef0f3;
   --svg-body-stroke: #aeb5c0;
-  --svg-m1: #f5f6f8;
   --svg-stroke: #b6bcc6;
   --svg-m2: #e8eaee;
+  /* Light theme: M2 keeps its current tone. M1 is derived from it and takes
+     the same OKLab lightness step the M2 takes from --svg-body, multiplied
+     by 3 (x2 was almost imperceptible in Flashbang). */
+  --svg-m2-shade: 1.87%; /* M2 against --svg-body (OKLab L) */
+  --svg-m1-shade: 3.81%; /* black mixed over M2 => 3x that step */
+  --svg-m1: color-mix(in oklab, var(--svg-m2), black var(--svg-m1-shade));
   --svg-wheel: #ffffff;
   --svg-wheel-stroke: #6b7280;
   --svg-side-default: #e2e5ea;
@@ -310,9 +315,13 @@
   --svg-line: #ddcdb9;
   --svg-body: #fffaf3;
   --svg-body-stroke: #c7b39d;
-  --svg-m1: #f7f1e8;
   --svg-stroke: #c5b19b;
   --svg-m2: #f2e8db;
+  /* Light theme: M2 keeps its current tone. M1 is derived from it and takes
+     the same OKLab lightness step the M2 takes from --svg-body, times 2. */
+  --svg-m2-shade: 5.24%; /* M2 against --svg-body (OKLab L) */
+  --svg-m1-shade: 5.53%; /* black mixed over M2 => 2x that step */
+  --svg-m1: color-mix(in oklab, var(--svg-m2), black var(--svg-m1-shade));
   --svg-wheel: #fffaf3;
   --svg-wheel-stroke: #8c7663;
   --svg-side-default: #eadbc9;
