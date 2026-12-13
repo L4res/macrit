@@ -1,17 +1,19 @@
-<p align="center">
-  <img src="frontend/assets/logo.png" alt="Logo do Macrit" width="160">
-</p>
-
 <h1 align="center">Macrit</h1>
 
+<img src="frontend/assets/logo.png" alt="Logo do Macrit" width="170" align="left">
+
 <p align="center">
+  <br>
   Central de macros para teclado e mouse no Windows.<br>
   Gratuito, sem anúncios e de código aberto.
 </p>
 
 <p align="center">
   <a href="https://github.com/L4res/macrit/releases/latest"><strong>Baixar a última versão</strong></a>
+  <br><br><br>
 </p>
+
+<br clear="left">
 
 ---
 
@@ -21,7 +23,7 @@ O Macrit permite criar macros, que são sequências de ações executadas com um
 
 ## O que ele faz
 
-- **Perfis independentes:** crie um perfil para cada programa ou jogo. Cada perfil tem suas próprias macros e atribuições. O perfil `Default` é o padrão do sistema e não executa macros.
+- **Perfis independentes:** crie um perfil para cada programa ou jogo. Cada perfil tem suas próprias macros e atribuições.
 - **Gravação de macros:** grave teclas e cliques do mouse (M1 a M5) e os intervalos entre eles, ou monte a sequência manualmente.
 - **Outras ações:** além de teclas e cliques, uma macro pode abrir um programa (.exe), controlar o sistema (bloquear, desligar, reiniciar, suspender, abrir o Gerenciador de Tarefas ou abrir a ferramenta de captura de tela, equivalente a Win + Shift + S) e esperar um tempo (atraso) entre as etapas.
 - **Três tipos de macro:**
@@ -36,7 +38,29 @@ O Macrit permite criar macros, que são sequências de ações executadas com um
 
 ## Como usar
 
-1. Na tela inicial, escolha um perfil no menu **Selecionar perfil** (ou crie um novo pelo item **Criar novo perfil**, no mesmo menu) e depois o dispositivo: teclado ou mouse. O item **Importar perfil** aceita um arquivo `.json` exportado pela versão atual, abre o seletor na pasta Downloads (ou na Área de Trabalho, se Downloads não existir), valida o conteúdo e mostra um resumo antes de adicionar o perfil. A importação sempre cria um perfil novo, sem ativar automaticamente e sem executar nenhuma macro.
+### Criar um perfil
+
+1. Na tela inicial, clique em **Selecionar perfil**, no topo.
+2. No menu, clique em **Criar novo perfil**.
+3. Digite o nome do perfil, escolha o tamanho do teclado (**100%**, **80%** ou **60%**) e o layout (**ABNT2**, **US QWERTY** ou **Latin American QWERTY**) e confirme. Se já existir um perfil com o mesmo nome, o Macrit avisa antes de criar.
+4. Para usar o perfil, escolha-o no mesmo menu. O nome do perfil selecionado aparece no botão do topo (**Selecionar perfil: nome**).
+
+O tamanho e o layout do teclado podem ser trocados depois, no rodapé da tela do teclado, e valem só para aquele perfil.
+
+### Importar um perfil
+
+Use esta opção para trazer um perfil de outra pessoa ou de outro computador.
+
+1. Pegue o arquivo `.json` do perfil. Os perfis ficam na pasta `%APPDATA%\Macrit\profiles` do computador de quem os criou; para compartilhar um perfil, basta copiar o arquivo dele dessa pasta.
+2. No menu **Selecionar perfil**, clique em **Importar perfil**. O seletor de arquivos abre na pasta Downloads (ou na Área de Trabalho, se não houver Downloads) e só aceita arquivos `.json`.
+3. Escolha o arquivo. O Macrit valida o conteúdo e mostra um resumo antes de adicionar. Se o arquivo for inválido, aparece uma mensagem explicando o problema e nada é importado.
+4. Confirme. O perfil entra na lista como um perfil novo, sem ser ativado e sem executar nenhuma macro. Escolha-o no menu quando quiser usá-lo.
+
+> Importe apenas perfis de pessoas de confiança: um perfil pode ter macros que abrem programas ou executam ações do sistema.
+
+### Criar e usar macros
+
+1. Com o perfil escolhido, selecione o dispositivo na tela inicial: **teclado** ou **mouse**.
 2. Clique em **Criar novo macro**, escolha o tipo, grave ou monte as etapas e salve.
 3. Vincule a macro a uma tecla ou botão: arraste a macro da lista até ele, ou clique no botão e escolha **Selecionar macro**. Também é possível redefinir ou desativar um botão (o clique primário do mouse nunca pode ser desativado).
 4. Pronto: ao pressionar aquele botão com o perfil ativo, a macro é executada.
