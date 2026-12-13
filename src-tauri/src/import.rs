@@ -12,7 +12,7 @@ use crate::model::{
 use serde::Serialize;
 use serde_json::{Map, Value};
 use std::collections::{HashMap, HashSet};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 pub const MAX_IMPORT_BYTES: u64 = 10 * 1024 * 1024;
 pub const MAX_IMPORT_MACROS: usize = 500;
@@ -132,6 +132,16 @@ pub fn filter_label(language: &str) -> &'static str {
         "en" => "JSON files",
         _ => "Arquivos JSON",
     }
+}
+
+/// Picks the first candidate that still exists and is a directory. Used by the
+/// file picker so it opens in Downloads, falling back to the Desktop. The paths
+/// must come from the system known-folder API, never from a hand-built string.
+pub fn initial_directory(downloads: Option<PathBuf>, desktop: Option<PathBuf>) -> Option<PathBuf> {
+    [downloads, desktop]
+        .into_iter()
+        .flatten()
+        .find(|path| path.is_dir())
 }
 
 fn trim_issues(mut issues: Vec<ImportIssue>) -> Vec<ImportIssue> {
@@ -888,6 +898,77 @@ mod tests {
             }}"#,
             action_key("KeyA")
         )
+    }
+
+    fn temp_dir(label: &str) -> PathBuf {
+        let mut path = std::env::temp_dir();
+        path.push(format!("macrit-import-{}-{}", label, uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&path).unwrap();
+        path
+    }
+
+    fn temp_file(label: &str) -> PathBuf {
+        let mut path = std::env::temp_dir();
+        path.push(format!(
+            "macrit-import-{}-{}.json",
+            label,
+            uuid::Uuid::new_v4()
+        ));
+        std::fs::write(&path, b"x").unwrap();
+        path
+    }
+
+    #[test]
+    fn picks_the_existing_downloads_folder_first() {
+        let downloads = temp_dir("downloads");
+        let desktop = temp_dir("desktop");
+        let result = initial_directory(Some(downloads.clone()), Some(desktop.clone()));
+        assert_eq!(result, Some(downloads.clone()));
+        std::fs::remove_dir_all(downloads).unwrap();
+        std::fs::remove_dir_all(desktop).unwrap();
+    }
+
+    #[test]
+    fn falls_back_to_desktop_when_downloads_is_missing() {
+        let downloads = temp_dir("missing-downloads");
+        std::fs::remove_dir_all(&downloads).unwrap();
+        let desktop = temp_dir("desktop");
+        let result = initial_directory(Some(downloads), Some(desktop.clone()));
+        assert_eq!(result, Some(desktop.clone()));
+        std::fs::remove_dir_all(desktop).unwrap();
+    }
+
+    #[test]
+    fn returns_none_when_neither_folder_exists() {
+        let downloads = temp_dir("missing-downloads");
+        let desktop = temp_dir("missing-desktop");
+        std::fs::remove_dir_all(&downloads).unwrap();
+        std::fs::remove_dir_all(&desktop).unwrap();
+        assert_eq!(initial_directory(Some(downloads), Some(desktop)), None);
+    }
+
+    #[test]
+    fn ignores_a_candidate_that_is_a_file() {
+        let file = temp_file("downloads");
+        let desktop = temp_dir("desktop");
+        assert_eq!(
+            initial_directory(Some(file.clone()), Some(desktop.clone())),
+            Some(desktop.clone())
+        );
+        std::fs::remove_dir_all(desktop).unwrap();
+        std::fs::remove_file(file).unwrap();
+    }
+
+    #[test]
+    fn ignores_files_in_every_candidate() {
+        let downloads = temp_file("downloads");
+        let desktop = temp_file("desktop");
+        assert_eq!(
+            initial_directory(Some(downloads.clone()), Some(desktop.clone())),
+            None
+        );
+        std::fs::remove_file(downloads).unwrap();
+        std::fs::remove_file(desktop).unwrap();
     }
 
     #[test]

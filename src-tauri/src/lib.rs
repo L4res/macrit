@@ -454,12 +454,23 @@ fn pick_executable() -> Option<String> {
 }
 
 #[tauri::command]
-fn pick_import_profile(state: tauri::State<'_, AppState>) -> import::ImportPickOutcome {
+fn pick_import_profile(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, AppState>,
+) -> import::ImportPickOutcome {
     let language = state.data.lock().unwrap().language.clone();
-    let picked = rfd::FileDialog::new()
+    let mut dialog = rfd::FileDialog::new()
         .add_filter(import::filter_label(&language), &["json"])
-        .set_title(import::pick_title(&language))
-        .pick_file();
+        .set_title(import::pick_title(&language));
+    // rfd maps this to IFileDialog::SetFolder on Windows, which initializes the
+    // dialog in the given folder instead of the last folder the shell remembers.
+    if let Some(directory) = import::initial_directory(
+        app.path().download_dir().ok(),
+        app.path().desktop_dir().ok(),
+    ) {
+        dialog = dialog.set_directory(directory);
+    }
+    let picked = dialog.pick_file();
     let Some(path) = picked else {
         return import::ImportPickOutcome {
             canceled: true,
