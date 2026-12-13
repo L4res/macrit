@@ -25,6 +25,7 @@
 - Novo: aviso quando o arquivo do perfil não puder ser renomeado; os dados são preservados e o ajuste é tentado na próxima gravação.
 - Melhoria: o botão Abrir pasta de dados agora fica em Configurações.
 - Novo: a versão em Configurações > Sobre abre a página da release no GitHub.
+- Melhoria: removido o botão duplicado "Criar perfil" da barra superior; para criar um perfil, use o menu "Selecionar perfil".
 
 ### es
 - Corregido: durante la grabación, las combinaciones con Win, como Win + Shift + S, se graban sin ejecutar la acción de Windows.
@@ -49,6 +50,7 @@
 - Nuevo: aviso cuando no se pueda renombrar el archivo del perfil; los datos se conservan y el ajuste se intenta en la próxima grabación.
 - Mejora: el botón Abrir carpeta de datos ahora está en Configuración.
 - Nuevo: la versión en Configuración > Acerca de abre la página de la release en GitHub.
+- Mejora: se eliminó el botón duplicado "Crear perfil" de la barra superior; para crear un perfil, use el menú "Seleccionar perfil".
 
 ### en
 - Fixed: while recording, Win combinations such as Win + Shift + S are recorded without running the Windows action.
@@ -73,3 +75,4 @@
 - New: warning when the profile file cannot be renamed; data is preserved and the adjustment is retried on the next save.
 - Improved: the Open data folder button now lives in Settings.
 - New: the version in Settings > About opens the GitHub release page.
+- Improved: removed the duplicate "Create profile" button from the top bar; to create a profile, use the "Select profile" menu.

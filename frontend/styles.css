@@ -467,6 +467,21 @@ button:disabled {
   right: auto;
 }
 
+#profile-menu {
+  display: flex;
+  flex-direction: column;
+  max-height: calc(100vh - 88px);
+}
+
+#profile-menu[hidden] {
+  display: none;
+}
+
+#profile-menu .profile-menu-list {
+  overflow-y: auto;
+  min-height: 0;
+}
+
 @keyframes menu-in {
   from {
     opacity: 0;

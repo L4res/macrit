@@ -1077,7 +1077,7 @@
       .join("");
     return `<div class="menu" id="profile-menu" hidden>
       <div class="menu-label">${esc(t("device.profileMenu"))}</div>
-      ${items}
+      <div class="profile-menu-list">${items}</div>
       <div class="menu-sep"></div>
       <button type="button" class="menu-item" style="color:var(--primary)" data-open-profile>
         ${icon("add")}<span style="font-weight:600">${esc(t("device.createNewProfile"))}</span>
@@ -1110,9 +1110,6 @@
             </button>
             ${profileMenuMarkup()}
           </div>
-          <button type="button" class="btn btn-primary" id="top-create-profile">
-            ${icon("add")} ${esc(t("device.createProfile"))}
-          </button>
         </div>
       </header>
 
@@ -1202,7 +1199,6 @@
       menu.hidden = !menu.hidden;
       menuBtn.setAttribute("aria-expanded", String(!menu.hidden));
     });
-    document.getElementById("top-create-profile").addEventListener("click", openProfileDialog);
     document.querySelectorAll("[data-open-profile]").forEach((el) =>
       el.addEventListener("click", openProfileDialog),
     );

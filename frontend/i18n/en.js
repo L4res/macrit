@@ -146,7 +146,6 @@ window.MacritI18n.en = {
   "device.bound.many": "{count} buttons are active.",
   "device.homeNote": "Don't forget to create individual profiles for your programs and games.",
   "device.selectProfile": "Select profile:",
-  "device.createProfile": "Create profile",
   "device.profileSelected": "Profile \"{name}\" selected.",
   "device.profileMenu": "Profiles",
   "device.defaultProfile": "Default profile",
