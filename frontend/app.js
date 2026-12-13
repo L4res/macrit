@@ -125,6 +125,7 @@
 
   const DEFAULT_KEYBOARD_SIZE = "100";
   const DEFAULT_KEYBOARD_LAYOUT = "abnt2";
+  const KEYBOARD_LAYOUT_DATA = globalThis.MacritKeyboardLayout;
 
   const KEYBOARD_SIZES = [
     { id: "100", labelKey: "keyboardSize.100" },
@@ -145,86 +146,6 @@
   function t(key, vars) {
     return translateFor(S.language, key, vars);
   }
-
-  // The physical grid stays the same for every logical layout so macro
-  // bindings keep pointing at the same keys. Only the legends change.
-  // This is the single source of key labels: every screen, badge and toast
-  // resolves a physical key id through keyLabel(id, layout).
-  const KEYBOARD_BASE_LABELS = {
-    Escape: "Esc",
-    Tab: "Tab",
-    CapsLock: "Caps",
-    ShiftLeft: "Shift",
-    ShiftRight: "Shift",
-    ControlLeft: "Ctrl",
-    ControlRight: "Ctrl",
-    AltLeft: "Alt",
-    AltRight: "Alt",
-    Enter: "Enter",
-    Backspace: "Backspace",
-    Delete: "Del",
-    Insert: "Ins",
-    Home: "Home",
-    End: "End",
-    PageUp: "PgUp",
-    PageDown: "PgDn",
-    ArrowUp: "↑",
-    ArrowDown: "↓",
-    ArrowLeft: "←",
-    ArrowRight: "→",
-    Backquote: "`",
-    Minus: "-",
-    Equal: "=",
-    BracketLeft: "[",
-    BracketRight: "]",
-    Backslash: "\\",
-    Semicolon: ";",
-    Quote: "'",
-    Comma: ",",
-    Period: ".",
-    Slash: "/",
-    IntlBackslash: "\\",
-    IntlRo: "/",
-    PrintScreen: "PrtSc",
-    ScrollLock: "ScrLk",
-    Pause: "Pause",
-    NumLock: "Num",
-    MetaLeft: "Win",
-    MetaRight: "Win",
-    ContextMenu: "Menu",
-    NumpadAdd: "+",
-    NumpadSubtract: "-",
-    NumpadMultiply: "*",
-    NumpadDivide: "/",
-    NumpadDecimal: ".",
-  };
-
-  const KEYBOARD_LAYOUT_LABELS = {
-    abnt2: {
-      Backquote: "'",
-      BracketLeft: "´",
-      BracketRight: "[",
-      Backslash: "]",
-      Semicolon: "Ç",
-      Quote: "~",
-      Slash: ";",
-      NumpadDecimal: ",",
-      AltRight: "Alt Gr",
-    },
-    usQwerty: {},
-    latinAmericanQwerty: {
-      Backquote: "|",
-      Minus: "'",
-      Equal: "¿",
-      BracketLeft: "´",
-      BracketRight: "+",
-      Backslash: "}",
-      Semicolon: "Ñ",
-      Quote: "{",
-      Slash: "-",
-      NumpadDecimal: ",",
-    },
-  };
 
   const S = {
     theme: "default",
@@ -359,26 +280,16 @@
   }
 
   function keyLabel(id, layout = keyboardSettings().layout) {
-    if (id === "Space") return t("key.space");
-    const layoutLabels = KEYBOARD_LAYOUT_LABELS[layout];
-    if (layoutLabels && Object.prototype.hasOwnProperty.call(layoutLabels, id)) {
-      return layoutLabels[id];
-    }
-    if (Object.prototype.hasOwnProperty.call(KEYBOARD_BASE_LABELS, id)) {
-      return KEYBOARD_BASE_LABELS[id];
-    }
-    if (id.startsWith("Key")) return id.slice(3);
-    if (id.startsWith("Digit")) return id.slice(5);
-    if (id.startsWith("Numpad")) return id.slice(6);
-    if (id.startsWith("vk")) return `VK ${id.slice(2)}`;
-    return id;
+    return KEYBOARD_LAYOUT_DATA.keyLabel(id, layout, t);
   }
 
   function keyFullLabel(id, layout = keyboardSettings().layout) {
     if (id === "PrintScreen") return t("key.printScreenFull");
     if (id === "AltLeft") return t("key.altFull");
     if (id === "AltRight") {
-      return layout === "abnt2" ? keyLabel(id, layout) : t("key.altRightFull");
+      return layout === "abnt2" || layout === "latinAmericanQwerty"
+        ? keyLabel(id, layout)
+        : t("key.altRightFull");
     }
     return keyLabel(id, layout);
   }
@@ -1259,7 +1170,7 @@
           <section class="home-hero">
             <div>
               <h1>${esc(t("device.choose"))}</h1>
-              <p>${esc(t("device.heroLead"))} ${esc(t("device.profilePrefix"))} <strong style="color:var(--on-surface)">${esc(name)}</strong>, ${esc(boundText)}</p>
+              <p>${esc(t("device.heroLead"))}<br>${esc(t("device.profilePrefix"))} <strong style="color:var(--on-surface)">${esc(name)}</strong>, ${esc(boundText)}</p>
             </div>
             <div class="status-pill">
               <span class="status-dot live"></span>
@@ -1405,24 +1316,9 @@
     return S.device === "mouse" ? mouseKeyLabel(id) : keyLabel(id);
   }
 
-  const BADGE_KEY_LABELS = {
-    Space: "Spc",
-    Backspace: "Bksp",
-    Enter: "Ent",
-    Insert: "Ins",
-    ShiftLeft: "Shft",
-    ShiftRight: "Shft",
-    ScrollLock: "Scrl",
-    PrintScreen: "PrtS",
-    ContextMenu: "Menu",
-  };
-
   function macroBadgeText(device, buttonId) {
     if (device === "mouse") return buttonId;
-    const short = BADGE_KEY_LABELS[buttonId];
-    if (short) return short;
-    const label = keyLabel(buttonId);
-    return label.length <= 4 ? label : `${label.slice(0, 3)}…`;
+    return KEYBOARD_LAYOUT_DATA.keyBadgeLabel(buttonId, keyboardSettings().layout, t);
   }
 
   function macroBadgesMarkup(macro) {
@@ -1986,197 +1882,11 @@
     </div>`;
   }
 
-  // Bloco principal do teclado: fileiras com posição e tamanho em unidades.
-  // O layout ABNT2 substitui as fileiras Tab/Caps/Shift na constante abaixo.
-  const KEY_ROWS = [
-    [
-      ["Escape", 1],
-      ["", 2 / 3],
-      ["F1", 1],
-      ["F2", 1],
-      ["F3", 1],
-      ["F4", 1],
-      ["", 2 / 3],
-      ["F5", 1],
-      ["F6", 1],
-      ["F7", 1],
-      ["F8", 1],
-      ["", 2 / 3],
-      ["F9", 1],
-      ["F10", 1],
-      ["F11", 1],
-      ["F12", 1],
-    ],
-    [
-      ["Backquote", 1],
-      ["Digit1", 1],
-      ["Digit2", 1],
-      ["Digit3", 1],
-      ["Digit4", 1],
-      ["Digit5", 1],
-      ["Digit6", 1],
-      ["Digit7", 1],
-      ["Digit8", 1],
-      ["Digit9", 1],
-      ["Digit0", 1],
-      ["Minus", 1],
-      ["Equal", 1],
-      ["Backspace", 2],
-    ],
-    [
-      ["Tab", 1.5],
-      ["KeyQ", 1],
-      ["KeyW", 1],
-      ["KeyE", 1],
-      ["KeyR", 1],
-      ["KeyT", 1],
-      ["KeyY", 1],
-      ["KeyU", 1],
-      ["KeyI", 1],
-      ["KeyO", 1],
-      ["KeyP", 1],
-      ["BracketLeft", 1],
-      ["BracketRight", 1],
-      ["Backslash", 1.5],
-    ],
-    [
-      ["CapsLock", 1.75],
-      ["KeyA", 1],
-      ["KeyS", 1],
-      ["KeyD", 1],
-      ["KeyF", 1],
-      ["KeyG", 1],
-      ["KeyH", 1],
-      ["KeyJ", 1],
-      ["KeyK", 1],
-      ["KeyL", 1],
-      ["Semicolon", 1],
-      ["Quote", 1],
-      ["Enter", 2.25],
-    ],
-    [
-      ["ShiftLeft", 2.25],
-      ["KeyZ", 1],
-      ["KeyX", 1],
-      ["KeyC", 1],
-      ["KeyV", 1],
-      ["KeyB", 1],
-      ["KeyN", 1],
-      ["KeyM", 1],
-      ["Comma", 1],
-      ["Period", 1],
-      ["Slash", 1],
-      ["ShiftRight", 2.75],
-    ],
-    [
-      ["ControlLeft", 1.25],
-      ["MetaLeft", 1.25],
-      ["AltLeft", 1.25],
-      ["Space", 6.25],
-      ["AltRight", 1.25],
-      ["MetaRight", 1.25],
-      ["ContextMenu", 1.25],
-      ["ControlRight", 1.25],
-    ],
-  ];
-
-  // ABNT2 tem duas teclas extras, Enter alto e a tecla ] na fileira do Caps.
-  // As fileiras fecham em 15u, como no teclado físico.
-  const ABNT2_KEY_ROWS = [
-    KEY_ROWS[0],
-    KEY_ROWS[1],
-    [
-      ["Tab", 1.5],
-      ["KeyQ", 1],
-      ["KeyW", 1],
-      ["KeyE", 1],
-      ["KeyR", 1],
-      ["KeyT", 1],
-      ["KeyY", 1],
-      ["KeyU", 1],
-      ["KeyI", 1],
-      ["KeyO", 1],
-      ["KeyP", 1],
-      ["BracketLeft", 1],
-      ["BracketRight", 1],
-      ["Enter", 1.5],
-    ],
-    [
-      ["CapsLock", 1.75],
-      ["KeyA", 1],
-      ["KeyS", 1],
-      ["KeyD", 1],
-      ["KeyF", 1],
-      ["KeyG", 1],
-      ["KeyH", 1],
-      ["KeyJ", 1],
-      ["KeyK", 1],
-      ["KeyL", 1],
-      ["Semicolon", 1],
-      ["Quote", 1],
-      ["Backslash", 1],
-      ["", 1.25],
-    ],
-    [
-      ["ShiftLeft", 1.25],
-      ["IntlBackslash", 1],
-      ["KeyZ", 1],
-      ["KeyX", 1],
-      ["KeyC", 1],
-      ["KeyV", 1],
-      ["KeyB", 1],
-      ["KeyN", 1],
-      ["KeyM", 1],
-      ["Comma", 1],
-      ["Period", 1],
-      ["Slash", 1],
-      ["IntlRo", 1],
-      ["ShiftRight", 1.75],
-    ],
-    KEY_ROWS[5],
-  ];
-
-  function keyRowsForLayout(layout) {
-    return layout === "abnt2" ? ABNT2_KEY_ROWS : KEY_ROWS;
-  }
-
-  // Cluster de navegação: [id, coluna, linha, colSpan, rowSpan].
-  const NAV_KEYS = [
-    ["PrintScreen", 1, 1],
-    ["ScrollLock", 2, 1],
-    ["Pause", 3, 1],
-    ["Insert", 1, 2],
-    ["Home", 2, 2],
-    ["PageUp", 3, 2],
-    ["Delete", 1, 3],
-    ["End", 2, 3],
-    ["PageDown", 3, 3],
-    ["ArrowUp", 2, 5],
-    ["ArrowLeft", 1, 6],
-    ["ArrowDown", 2, 6],
-    ["ArrowRight", 3, 6],
-  ];
-
-  // Numpad: [id, coluna, linha, colSpan, rowSpan].
-  const NUMPAD_KEYS = [
-    ["NumLock", 1, 1],
-    ["NumpadDivide", 2, 1],
-    ["NumpadMultiply", 3, 1],
-    ["NumpadSubtract", 4, 1],
-    ["Numpad7", 1, 2],
-    ["Numpad8", 2, 2],
-    ["Numpad9", 3, 2],
-    ["NumpadAdd", 4, 2, 1, 2],
-    ["Numpad4", 1, 3],
-    ["Numpad5", 2, 3],
-    ["Numpad6", 3, 3],
-    ["Numpad1", 1, 4],
-    ["Numpad2", 2, 4],
-    ["Numpad3", 3, 4],
-    ["Enter", 4, 4, 1, 2],
-    ["Numpad0", 1, 5, 2, 1],
-    ["NumpadDecimal", 3, 5],
-  ];
+  // O mapa e seus rótulos ficam em frontend/keyboard-layout.js, compartilhado
+  // com os testes. Aqui só consumimos a tabela e a função única de rótulos.
+  const keyRowsForLayout = (layout) => KEYBOARD_LAYOUT_DATA.keyRowsForLayout(layout);
+  const NAV_KEYS = KEYBOARD_LAYOUT_DATA.NAV_KEYS;
+  const NUMPAD_KEYS = KEYBOARD_LAYOUT_DATA.NUMPAD_KEYS;
 
   function keyboardKeyMarkup(id, layout, style = "", extraClass = "") {
     const label = keyLabel(id, layout);
@@ -2186,8 +1896,16 @@
     const title = `${label}${macroName ? ` — ${macroName}` : state.kind === "disabled" ? ` — ${t("macro.infoDisabled")}` : ""}`;
     const compactLabel =
       label.length > 5 || ["ScrollLock", "PrintScreen", "Pause"].includes(id);
-    const mainClass = compactLabel ? "key-main key-compact" : "key-main";
-    return `<button type="button" class="kb-key ${cls} ${extraClass}" data-device-key="${esc(id)}" style="${style}" title="${esc(title)}">
+    // Só o layout espanhol ajusta a fonte ao espaço real da tecla. Assim os
+    // rótulos longos (Bloq Mayús, Impr Pant, Re Pág) nunca recebem reticências
+    // e o ABNT2/US continuam com o desenho atual.
+    const fitLabel = layout === "latinAmericanQwerty";
+    const fit = KEYBOARD_LAYOUT_DATA.labelFit(label);
+    const fitClass = fitLabel ? " key-fit" : "";
+    const fitStyle = fitLabel ? `--label-chars:${fit.chars};` : "";
+    const mainClass = `key-main${compactLabel ? " key-compact" : ""}`;
+    const buttonStyle = `${style}${style ? ";" : ""}${fitStyle}`;
+    return `<button type="button" class="kb-key ${cls} ${extraClass}${fitClass}" data-device-key="${esc(id)}" style="${buttonStyle}" title="${esc(title)}">
       <span class="${mainClass}">${esc(label)}</span>
       ${macroName ? `<span class="key-macro">${esc(macroName)}</span>` : ""}
     </button>`;
@@ -2203,13 +1921,16 @@
         .map(([id, units]) => {
           if (!id) {
             // O slot de 1,25u à direita do Caps precisa do mesmo box de uma tecla
-            // para o Enter em L alinhar a base com o gap padrão. Só o ABNT2 usa
-            // esse spacer; os espaços da fileira F continuam sem padding/borda.
+            // para o Enter em L alinhar a base com o gap padrão. ABNT2 e espanhol
+            // usam esse spacer; os espaços da fileira F continuam sem padding/borda.
             const spacerClass =
-              layout === "abnt2" && units === 1.25 ? " kb-spacer-enter" : "";
+              KEYBOARD_LAYOUT_DATA.hasTallEnter(layout) && units === 1.25
+                ? " kb-spacer-enter"
+                : "";
             return `<span class="kb-spacer${spacerClass}" style="flex-grow:${units}" aria-hidden="true"></span>`;
           }
-          const extraClass = layout === "abnt2" && id === "Enter" ? "enter-key" : "";
+          const extraClass =
+            KEYBOARD_LAYOUT_DATA.hasTallEnter(layout) && id === "Enter" ? "enter-key" : "";
           return keyboardKeyMarkup(id, layout, `flex-grow:${units}`, extraClass);
         })
         .join("");

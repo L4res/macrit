@@ -1,12 +1,13 @@
 {
   "name": "macrit",
-  "version": "1.0.4",
+  "version": "1.0.5",
   "private": true,
   "description": "Macrit - Central de Macros para teclado e mouse",
   "scripts": {
     "tauri": "tauri",
     "dev": "tauri dev",
     "build": "tauri build",
+    "test": "node --test scripts/keyboard-layout.test.js",
     "bump": "node scripts/bump-version.mjs"
   },
   "devDependencies": {

@@ -3,6 +3,7 @@
 ## Não lançado
 
 ### pt-BR
+- Melhoria: o layout Latin American QWERTY agora segue o teclado em espanhol, com Enter em formato L (Intro) e rótulos em espanhol.
 - Melhoria: ao desinstalar, a opção "Remover dados do programa" agora também apaga seus perfis e macros em `%APPDATA%\Macrit`.
 - Corrigido: durante a gravação, combinações com Win, como Win + Shift + S, são gravadas sem executar a ação do Windows.
 - Corrigido: ao parar a gravação com teclas pressionadas, os "soltar" que faltavam são completados e nenhuma tecla fica presa.
@@ -29,8 +30,11 @@
 - Melhoria: removido o botão duplicado "Criar perfil" da barra superior; para criar um perfil, use o menu "Selecionar perfil".
 - Novo: botão 'Importar perfil' no menu 'Selecionar perfil', com validação do arquivo .json.
 - Melhoria: ao importar um perfil, o seletor de arquivos agora abre na pasta Downloads.
+- Melhoria: o tema "Night" agora se chama "Noite" em português.
+- Melhoria: a mensagem da tela inicial agora é exibida em duas linhas.
 
 ### es
+- Mejora: el diseño QWERTY latinoamericano ahora sigue el teclado en español, con Enter en forma de L (Intro) y etiquetas en español.
 - Mejora: al desinstalar, la opción "Eliminar datos de la aplicación" ahora también borra tus perfiles y macros en `%APPDATA%\Macrit`.
 - Corregido: durante la grabación, las combinaciones con Win, como Win + Shift + S, se graban sin ejecutar la acción de Windows.
 - Corregido: al detener la grabación con teclas presionadas, se completan los "soltar" que faltaban y ninguna tecla queda atascada.
@@ -57,8 +61,11 @@
 - Mejora: se eliminó el botón duplicado "Crear perfil" de la barra superior; para crear un perfil, use el menú "Seleccionar perfil".
 - Nuevo: botón 'Importar perfil' en el menú 'Seleccionar perfil', con validación del archivo .json.
 - Mejora: al importar un perfil, el selector de archivos ahora se abre en la carpeta Descargas.
+- Mejora: el tema "Night" ahora se llama "Noite" en portugués.
+- Mejora: el mensaje de la pantalla de inicio ahora se muestra en dos líneas.
 
 ### en
+- Improved: the Latin American QWERTY layout now follows the Spanish keyboard, with an L-shaped Enter (Intro) and Spanish labels.
 - Improved: when uninstalling, the "Remove app data" option now also deletes your profiles and macros in `%APPDATA%\Macrit`.
 - Fixed: while recording, Win combinations such as Win + Shift + S are recorded without running the Windows action.
 - Fixed: stopping a recording with keys still pressed now completes the missing releases, so no key stays stuck.
@@ -85,3 +92,5 @@
 - Improved: removed the duplicate "Create profile" button from the top bar; to create a profile, use the "Select profile" menu.
 - New: 'Import profile' button in the 'Select profile' menu, with .json file validation.
 - Improved: when importing a profile, the file picker now opens in the Downloads folder.
+- Improved: the "Night" theme is now called "Noite" in Portuguese.
+- Improved: the home screen message is now displayed on two lines.

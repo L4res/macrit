@@ -91,6 +91,8 @@ Ao modificar qualquer comando, conferir o uso em `frontend/app.js`, assinatura e
 
 `keyboard_size` aceita `100`, `80` ou `60`; `keyboard_layout` aceita `abnt2`, `usQwerty` ou `latinAmericanQwerty`. Perfis antigos recebem `100`/`abnt2` via `serde(default)` e normalização.
 
+**Mapa visual do teclado:** as fileiras, os blocos de navegação/numérico e a função única de rótulos ficam em `frontend/keyboard-layout.js`, carregado antes de `app.js` e também usado pelos testes Node. Todas as fileiras fecham em 15u. `abnt2` e `latinAmericanQwerty` usam o Enter em L (1,5u no topo + 1,25u na base, com espaçador de 1,25u após o Caps); `usQwerty` mantém o Enter de 2,25u. O layout `latinAmericanQwerty` segue a geometria do ABNT2 e as legendas do teclado espanhol (Espanha): `Intro`, `Bloq Mayús`, `Ñ`, `Ç`, `<`, `Impr Pant`, `Espacio`, etc. O identificador interno continua `latinAmericanQwerty` por compatibilidade com perfis salvos; a troca de layout é somente visual. `IntlRo` (a “/” extra do ABNT2) não é desenhada nesse layout, mas um vínculo antigo para ela permanece salvo e continua aparecendo no quadradinho/tooltip da macro, sem tecla correspondente no mapa. A tecla decimal do bloco numérico mostra `,`. Nenhum `button_id` novo é criado. Rótulos longos do layout latino usam ajuste de fonte por container query para não receber reticências; ABNT2 e US QWERTY mantêm o desenho anterior. Testes do mapa: `npm test`.
+
 Persistência atual, dentro de `%APPDATA%\Macrit`:
 
 ```text

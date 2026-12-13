@@ -43,7 +43,7 @@ window.MacritI18n["pt-BR"] = {
       "themes.pastel": "Pastel",
   "themes.celta": "Celta",
   "themes.floresta": "Floresta",
-  "themes.night": "Night",
+  "themes.night": "Noite",
 
   "settings.title": "Configurações",
   "settings.subtitle": "Personalize a aparência, o idioma e o comportamento do Macrit.",

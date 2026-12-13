@@ -2043,6 +2043,23 @@ body.step-dragging {
   font-size: 8.5px;
 }
 
+/* Latin American QWERTY: os rótulos em espanhol são ajustados ao espaço real
+   da tecla. A fonte diminui o necessário e as legendas com duas palavras
+   quebram em duas linhas; nunca usamos reticências. O ABNT2 e o US QWERTY não
+   recebem a classe key-fit e mantêm o desenho atual. */
+.kb-key.key-fit {
+  container-type: inline-size;
+}
+
+.kb-key.key-fit .key-main {
+  font-size: 8px;
+  font-size: max(4.5px, min(10px, calc(100cqw / (var(--label-chars, 1) * 0.66))));
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-overflow: clip;
+  line-height: 1.05;
+}
+
 .kb-key .key-macro {
   font-family: var(--font-body);
   font-size: 8px;
@@ -2070,9 +2087,10 @@ body.step-dragging {
   color: var(--on-surface-variant);
 }
 
-/* ABNT2: o Enter ocupa duas fileiras de 42px separadas por 5px (89px no total).
-   A parte de cima tem 1,5u e a de baixo 1,25u, alinhada à direita. O recorte
-   no canto inferior esquerdo forma o L; 47,191% é a borda de baixo da 1ª fileira.
+/* ABNT2 e espanhol: o Enter ocupa duas fileiras de 42px separadas por 5px
+   (89px no total). A parte de cima tem 1,5u e a de baixo 1,25u, alinhada à
+   direita. O recorte no canto inferior esquerdo forma o L; 47,191% é a borda
+   de baixo da 1ª fileira.
    Os três cantos retangulares continuam arredondados pelo border-radius; o
    recorte arredonda só o degrau e o pé do L, e deixa o canto interno reto. */
 .kb-key.enter-key {
@@ -2095,7 +2113,7 @@ body.step-dragging {
 
 /* O slot à direita do Caps acompanha o box das teclas (padding + borda), por
    isso o 1,25u tem a mesma unidade do topo do Enter. O espaçador continua
-   invisível e sem eventos. Sem isso a base do Enter invade a tecla ]. */
+   invisível e sem eventos. Sem isso a base do Enter invade a tecla anterior. */
 .kb-spacer-enter {
   padding: 2px 3px;
   border: 1px solid transparent;
