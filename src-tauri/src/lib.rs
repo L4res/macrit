@@ -1,5 +1,6 @@
 mod autostart;
 mod engine;
+mod import;
 mod keys;
 mod model;
 mod store;
@@ -12,8 +13,17 @@ use model::{
     Binding, Device, Macro, MacroType, Profile, PublicState, RecordingStatus, StartupWarning,
     DEFAULT_KEYBOARD_LAYOUT, DEFAULT_KEYBOARD_SIZE,
 };
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 use tauri::Manager;
+
+const PENDING_IMPORT_TTL: Duration = Duration::from_secs(10 * 60);
+
+struct PendingImport {
+    parsed: import::ParsedImport,
+    created: Instant,
+}
 
 pub struct AppState {
     data: Arc<Mutex<AppData>>,
@@ -21,6 +31,9 @@ pub struct AppState {
     /// Non-fatal problems found while opening the data folder. Reported to the
     /// frontend once so it can show a translated warning.
     warnings: Mutex<Vec<StartupWarning>>,
+    /// Profiles that were selected and validated but not imported yet. The
+    /// token keeps the confirmation step independent from the file on disk.
+    pending_imports: Mutex<HashMap<String, PendingImport>>,
 }
 
 fn snapshot(state: &AppState) -> PublicState {
@@ -441,6 +454,83 @@ fn pick_executable() -> Option<String> {
 }
 
 #[tauri::command]
+fn pick_import_profile(state: tauri::State<'_, AppState>) -> import::ImportPickOutcome {
+    let language = state.data.lock().unwrap().language.clone();
+    let picked = rfd::FileDialog::new()
+        .add_filter(import::filter_label(&language), &["json"])
+        .set_title(import::pick_title(&language))
+        .pick_file();
+    let Some(path) = picked else {
+        return import::ImportPickOutcome {
+            canceled: true,
+            preview: None,
+            issues: Vec::new(),
+        };
+    };
+    let parsed =
+        match import::read_profile_file(&path).and_then(|raw| import::parse_profile_json(&raw)) {
+            Ok(parsed) => parsed,
+            Err(issues) => {
+                return import::ImportPickOutcome {
+                    canceled: false,
+                    preview: None,
+                    issues,
+                }
+            }
+        };
+
+    let token = uuid::Uuid::new_v4().to_string();
+    let preview = import::preview(token.clone(), &parsed);
+    let mut pending = state.pending_imports.lock().unwrap();
+    pending.retain(|_, item| item.created.elapsed() < PENDING_IMPORT_TTL);
+    pending.insert(
+        token,
+        PendingImport {
+            parsed,
+            created: Instant::now(),
+        },
+    );
+    import::ImportPickOutcome {
+        canceled: false,
+        preview: Some(preview),
+        issues: Vec::new(),
+    }
+}
+
+#[tauri::command]
+fn confirm_import_profile(
+    state: tauri::State<'_, AppState>,
+    token: String,
+    name: String,
+) -> Result<Profile, String> {
+    let pending = state
+        .pending_imports
+        .lock()
+        .unwrap()
+        .remove(&token)
+        .ok_or_else(|| "i18n:import.tokenExpired".to_string())?;
+    if pending.created.elapsed() >= PENDING_IMPORT_TTL {
+        return Err("i18n:import.tokenExpired".into());
+    }
+    let prepared = import::prepare_for_save(&pending.parsed, &name).map_err(|issues| {
+        issues
+            .first()
+            .map(|issue| format!("i18n:{}", issue.code))
+            .unwrap_or_else(|| "i18n:import.invalidField".to_string())
+    })?;
+
+    let mut data = state.data.lock().unwrap();
+    let mut next = data.clone();
+    next.profiles.push(prepared.profile.clone());
+    next.macros.extend(prepared.macros);
+    next.bindings.extend(prepared.bindings);
+    store::save_imported_profile(&next, &prepared.profile)?;
+    *data = next;
+    drop(data);
+    Ok(prepared.profile)
+}
+
+#[tauri::command]
 fn open_data_folder() -> Result<(), String> {
     let dir = store::data_dir();
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
@@ -621,6 +711,7 @@ pub fn run() {
                 data,
                 engine,
                 warnings: Mutex::new(warnings),
+                pending_imports: Mutex::new(HashMap::new()),
             });
             tray::create(app.handle(), &language)?;
             #[cfg(windows)]
@@ -678,6 +769,8 @@ pub fn run() {
             record_ui_key,
             record_ui_mouse,
             pick_executable,
+            pick_import_profile,
+            confirm_import_profile,
             open_data_folder,
             set_settings,
             set_ui_language,

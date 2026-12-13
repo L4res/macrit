@@ -26,6 +26,7 @@
 - Melhoria: o botão Abrir pasta de dados agora fica em Configurações.
 - Novo: a versão em Configurações > Sobre abre a página da release no GitHub.
 - Melhoria: removido o botão duplicado "Criar perfil" da barra superior; para criar um perfil, use o menu "Selecionar perfil".
+- Novo: botão 'Importar perfil' no menu 'Selecionar perfil', com validação do arquivo .json.
 
 ### es
 - Corregido: durante la grabación, las combinaciones con Win, como Win + Shift + S, se graban sin ejecutar la acción de Windows.
@@ -51,6 +52,7 @@
 - Mejora: el botón Abrir carpeta de datos ahora está en Configuración.
 - Nuevo: la versión en Configuración > Acerca de abre la página de la release en GitHub.
 - Mejora: se eliminó el botón duplicado "Crear perfil" de la barra superior; para crear un perfil, use el menú "Seleccionar perfil".
+- Nuevo: botón 'Importar perfil' en el menú 'Seleccionar perfil', con validación del archivo .json.
 
 ### en
 - Fixed: while recording, Win combinations such as Win + Shift + S are recorded without running the Windows action.
@@ -76,3 +78,4 @@
 - Improved: the Open data folder button now lives in Settings.
 - New: the version in Settings > About opens the GitHub release page.
 - Improved: removed the duplicate "Create profile" button from the top bar; to create a profile, use the "Select profile" menu.
+- New: 'Import profile' button in the 'Select profile' menu, with .json file validation.

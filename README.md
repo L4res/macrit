@@ -36,7 +36,7 @@ O Macrit permite criar macros, que são sequências de ações executadas com um
 
 ## Como usar
 
-1. Na tela inicial, escolha um perfil no menu **Selecionar perfil** (ou crie um novo pelo item **Criar novo perfil**, no mesmo menu) e depois o dispositivo: teclado ou mouse.
+1. Na tela inicial, escolha um perfil no menu **Selecionar perfil** (ou crie um novo pelo item **Criar novo perfil**, no mesmo menu) e depois o dispositivo: teclado ou mouse. O item **Importar perfil** aceita um arquivo `.json` exportado pela versão atual, valida o conteúdo e mostra um resumo antes de adicionar o perfil. A importação sempre cria um perfil novo, sem ativar automaticamente e sem executar nenhuma macro.
 2. Clique em **Criar novo macro**, escolha o tipo, grave ou monte as etapas e salve.
 3. Vincule a macro a uma tecla ou botão: arraste a macro da lista até ele, ou clique no botão e escolha **Selecionar macro**. Também é possível redefinir ou desativar um botão (o clique primário do mouse nunca pode ser desativado).
 4. Pronto: ao pressionar aquele botão com o perfil ativo, a macro é executada.

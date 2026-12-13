@@ -45,6 +45,7 @@ Macrit/
 - `src/keys.rs`: conversão entre IDs amigáveis e Windows Virtual-Key, além de rótulos.
 - `src/model.rs`: estruturas serializáveis de perfis, macros, bindings, ações e estado.
 - `src/store.rs`: carregamento e salvamento local de JSON.
+- `src/import.rs`: validação de perfis externos, resumo de ações sensíveis e nova identidade de importação.
 
 ## 3. Contrato frontend ↔ backend
 
@@ -68,6 +69,8 @@ Comandos invocados no frontend:
 - `record_ui_key`
 - `record_ui_mouse`
 - `pick_executable`
+- `pick_import_profile`
+- `confirm_import_profile`
 - `open_data_folder`
 
 Ao modificar qualquer comando, conferir o uso em `frontend/app.js`, assinatura e registro em `src/lib.rs`, tipos em `src/model.rs` e serialização Serde. O frontend espera nomes camelCase nos campos serializados.
@@ -113,6 +116,8 @@ Na abertura, todos os `.json` de `profiles/` são lidos e identificados pelo `id
 **Compatibilidade com versões antigas:** o formato do perfil é validado pela deserialização completa do arquivo. Uma versão antiga do Macrit que não conhece a ação `screenshot` trata o arquivo inteiro como inválido. Nesse caso, o perfil inteiro — e não apenas a macro — fica indisponível naquela versão: o arquivo é copiado para `profiles/<nome do arquivo>.bak` e removido da pasta ativa, preservando todos os dados. Para recuperar, instale a versão nova, renomeie o `.bak` de volta para qualquer `.json` na pasta `profiles` e reabra o programa; o `id` interno identifica o perfil.
 
 Migração: na primeira abertura de uma instalação antiga, `macrit.json` é lido, normalizado, copiado para `backups/`, convertido em `settings.json` + arquivos de perfil e relido para validação. O arquivo antigo só é removido após a validação; em caso de falha ele é preservado. Na primeira abertura da versão que nomeia arquivos pelo perfil, os antigos `profiles/<id>.json` são migrados: toda a pasta `profiles/` é copiada para `backups/`, cada arquivo novo é gravado e relido para comparação, e só então o arquivo antigo é removido. A migração é idempotente.
+
+Importação de perfil: `pick_import_profile` abre o seletor nativo filtrado por `.json`, confere a extensão sem diferenciar maiúsculas, recusa arquivos acima de 10 MB e valida o conteúdo antes de qualquer gravação. O limite é de 500 macros e 10.000 etapas por macro; nomes de perfil, nomes de macro, caminhos e valores numéricos seguem os limites do editor. O formato `macrit.json` antigo com vários perfis é recusado sem extração automática. `macroOrder` fora de sincronia é normalizado e informado no resumo; IDs de macro duplicados, vínculos para macro inexistente, vínculos repetidos para o mesmo botão e M1 desativado são recusados. A confirmação usa um resumo com macros, vínculos, teclado, aplicativos iniciados e ações de sistema. Na gravação o perfil sempre recebe um UUID novo e as macros também recebem novos UUIDs (com os vínculos remapeados), `isDefault=false`, nunca usa o ID `default` e é anexado ao fim de `profileOrder` sem mudar o perfil ativo. O arquivo é regravado no formato atual, com nome sanitizado e sufixo de conflito, usando temporário + `sync_all` + `rename`; se o índice falhar, o arquivo novo é removido.
 
 Apagar um perfil localiza o arquivo pelo `id` interno, remove apenas ele, atualiza o índice e também suas macros/bindings associados. O perfil Default tem ID reservado e é protegido na camada de domínio (`AppData::delete_profile`), não podendo ser removido pela interface nem por chamadas diretas ao comando. Se o perfil apagado estiver ativo, o motor é interrompido e o perfil Default passa a ser o ativo. O motor resolve bindings somente para o `activeProfileId`, então trocar de perfil não mistura atribuições.
 

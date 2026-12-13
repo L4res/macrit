@@ -1045,6 +1045,144 @@
     }, 30);
   }
 
+  function importIssueText(issue) {
+    return t(issue.code, {
+      field: issue.field || "",
+      name: issue.name || "",
+    });
+  }
+
+  function showImportIssues(issues) {
+    const items = issues
+      .slice(0, 3)
+      .map((issue) => `<li>${esc(importIssueText(issue))}</li>`)
+      .join("");
+    const modal = openDialog({
+      title: t("import.invalidTitle"),
+      body: `<ul class="import-issues">${items}</ul>`,
+      footer: `<button type="button" class="btn btn-secondary" data-close-dialog>${esc(t("common.close"))}</button>`,
+    });
+    const closeButton = modal.querySelector("[data-close-dialog]");
+    setTimeout(() => closeButton.focus(), 30);
+  }
+
+  async function openImportProfileDialog() {
+    let outcome;
+    try {
+      outcome = await invoke("pick_import_profile");
+    } catch (error) {
+      const raw =
+        typeof error === "string" ? error : error?.message || t("error.unexpected");
+      toast(translateBackendError(raw), "error");
+      return;
+    }
+    if (!outcome || outcome.canceled) return;
+    if (outcome.issues?.length) {
+      showImportIssues(outcome.issues);
+      return;
+    }
+    if (outcome.preview) openImportPreviewDialog(outcome.preview);
+  }
+
+  function openImportPreviewDialog(preview) {
+    const launches = (preview.launches || [])
+      .map(
+        (item) => `<li class="import-sensitive-item">
+          <span class="import-sensitive-icon">${icon("launch")}</span>
+          <span class="import-sensitive-copy">
+            <strong>${esc(item.macroName)}</strong>
+            <span class="import-sensitive-path" title="${esc(item.path)}">${esc(item.path)}</span>
+          </span>
+          ${item.exists ? "" : `<span class="import-missing">${esc(t("import.launchMissing"))}</span>`}
+        </li>`,
+      )
+      .join("");
+    const systems = (preview.systemActions || [])
+      .map(
+        (item) => `<li class="import-sensitive-item">
+          <span class="import-sensitive-icon">${icon("settings_power")}</span>
+          <span class="import-sensitive-copy">
+            <strong>${esc(t(`system.${item.action}.label`))}</strong>
+            <span class="import-sensitive-path">${esc(item.macroName)}</span>
+          </span>
+        </li>`,
+      )
+      .join("");
+    const sensitiveMarkup = launches || systems
+      ? `<div class="import-sensitive">
+          <div class="import-section-title">${esc(t("import.sensitiveTitle"))}</div>
+          ${launches ? `<div class="import-sensitive-title">${icon("launch")}${esc(t("import.launchTitle"))}</div><ul class="import-sensitive-list">${launches}</ul>` : ""}
+          ${systems ? `<div class="import-sensitive-title">${icon("settings_power")}${esc(t("import.systemTitle"))}</div><ul class="import-sensitive-list">${systems}</ul>` : ""}
+        </div>`
+      : `<p class="import-empty">${esc(t("import.noSensitive"))}</p>`;
+    const normalizedMarkup = (preview.normalized || [])
+      .map(
+        (code) => `<p class="import-normalized">${icon("info")}<span>${esc(t(`import.normalized.${code}`))}</span></p>`,
+      )
+      .join("");
+
+    const modal = openDialog({
+      title: t("import.title"),
+      subtitle: t("import.subtitle"),
+      wide: true,
+      body: `<div class="field">
+          <label class="field-label" for="import-profile-name">${esc(t("profileDialog.nameLabel"))}</label>
+          <input id="import-profile-name" class="input" maxlength="40" value="${esc(preview.name)}" autocomplete="off" />
+        </div>
+        <div class="import-summary">
+          <div class="import-summary-item"><span>${esc(t("import.macros"))}</span><strong>${preview.macroCount}</strong></div>
+          <div class="import-summary-item"><span>${esc(t("import.bindings"))}</span><strong>${preview.bindingCount}</strong></div>
+          <div class="import-summary-item"><span>${esc(t("import.keyboard"))}</span><strong>${esc(t("import.keyboardValue", { size: t(`keyboardSize.${preview.keyboardSize}`), layout: t(`keyboardLayout.${preview.keyboardLayout}`) }))}</strong></div>
+        </div>
+        ${normalizedMarkup}
+        ${sensitiveMarkup}
+        <div class="import-warning">${icon("shield")}<span>${esc(t("import.trustWarning"))}</span></div>
+        <div class="modal-error" role="alert"></div>`,
+      footer: `<button type="button" class="btn btn-secondary" data-close-dialog>${esc(t("common.cancel"))}</button>
+        <button type="button" class="btn btn-primary" id="confirm-import-profile">${icon("upload_file")} ${esc(t("import.import"))}</button>`,
+    });
+
+    const input = modal.querySelector("#import-profile-name");
+    const submitButton = modal.querySelector("#confirm-import-profile");
+    const cancelButton = modal.querySelector(".modal-footer [data-close-dialog]");
+    let duplicateAcknowledged = false;
+    const submit = async () => {
+      const name = input.value.trim();
+      if (!name) {
+        errorBox(modal, t("profileDialog.nameRequired"));
+        input.focus();
+        return;
+      }
+      const duplicate = S.profiles.some(
+        (profile) => profile.name.toLocaleLowerCase() === name.toLocaleLowerCase(),
+      );
+      if (duplicate && !duplicateAcknowledged) {
+        duplicateAcknowledged = true;
+        errorBox(modal, t("import.duplicateWarning", { name }));
+        submitButton.innerHTML = `${icon("upload_file")} ${esc(t("import.importAnyway"))}`;
+        return;
+      }
+      try {
+        await api("confirm_import_profile", { token: preview.token, name });
+        closeDialog();
+        await loadState();
+        toast(t("import.importedToast", { name }));
+        render();
+      } catch {
+        /* toast já exibido */
+      }
+    };
+    submitButton.addEventListener("click", submit);
+    input.addEventListener("input", () => {
+      duplicateAcknowledged = false;
+      submitButton.innerHTML = `${icon("upload_file")} ${esc(t("import.import"))}`;
+    });
+    input.addEventListener("keydown", (event) => {
+      if (event.key === "Enter") submit();
+    });
+    setTimeout(() => cancelButton.focus(), 30);
+  }
+
   /* ------------------------------------------------------------------ */
   /* Home                                                               */
   /* ------------------------------------------------------------------ */
@@ -1081,6 +1219,9 @@
       <div class="menu-sep"></div>
       <button type="button" class="menu-item" style="color:var(--primary)" data-open-profile>
         ${icon("add")}<span style="font-weight:600">${esc(t("device.createNewProfile"))}</span>
+      </button>
+      <button type="button" class="menu-item" style="color:var(--primary)" data-import-profile>
+        ${icon("upload_file")}<span style="font-weight:600">${esc(t("device.importProfile"))}</span>
       </button>
     </div>`;
   }
@@ -1201,6 +1342,12 @@
     });
     document.querySelectorAll("[data-open-profile]").forEach((el) =>
       el.addEventListener("click", openProfileDialog),
+    );
+    document.querySelectorAll("[data-import-profile]").forEach((el) =>
+      el.addEventListener("click", () => {
+        menu.hidden = true;
+        openImportProfileDialog();
+      }),
     );
     document.querySelectorAll("[data-profile-id]").forEach((el) =>
       el.addEventListener("click", async () => {

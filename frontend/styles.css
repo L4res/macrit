@@ -3113,3 +3113,189 @@ body.step-dragging {
   color: var(--on-surface-variant);
   font-size: 12px;
 }
+
+/* ---------------- Profile import ---------------- */
+
+.import-issues {
+  margin: 0;
+  padding-left: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  color: var(--on-surface);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.import-summary {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.import-summary-item {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--outline-variant);
+  border-radius: var(--radius);
+  background: var(--surface-high);
+}
+
+.import-summary-item span {
+  color: var(--on-surface-variant);
+  font-size: 10px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.import-summary-item strong {
+  color: var(--on-surface);
+  font-size: 13px;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+.import-section-title {
+  color: var(--on-surface);
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.import-sensitive {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border: 1px solid var(--danger-border-soft);
+  border-radius: var(--radius);
+  background: var(--danger-soft-5);
+}
+
+.import-sensitive-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--error);
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.import-sensitive-title .material-symbols-outlined {
+  font-size: 16px;
+}
+
+.import-sensitive-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.import-sensitive-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  min-width: 0;
+  padding: 7px 9px;
+  border: 1px solid var(--outline-variant);
+  border-radius: var(--radius);
+  background: var(--surface-container);
+}
+
+.import-sensitive-icon {
+  display: inline-flex;
+  flex: 0 0 auto;
+  color: var(--on-surface-variant);
+}
+
+.import-sensitive-icon .material-symbols-outlined {
+  font-size: 17px;
+}
+
+.import-sensitive-copy {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  font-size: 12px;
+}
+
+.import-sensitive-copy strong {
+  color: var(--on-surface);
+  font-weight: 600;
+}
+
+.import-sensitive-path {
+  color: var(--on-surface-variant);
+  font-size: 11px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.import-missing {
+  flex: 0 0 auto;
+  padding: 2px 6px;
+  border: 1px solid var(--danger-border-soft);
+  border-radius: var(--radius);
+  background: var(--danger-soft-7);
+  color: var(--error);
+  font-size: 10px;
+  white-space: nowrap;
+}
+
+.import-normalized {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  margin: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--accent-border-soft);
+  border-radius: var(--radius);
+  background: var(--accent-soft-3);
+  color: var(--on-surface-variant);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.import-normalized .material-symbols-outlined {
+  flex: 0 0 auto;
+  font-size: 16px;
+  color: var(--primary);
+}
+
+.import-warning {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--danger-border-soft);
+  border-radius: var(--radius);
+  background: var(--danger-soft-6);
+  color: var(--on-surface);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.import-warning .material-symbols-outlined {
+  flex: 0 0 auto;
+  font-size: 18px;
+  color: var(--error);
+}
+
+.import-empty {
+  margin: 0;
+  color: var(--on-surface-variant);
+  font-size: 12px;
+}
+
+@media (max-width: 520px) {
+  .import-summary {
+    grid-template-columns: 1fr;
+  }
+}
