@@ -1,17 +1,15 @@
-<table width="100%">
-  <tr>
-    <td align="center" valign="middle" width="240">
-      <img src="frontend/assets/logo.png" alt="Logo do Macrit" width="100">
-      <br>
-      <font size="6"><strong>Macrit</strong></font>
-    </td>
-    <td align="center" valign="middle">
-      Central de macros para teclado e mouse no Windows.<br>
-      Gratuito, sem anúncios e de código aberto.<br><br>
-      <a href="https://github.com/L4res/macrit/releases/latest"><strong>Baixar a última versão</strong></a>
-    </td>
-  </tr>
-</table>
+<p align="left">
+  <img src="frontend/assets/logo.png" alt="Logo do Macrit" width="170" align="left">
+</p>
+
+<p align="center">
+  <font size="6"><strong>Macrit</strong></font><br>
+  Central de macros para teclado e mouse no Windows.<br>
+  Gratuito, sem anúncios e de código aberto.<br>
+  <a href="https://github.com/L4res/macrit/releases/latest"><strong>Baixar a última versão</strong></a>
+</p>
+
+<br clear="left">
 
 ## O que é o Macrit
 
