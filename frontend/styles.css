@@ -2530,8 +2530,10 @@ body.step-dragging {
   flex: 0 0 auto;
 }
 
-.drag-handle .material-symbols-outlined {
-  font-size: 17px;
+.drag-handle .macro-grip-icon {
+  display: block;
+  width: 16px;
+  height: 16px;
 }
 
 .step-content {

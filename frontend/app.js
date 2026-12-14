@@ -2391,7 +2391,7 @@
     }
     return `<div class="step" draggable="false" data-step-index="${index}">
       <span class="step-no">${index + 1}</span>
-      <span class="drag-handle" title="${esc(t("editor.dragReorder"))}">${icon("drag_indicator")}</span>
+      <span class="drag-handle" title="${esc(t("editor.dragReorder"))}">${reorderArrowsIcon()}</span>
       <span class="step-content">${content}</span>
       <span class="step-actions">
         ${
