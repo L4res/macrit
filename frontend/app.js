@@ -212,6 +212,10 @@
     return `<span class="material-symbols-outlined ${cls}" aria-hidden="true">${name}</span>`;
   }
 
+  function infoIcon() {
+    return icon("info");
+  }
+
   function reorderArrowsIcon() {
     return `<svg class="macro-grip-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linejoin="miter" stroke-linecap="butt" aria-hidden="true" focusable="false"><path d="M7 3v16M2 14l5 5 5-5"/><path d="M17 21V5M12 10l5-5 5 5"/></svg>`;
   }
@@ -1229,7 +1233,7 @@
           </section>
 
           <div class="home-note">
-            ${icon("info")}
+            ${infoIcon()}
             <span>${esc(t("device.homeNote"))}</span>
           </div>
         </div>
@@ -2215,7 +2219,7 @@
           <div id="macro-list" class="macro-list"></div>
 
           <div class="sidebar-note">
-            <div class="sidebar-note-head">${icon("drag_indicator")}<span>${esc(t("device.sidebarHint", { device: deviceName(device).toLowerCase() }))}</span></div>
+            <div class="sidebar-note-head">${infoIcon()}<span>${esc(t("device.sidebarHint", { device: deviceName(device).toLowerCase() }))}</span></div>
           </div>
         </aside>
 
