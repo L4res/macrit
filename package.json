@@ -2,6 +2,7 @@
   "name": "macrit",
   "version": "1.0.5",
   "private": true,
+  "license": "MIT",
   "description": "Macrit - Central de Macros para teclado e mouse",
   "scripts": {
     "tauri": "tauri",

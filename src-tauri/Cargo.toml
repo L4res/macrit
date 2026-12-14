@@ -3,6 +3,7 @@ name = "macrit"
 version = "1.0.5"
 description = "Macrit - Central de Macros"
 authors = ["Macrit"]
+license = "MIT"
 edition = "2021"
 rust-version = "1.82"
 
