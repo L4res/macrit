@@ -370,10 +370,19 @@ button:disabled {
 }
 
 .btn-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   width: 36px;
   height: 34px;
   padding: 0;
   flex: 0 0 auto;
+  line-height: 0;
+}
+
+.btn-icon .icon-svg {
+  width: 18px;
+  height: 18px;
 }
 
 .btn-sm {
@@ -1527,37 +1536,35 @@ body.step-dragging {
   transition: opacity 80ms ease-out;
 }
 
-.macro-actions .icon-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  padding: 0;
-  line-height: 1;
-}
-
-.macro-actions .icon-btn .material-symbols-outlined {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  margin: 0;
-  padding: 0;
-  line-height: 1;
-}
-
 .macro-item:hover .macro-actions,
 .macro-item:focus-within .macro-actions {
   opacity: 1;
 }
 
 .icon-btn {
-  display: grid;
-  place-items: center;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   width: 26px;
   height: 26px;
+  padding: 0;
   border: 1px solid transparent;
   border-radius: 2px;
   background: transparent;
   color: var(--on-surface-variant);
+  line-height: 0;
+}
+
+.icon-btn .icon-svg {
+  width: 16px;
+  height: 16px;
+}
+
+.icon-svg {
+  display: block;
+  flex: 0 0 auto;
+  margin: 0;
+  pointer-events: none;
 }
 
 .icon-btn:hover {

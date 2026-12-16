@@ -212,6 +212,21 @@
     return `<span class="material-symbols-outlined ${cls}" aria-hidden="true">${name}</span>`;
   }
 
+  const SVG_ICON_PATHS = {
+    close: '<path d="M6 6l12 12M18 6L6 18"/>',
+    delete:
+      '<path d="M5 7h14"/><path d="M9 7V5a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/><path d="M7 7l1 12a1 1 0 0 0 1 1h6a1 1 0 0 0 1-1l1-12"/><path d="M10 11v6M14 11v6"/>',
+    edit: '<path d="M4 20l1-5L16 4l4 4L9 19l-5 1z"/><path d="M14 6l4 4"/>',
+    folder_open:
+      '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v1H3z"/><path d="M3 10h18l-2 9H5z"/>',
+    link_off:
+      '<path d="M9 15l6-6"/><path d="M10.5 6.5l1.8-1.8a3.5 3.5 0 0 1 5 5l-1.8 1.8"/><path d="M13.5 17.5l-1.8 1.8a3.5 3.5 0 0 1-5-5l1.8-1.8"/><path d="M4 4l16 16"/>',
+  };
+
+  function iconSvg(name, cls = "") {
+    return `<svg class="icon-svg ${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">${SVG_ICON_PATHS[name]}</svg>`;
+  }
+
   function infoIcon() {
     return icon("info");
   }
@@ -474,7 +489,7 @@
               <span class="settings-toggle-desc">${esc(t("settings.openDataFolder.desc"))}</span>
             </div>
             <button type="button" class="btn btn-icon" id="settings-open-data-folder" title="${esc(t("settings.openDataFolder.title"))}" aria-label="${esc(t("settings.openDataFolder.title"))}">
-              ${icon("folder_open")}
+              ${iconSvg("folder_open")}
             </button>
           </div>
         </div>
@@ -755,7 +770,7 @@
             ${subtitle ? `<p>${esc(subtitle)}</p>` : ""}
           </div>
           <button type="button" class="icon-btn modal-close" data-close-dialog aria-label="${esc(t("common.close"))}">
-            ${icon("close")}
+            ${iconSvg("close")}
           </button>
         </div>
         <div class="modal-body">${body}</div>
@@ -1114,7 +1129,7 @@
         const deleteButton = protectedProfile
           ? ""
           : `<button type="button" class="icon-btn danger profile-delete" data-delete-profile="${esc(profile.id)}" title="${esc(t("profile.deleteTooltip"))}" aria-label="${esc(t("profile.deleteTooltip"))}">
-              ${icon("delete")}
+              ${iconSvg("delete")}
             </button>`;
         return `<div class="profile-row">
           <button type="button" class="menu-item profile-select ${active ? "active" : ""}" data-profile-id="${esc(profile.id)}">
@@ -1126,7 +1141,7 @@
             ${active ? icon("check") : ""}
           </button>
           <button type="button" class="icon-btn profile-rename" data-rename-profile="${esc(profile.id)}" title="${esc(t("profile.renameTooltip"))}" aria-label="${esc(t("profile.renameTooltip"))}">
-            ${icon("edit")}
+            ${iconSvg("edit")}
           </button>
           ${deleteButton}
         </div>`;
@@ -1384,8 +1399,8 @@
         <span class="macro-meta">${esc(t(type.shortKey))} • ${esc(stepLabel)}</span>
       </span>
       <span class="macro-actions">
-        ${linked ? `<button type="button" class="icon-btn" data-unbind-macro="${esc(macro.id)}" title="${esc(t("macro.unbind"))}" aria-label="${esc(t("macro.unbind"))}">${icon("link_off")}</button>` : ""}
-        <button type="button" class="icon-btn danger" data-delete-macro="${esc(macro.id)}" title="${esc(t("macro.delete"))}" aria-label="${esc(t("macro.delete"))}">${icon("delete")}</button>
+        ${linked ? `<button type="button" class="icon-btn" data-unbind-macro="${esc(macro.id)}" title="${esc(t("macro.unbind"))}" aria-label="${esc(t("macro.unbind"))}">${iconSvg("link_off")}</button>` : ""}
+        <button type="button" class="icon-btn danger" data-delete-macro="${esc(macro.id)}" title="${esc(t("macro.delete"))}" aria-label="${esc(t("macro.delete"))}">${iconSvg("delete")}</button>
       </span>
     </div>`;
   }
@@ -2400,10 +2415,10 @@
       <span class="step-actions">
         ${
           action.kind === "launch"
-            ? `<button type="button" class="icon-btn" data-change-launch="${index}" title="${esc(t("editor.changeApp"))}">${icon("folder_open")}</button>`
+            ? `<button type="button" class="icon-btn" data-change-launch="${index}" title="${esc(t("editor.changeApp"))}" aria-label="${esc(t("editor.changeApp"))}">${iconSvg("folder_open")}</button>`
             : ""
         }
-        <button type="button" class="icon-btn danger" data-remove-step="${index}" title="${esc(t("editor.removeStep"))}" aria-label="${esc(t("editor.removeStep"))}">${icon("delete")}</button>
+        <button type="button" class="icon-btn danger" data-remove-step="${index}" title="${esc(t("editor.removeStep"))}" aria-label="${esc(t("editor.removeStep"))}">${iconSvg("delete")}</button>
       </span>
     </div>`;
   }
