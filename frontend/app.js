@@ -110,17 +110,25 @@
     4: "M5",
   };
 
+  // Fixed order, darkest to lightest, filled column by column (5 rows x 3 columns).
   const THEMES = [
-    { id: "default", nameKey: "themes.default" },
-    { id: "flashbang", nameKey: "themes.flashbang" },
-    { id: "brasa", nameKey: "themes.brasa" },
     { id: "rubro", nameKey: "themes.rubro" },
-    { id: "pastel", nameKey: "themes.pastel" },
-    { id: "celta", nameKey: "themes.celta" },
-    { id: "floresta", nameKey: "themes.floresta" },
+    { id: "default", nameKey: "themes.default" },
+    { id: "brasa", nameKey: "themes.brasa" },
+    { id: "madrugada", nameKey: "themes.madrugada" },
+    { id: "oceano", nameKey: "themes.oceano" },
     { id: "night", nameKey: "themes.night" },
+    { id: "floresta", nameKey: "themes.floresta" },
+    { id: "celta", nameKey: "themes.celta" },
+    { id: "manha", nameKey: "themes.manha" },
+    { id: "doce", nameKey: "themes.doce" },
+    { id: "pastel", nameKey: "themes.pastel" },
+    { id: "rosa", nameKey: "themes.rosa" },
+    { id: "pessego", nameKey: "themes.pessego" },
+    { id: "cerceta", nameKey: "themes.cerceta" },
+    { id: "flashbang", nameKey: "themes.flashbang" },
   ];
-  const LIGHT_THEMES = ["flashbang", "pastel"];
+  const LIGHT_THEMES = ["flashbang", "pastel", "doce", "pessego", "rosa", "cerceta"];
   const THEME_STORAGE_KEY = "macrit.theme";
 
   const DEFAULT_KEYBOARD_SIZE = "100";
@@ -440,7 +448,7 @@
   function settingsBodyMarkup() {
     const activeTheme = themeById(S.theme);
     const themeOptions = THEMES.map(
-      (theme) => `<button type="button" class="settings-theme-option ${theme.id === activeTheme.id ? "active" : ""}" data-theme-id="${theme.id}">
+      (theme) => `<button type="button" class="settings-theme-option ${theme.id === activeTheme.id ? "active" : ""}" data-theme-id="${theme.id}" title="${esc(themeLabel(theme))}">
         <span class="theme-preview" data-theme="${theme.id}" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
         <span class="theme-name">${esc(themeLabel(theme))}</span>
         <span class="material-symbols-outlined theme-check" aria-hidden="true">check</span>
@@ -512,6 +520,7 @@
       body: settingsBodyMarkup(),
       footer: `<button type="button" class="btn" data-close-dialog>${esc(t("common.close"))}</button>`,
       wide: true,
+      dialogClass: "settings-modal",
     });
     bindSettingsDialog(modal);
   }
@@ -760,10 +769,10 @@
   /* Dialogs                                                            */
   /* ------------------------------------------------------------------ */
 
-  function openDialog({ title, subtitle = "", body = "", footer = "", wide = false, keepMenus = false }) {
+  function openDialog({ title, subtitle = "", body = "", footer = "", wide = false, dialogClass = "", keepMenus = false }) {
     modalRoot.dataset.keepMenus = keepMenus ? "true" : "false";
     modalRoot.innerHTML = `<div class="modal-backdrop" data-backdrop>
-      <div class="modal ${wide ? "wide" : ""}" role="dialog" aria-modal="true" aria-label="${esc(title)}">
+      <div class="modal ${wide ? "wide" : ""} ${dialogClass}" role="dialog" aria-modal="true" aria-label="${esc(title)}">
         <div class="modal-head">
           <div>
             <h2>${esc(title)}</h2>

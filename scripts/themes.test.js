@@ -1,0 +1,269 @@
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const vm = require("node:vm");
+
+const rootDir = path.join(__dirname, "..");
+const themesCss = fs.readFileSync(path.join(rootDir, "frontend/themes.css"), "utf8");
+const stylesCss = fs.readFileSync(path.join(rootDir, "frontend/styles.css"), "utf8");
+const appJs = fs.readFileSync(path.join(rootDir, "frontend/app.js"), "utf8");
+const indexHtml = fs.readFileSync(path.join(rootDir, "frontend/index.html"), "utf8");
+
+const ORDERED_THEMES = [
+  "rubro", "default", "brasa", "madrugada", "oceano",
+  "night", "floresta", "celta", "manha", "doce",
+  "pastel", "rosa", "pessego", "cerceta", "flashbang",
+];
+const LIGHT_THEMES = ["flashbang", "pastel", "doce", "pessego", "rosa", "cerceta"];
+
+const REQUIRED_VARS = [
+  "--primary", "--on-primary", "--primary-container", "--on-primary-container",
+  "--primary-hover", "--on-primary-hover", "--secondary", "--secondary-container",
+  "--error", "--error-container", "--success", "--success-container",
+  "--on-success-container", "--active-profile", "--status-online", "--status-offline",
+  "--background", "--surface", "--surface-dim", "--surface-lowest", "--surface-low",
+  "--surface-container", "--surface-high", "--surface-highest", "--on-surface",
+  "--on-surface-variant", "--outline", "--outline-text", "--outline-variant",
+  "--surface-hover", "--accent-soft", "--accent-soft-2", "--accent-soft-3",
+  "--accent-border-soft", "--accent-glow", "--success-soft", "--success-soft-2",
+  "--danger-soft", "--danger-soft-2", "--danger-soft-3", "--danger-soft-4",
+  "--danger-soft-5", "--danger-soft-6", "--danger-soft-7", "--danger-border-soft",
+  "--danger-border-soft-2", "--danger-border-soft-3", "--scrim", "--shadow-menu",
+  "--shadow-drag", "--shadow-modal", "--shadow-toast", "--shadow-mouse",
+  "--lock-border", "--lock-bg", "--lock-color", "--logo-bg", "--logo-border",
+  "--logo-mark", "--svg-line", "--svg-body", "--svg-body-stroke", "--svg-m1",
+  "--svg-stroke", "--svg-m2", "--svg-wheel", "--svg-wheel-stroke", "--svg-side-default",
+  "--svg-side-border", "--svg-side-active", "--svg-side-active-stroke",
+  "--svg-side-disabled", "--svg-side-disabled-stroke",
+];
+const OPTIONAL_EXISTING_VARS = ["--svg-m2-shade", "--svg-m1-shade"];
+
+function parseBlockVars(body) {
+  const vars = {};
+  for (const match of body.matchAll(/^\s*(--[\w-]+):\s*([^;]+);/gm)) {
+    vars[match[1]] = match[2].trim();
+  }
+  return vars;
+}
+
+function themeBlocks() {
+  const blocks = {};
+  for (const match of themesCss.matchAll(/\[data-theme="([^"]+)"\]\s*\{([\s\S]*?)\n\}/g)) {
+    blocks[match[1]] = parseBlockVars(match[2]);
+  }
+  return blocks;
+}
+
+function rootVars() {
+  const match = stylesCss.match(/:root\s*\{([\s\S]*?)\n\}/);
+  assert.ok(match, ":root block must exist in styles.css");
+  return parseBlockVars(match[1]);
+}
+
+function resolvedThemeVars(blocks, id) {
+  if (id === "default") {
+    const root = rootVars();
+    const merged = {};
+    for (const key of REQUIRED_VARS) if (root[key]) merged[key] = root[key];
+    return { ...merged, ...blocks.default };
+  }
+  return blocks[id];
+}
+
+function parseColor(value) {
+  const hex = value.match(/^#([0-9a-f]{3}|[0-9a-f]{6})$/i);
+  if (hex) {
+    let h = hex[1];
+    if (h.length === 3) h = h.split("").map((c) => c + c).join("");
+    return [0, 2, 4].map((i) => parseInt(h.slice(i, i + 2), 16));
+  }
+  const rgb = value.match(/^rgba?\(([^)]+)\)$/i);
+  if (rgb) {
+    const parts = rgb[1].split(",").map((part) => Number(part.trim()));
+    if (parts.length >= 3 && parts.slice(0, 3).every(Number.isFinite)) return parts.slice(0, 3);
+  }
+  return null;
+}
+
+function luminance([r, g, b]) {
+  const lin = [r, g, b].map((v) => {
+    const c = v / 255;
+    return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+  });
+  return 0.2126 * lin[0] + 0.7152 * lin[1] + 0.0722 * lin[2];
+}
+
+function contrast(a, b) {
+  const la = luminance(parseColor(a));
+  const lb = luminance(parseColor(b));
+  return (Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05);
+}
+
+function colorDistance(a, b) {
+  const ca = parseColor(a);
+  const cb = parseColor(b);
+  return Math.sqrt(ca.reduce((sum, v, i) => sum + (v - cb[i]) ** 2, 0));
+}
+
+function loadI18n(file) {
+  const code = fs.readFileSync(path.join(rootDir, "frontend/i18n", file), "utf8");
+  const sandbox = { window: {} };
+  vm.runInNewContext(code, sandbox);
+  return sandbox.window.MacritI18n[file.replace(/\.js$/, "")];
+}
+
+test("all 15 themes define every required variable and no stray variable", () => {
+  const blocks = themeBlocks();
+  assert.deepEqual(Object.keys(blocks).sort(), [...ORDERED_THEMES].sort());
+  assert.equal(Object.keys(blocks).length, 15);
+
+  const allowed = new Set([...REQUIRED_VARS, ...OPTIONAL_EXISTING_VARS]);
+  for (const id of ORDERED_THEMES) {
+    const vars = resolvedThemeVars(blocks, id);
+    for (const key of REQUIRED_VARS) {
+      assert.ok(vars[key], `[${id}] missing ${key}`);
+    }
+    for (const key of Object.keys(vars)) {
+      assert.ok(allowed.has(key), `[${id}] unexpected variable ${key}`);
+    }
+  }
+});
+
+test("theme identifiers are unique and follow the fixed selector order", () => {
+  const blocks = themeBlocks();
+  const ids = Object.keys(blocks);
+  assert.equal(new Set(ids).size, ids.length, "duplicate theme block");
+
+  const themesBlock = appJs.match(/const THEMES = \[([\s\S]*?)\n  \];/);
+  assert.ok(themesBlock, "THEMES array must exist in app.js");
+  const appOrder = [...themesBlock[1].matchAll(/\{\s*id:\s*"([^"]+)"/g)].map((m) => m[1]);
+  assert.deepEqual(appOrder, ORDERED_THEMES);
+  assert.equal(new Set(appOrder).size, 15);
+
+  const htmlThemes = indexHtml.match(/const themes = \[([^\]]+)\];/);
+  assert.ok(htmlThemes, "inline themes list must exist in index.html");
+  const htmlOrder = [...htmlThemes[1].matchAll(/"([^"]+)"/g)].map((m) => m[1]);
+  assert.deepEqual(htmlOrder, ORDERED_THEMES);
+  assert.equal(new Set(htmlOrder).size, 15);
+});
+
+test("every theme has a name in all three languages", () => {
+  const dicts = {
+    "pt-BR": loadI18n("pt-BR.js"),
+    es: loadI18n("es.js"),
+    en: loadI18n("en.js"),
+  };
+  for (const id of ORDERED_THEMES) {
+    const key = `themes.${id}`;
+    for (const [lang, dict] of Object.entries(dicts)) {
+      assert.equal(typeof dict[key], "string", `missing ${key} in ${lang}`);
+      assert.ok(dict[key].trim().length > 0, `empty ${key} in ${lang}`);
+    }
+  }
+  const expected = {
+    cerceta: ["Cerceta", "Cerceta", "Teal"],
+    doce: ["Doce", "Dulce", "Sweet"],
+    madrugada: ["Madrugada", "Madrugada", "Dawn"],
+    manha: ["Manhã", "Mañana", "Morning"],
+    oceano: ["Oceano", "Océano", "Ocean"],
+    pessego: ["Pêssego", "Durazno", "Peach"],
+    rosa: ["Rosa", "Rosa", "Pink"],
+    celta: ["Celta", "Celta", "Celtic"],
+    floresta: ["Floresta", "Bosque", "Forest"],
+  };
+  for (const [id, names] of Object.entries(expected)) {
+    assert.equal(dicts["pt-BR"][`themes.${id}`], names[0]);
+    assert.equal(dicts.es[`themes.${id}`], names[1]);
+    assert.equal(dicts.en[`themes.${id}`], names[2]);
+  }
+});
+
+test("light theme flag is correct for all 15 themes", () => {
+  const blocks = themeBlocks();
+  for (const id of ORDERED_THEMES) {
+    const scheme = themesCss.match(new RegExp(`\\[data-theme="${id}"\\]\\s*\\{\\s*color-scheme:\\s*(light|dark);`));
+    assert.ok(scheme, `color-scheme missing for ${id}`);
+    const expected = LIGHT_THEMES.includes(id) ? "light" : "dark";
+    assert.equal(scheme[1], expected, `color-scheme for ${id}`);
+
+    const appLight = appJs.match(/const LIGHT_THEMES = \[([^\]]+)\]/);
+    assert.ok(appLight);
+    assert.deepEqual([...appLight[1].matchAll(/"([^"]+)"/g)].map((m) => m[1]), LIGHT_THEMES);
+
+    const htmlLight = indexHtml.match(/const lightThemes = \[([^\]]+)\]/);
+    assert.ok(htmlLight);
+    assert.deepEqual([...htmlLight[1].matchAll(/"([^"]+)"/g)].map((m) => m[1]), LIGHT_THEMES);
+  }
+
+  for (const id of ["doce", "pessego", "rosa", "cerceta"]) {
+    const vars = resolvedThemeVars(blocks, id);
+    const m1 = parseColor(vars["--svg-m1"]);
+    const m2 = parseColor(vars["--svg-m2"]);
+    assert.ok(m1 && m2, `[${id}] svg m1/m2 must be colors`);
+    assert.ok(luminance(m1) < luminance(m2), `[${id}] M1 must be darker than M2`);
+  }
+});
+
+test("required text and emphasis pairs meet WCAG AA contrast (4.5:1)", () => {
+  const blocks = themeBlocks();
+  const pairs = [
+    ["on-surface", "background"],
+    ["on-surface", "surface"],
+    ["on-surface", "surface-low"],
+    ["on-surface", "surface-container"],
+    ["on-surface", "surface-lowest"],
+    ["on-surface-variant", "background"],
+    ["on-surface-variant", "surface-lowest"],
+    ["on-surface-variant", "surface-container"],
+    ["on-primary", "primary"],
+    ["on-primary-hover", "primary-hover"],
+  ];
+  for (const id of ORDERED_THEMES) {
+    const vars = resolvedThemeVars(blocks, id);
+    for (const [fg, bg] of pairs) {
+      const value = contrast(vars[`--${fg}`], vars[`--${bg}`]);
+      assert.ok(
+        value >= 4.5,
+        `[${id}] --${fg} on --${bg} is ${value.toFixed(2)}:1 (needs 4.5:1)`,
+      );
+    }
+  }
+  // Solid highlight buttons use --primary-container in the new and redesigned themes.
+  const redesigned = ["celta", "floresta", "madrugada", "oceano", "manha", "doce", "pessego", "rosa", "cerceta"];
+  for (const id of redesigned) {
+    const vars = resolvedThemeVars(blocks, id);
+    const value = contrast(vars["--on-primary-container"], vars["--primary-container"]);
+    assert.ok(
+      value >= 4.5,
+      `[${id}] --on-primary-container on --primary-container is ${value.toFixed(2)}:1 (needs 4.5:1)`,
+    );
+  }
+});
+
+test("semantic colors stay legible and distinct from the highlight", () => {
+  const blocks = themeBlocks();
+  for (const id of ORDERED_THEMES) {
+    const vars = resolvedThemeVars(blocks, id);
+    for (const color of ["--error", "--success", "--status-online"]) {
+      for (const bg of ["--background", "--surface-container"]) {
+        const value = contrast(vars[color], vars[bg]);
+        assert.ok(
+          value >= 4.5,
+          `[${id}] ${color} on ${bg} is ${value.toFixed(2)}:1 (needs 4.5:1)`,
+        );
+      }
+    }
+  }
+  for (const id of ["pessego", "rosa"]) {
+    const vars = resolvedThemeVars(blocks, id);
+    assert.ok(
+      colorDistance(vars["--error"], vars["--primary"]) > 30,
+      `[${id}] error must differ from strong highlight`,
+    );
+    assert.ok(
+      colorDistance(vars["--error"], vars["--primary-container"]) > 30,
+      `[${id}] error must differ from solid highlight`,
+    );
+  }
+});

@@ -28,7 +28,7 @@ O Macrit permite criar macros, que são sequências de ações executadas com um
   | Repetir | Repete a macro enquanto o botão estiver pressionado. |
   | Alternar | Repete a macro até você pressionar o mesmo botão de novo. |
 
-- **Personalização:** 8 temas, interface em português, espanhol e inglês, e opções para abrir junto com o Windows e continuar na bandeja do sistema ao fechar a janela.
+- **Personalização:** 15 temas, interface em português, espanhol e inglês, e opções para abrir junto com o Windows e continuar na bandeja do sistema ao fechar a janela.
 
 ## Como usar
 

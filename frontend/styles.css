@@ -641,7 +641,7 @@ button:disabled {
   background: var(--surface-container);
 }
 .theme-preview i:nth-child(3) {
-  background: var(--primary);
+  background: var(--primary-container);
 }
 .theme-preview i:nth-child(4) {
   background: var(--on-surface);
@@ -758,7 +758,9 @@ button:disabled {
 
 .settings-theme-grid {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-rows: repeat(5, auto);
+  grid-auto-flow: column;
   gap: 8px;
 }
 
@@ -891,10 +893,24 @@ button:disabled {
   background: var(--on-primary-container);
 }
 
+@media (max-width: 760px) {
+  .settings-theme-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-rows: repeat(8, auto);
+  }
+}
+
 @media (max-width: 640px) {
-  .settings-theme-grid,
   .settings-language-row {
     grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 480px) {
+  .settings-theme-grid {
+    grid-template-columns: 1fr;
+    grid-template-rows: none;
+    grid-auto-flow: row;
   }
 }
 
@@ -2885,6 +2901,10 @@ body.step-dragging {
 
 .modal.wide {
   max-width: 560px;
+}
+
+.modal.settings-modal {
+  max-width: 760px;
 }
 
 @keyframes modal-in {
