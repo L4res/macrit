@@ -2446,6 +2446,10 @@
     return "bolt";
   }
 
+  function scrollClicksLabel(count) {
+    return t(Number(count) === 1 ? "editor.scrollClicks.one" : "editor.scrollClicks.many");
+  }
+
   function stepMarkup(action, index) {
     let content = "";
     const capturing = S.editor?.capture?.index === index;
@@ -2512,10 +2516,11 @@
     } else if (action.kind === "scroll") {
       const down = action.direction === "down";
       const label = t(down ? "editor.scrollDown" : "editor.scrollUp");
+      const clicks = Math.max(1, Number(action.clicks) || 1);
       content = `<span class="step-icon">${icon(down ? "south" : "north", "step-scroll-arrow")}</span>
         <button type="button" class="step-key" data-toggle-scroll="${index}" title="${esc(t("editor.scrollToggleTitle"))}">${esc(label)}</button>
-        <input class="step-delay-input" type="number" min="1" max="100000" value="${Math.max(1, Number(action.clicks) || 1)}" data-scroll-index="${index}" aria-label="${esc(t("editor.scrollCountAria"))}" title="${esc(t("editor.scrollDistanceHint"))}" />
-        <span class="step-unit">${esc(t("editor.scrollClicks"))}</span>`;
+        <input class="step-delay-input" type="number" min="1" max="100000" value="${clicks}" data-scroll-index="${index}" aria-label="${esc(t("editor.scrollCountAria"))}" title="${esc(t("editor.scrollDistanceHint"))}" />
+        <span class="step-unit">${esc(scrollClicksLabel(clicks))}</span>`;
     }
     return `<div class="step" draggable="false" data-step-index="${index}">
       <span class="step-no">${index + 1}</span>
@@ -2623,6 +2628,8 @@
         action.clicks = value;
         editor.dirty = true;
         if (input.value !== String(value)) input.value = String(value);
+        const unit = input.nextElementSibling;
+        if (unit && unit.classList.contains("step-unit")) unit.textContent = scrollClicksLabel(value);
       };
       input.addEventListener("input", applyScrollClicks);
       input.addEventListener("change", applyScrollClicks);
