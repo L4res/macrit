@@ -348,7 +348,7 @@ window.MacritI18n.en = {
   "editor.scrollDown": "Scroll down",
   "editor.scrollToggleTitle": "Click to switch the scroll direction",
   "editor.scrollCountAria": "Number of wheel clicks",
-  "editor.scrollClicks": "clicks",
+  "editor.scrollClicks": "Clicks",
   "editor.scrollDistanceHint": "The distance scrolled depends on the program receiving the scroll.",
   "editor.dragReorder": "Drag to reorder",
   "editor.changeApp": "Change application",

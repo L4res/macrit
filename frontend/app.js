@@ -2512,11 +2512,10 @@
     } else if (action.kind === "scroll") {
       const down = action.direction === "down";
       const label = t(down ? "editor.scrollDown" : "editor.scrollUp");
-      content = `<span class="step-icon">${icon("swap_vert")}</span>
+      content = `<span class="step-icon">${icon(down ? "south" : "north", "step-scroll-arrow")}</span>
         <button type="button" class="step-key" data-toggle-scroll="${index}" title="${esc(t("editor.scrollToggleTitle"))}">${esc(label)}</button>
         <input class="step-delay-input" type="number" min="1" max="100000" value="${Math.max(1, Number(action.clicks) || 1)}" data-scroll-index="${index}" aria-label="${esc(t("editor.scrollCountAria"))}" title="${esc(t("editor.scrollDistanceHint"))}" />
-        <span class="step-unit">${esc(t("editor.scrollClicks"))}</span>
-        <span class="step-label" style="color:var(--on-surface-variant);font-size:10px" title="${esc(t("editor.scrollDistanceHint"))}">${icon(down ? "south" : "north")}</span>`;
+        <span class="step-unit">${esc(t("editor.scrollClicks"))}</span>`;
     }
     return `<div class="step" draggable="false" data-step-index="${index}">
       <span class="step-no">${index + 1}</span>

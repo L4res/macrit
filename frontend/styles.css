@@ -2612,6 +2612,10 @@ body.step-dragging {
   font-size: 16px;
 }
 
+.step-icon .step-scroll-arrow {
+  font-size: 15px;
+}
+
 .step-icon.green {
   color: var(--primary);
   border-color: var(--accent-border-soft);

@@ -348,7 +348,7 @@ window.MacritI18n.es = {
   "editor.scrollDown": "Desplazar hacia abajo",
   "editor.scrollToggleTitle": "Haz clic para cambiar la dirección del desplazamiento",
   "editor.scrollCountAria": "Cantidad de pasos de la rueda",
-  "editor.scrollClicks": "pasos",
+  "editor.scrollClicks": "Clics",
   "editor.scrollDistanceHint": "La distancia desplazada depende del programa que recibe el desplazamiento.",
   "editor.dragReorder": "Arrastra para reordenar",
   "editor.changeApp": "Cambiar aplicación",

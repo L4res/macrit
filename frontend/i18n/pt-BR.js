@@ -348,7 +348,7 @@ window.MacritI18n["pt-BR"] = {
   "editor.scrollDown": "Rolar para baixo",
   "editor.scrollToggleTitle": "Clique para alternar a direção do scroll",
   "editor.scrollCountAria": "Quantidade de cliques da roda",
-  "editor.scrollClicks": "cliques",
+  "editor.scrollClicks": "Cliques",
   "editor.scrollDistanceHint": "A distância rolada depende do programa que recebe o scroll.",
   "editor.dragReorder": "Arraste para reordenar",
   "editor.changeApp": "Alterar aplicativo",
