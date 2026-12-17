@@ -89,10 +89,27 @@ test("infinite delays are normalized only outside Toggle macros", () => {
   }
 });
 
+function loadTranslations(file) {
+  const vm = require("node:vm");
+  const source = fs.readFileSync(path.join(__dirname, "..", "frontend", "i18n", file), "utf8");
+  const sandbox = { window: {} };
+  vm.runInNewContext(source, sandbox);
+  const locale = file.replace(/\.js$/, "");
+  return sandbox.window.MacritI18n[locale];
+}
+
 test("all new translation keys exist in pt-BR, es and en", () => {
   const keys = [
     "editor.delayUnitAria",
+    "editor.delayUnitAriaLabel",
+    "editor.unitMs",
+    "editor.unitSeconds",
+    "editor.unitMinutes",
     "editor.unitInfinite",
+    "editor.unitNameMs",
+    "editor.unitNameSeconds",
+    "editor.unitNameMinutes",
+    "editor.unitNameInfinite",
     "editor.delayOutOfRange",
     "editor.delayInvalid",
     "editor.infiniteOnlyToggle",
@@ -108,9 +125,75 @@ test("all new translation keys exist in pt-BR, es and en", () => {
     "warning.infiniteDelayNormalized",
   ];
   for (const file of ["pt-BR.js", "es.js", "en.js"]) {
-    const source = fs.readFileSync(path.join(__dirname, "..", "frontend", "i18n", file), "utf8");
+    const translations = loadTranslations(file);
     for (const key of keys) {
-      assert.ok(source.includes(`"${key}"`), `${file} is missing ${key}`);
+      assert.ok(typeof translations[key] === "string" && translations[key].length > 0, `${file} is missing ${key}`);
     }
   }
+});
+
+test("delay unit labels and full names match each language", () => {
+  const expected = {
+    "pt-BR.js": {
+      "editor.unitMs": "ms",
+      "editor.unitSeconds": "seg",
+      "editor.unitMinutes": "min",
+      "editor.unitInfinite": "inf ∞",
+      "editor.unitNameMs": "milissegundos",
+      "editor.unitNameSeconds": "segundos",
+      "editor.unitNameMinutes": "minutos",
+      "editor.unitNameInfinite": "infinito",
+      "editor.delayUnitAriaLabel": "Unidade do atraso: {unit}",
+      "editor.infiniteOnlyToggle": "Infinito só está disponível em macros do tipo Alternar",
+    },
+    "es.js": {
+      "editor.unitMs": "ms",
+      "editor.unitSeconds": "seg",
+      "editor.unitMinutes": "min",
+      "editor.unitInfinite": "inf ∞",
+      "editor.unitNameMs": "milisegundos",
+      "editor.unitNameSeconds": "segundos",
+      "editor.unitNameMinutes": "minutos",
+      "editor.unitNameInfinite": "infinito",
+      "editor.delayUnitAriaLabel": "Unidad del retraso: {unit}",
+      "editor.infiniteOnlyToggle": "Infinito solo está disponible en macros de tipo Alternar",
+    },
+    "en.js": {
+      "editor.unitMs": "ms",
+      "editor.unitSeconds": "sec",
+      "editor.unitMinutes": "min",
+      "editor.unitInfinite": "inf ∞",
+      "editor.unitNameMs": "milliseconds",
+      "editor.unitNameSeconds": "seconds",
+      "editor.unitNameMinutes": "minutes",
+      "editor.unitNameInfinite": "infinite",
+      "editor.delayUnitAriaLabel": "Delay unit: {unit}",
+      "editor.infiniteOnlyToggle": "Infinite is only available in Toggle macros",
+    },
+  };
+  for (const [file, entries] of Object.entries(expected)) {
+    const translations = loadTranslations(file);
+    for (const [key, value] of Object.entries(entries)) {
+      assert.equal(translations[key], value, `${file} ${key}`);
+    }
+    assert.ok(translations["import.invalidDelayUnit"].includes("min"));
+    assert.ok(!/ms,\s+s\b/.test(translations["import.invalidDelayUnit"]), `${file} still uses the old "s" label`);
+  }
+});
+
+test("saved delay unit identifiers are unchanged", () => {
+  assert.deepEqual(DelayUnits.FINITE_UNITS, ["ms", "s", "min"]);
+  assert.deepEqual(Object.keys(DelayUnits.UNIT_FACTORS), ["ms", "s", "min"]);
+  assert.deepEqual(DelayUnits.UNIT_FACTORS, { ms: 1, s: 1000, min: 60000 });
+  const actions = [
+    { kind: "delay", ms: 1500, unit: "s" },
+    { kind: "delay", ms: 2000, unit: "min" },
+    { kind: "delayInfinite" },
+  ];
+  DelayUnits.ensureDelayUnits(actions);
+  assert.deepEqual(actions, [
+    { kind: "delay", ms: 1500, unit: "s" },
+    { kind: "delay", ms: 2000, unit: "min" },
+    { kind: "delayInfinite" },
+  ]);
 });

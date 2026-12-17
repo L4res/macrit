@@ -2731,17 +2731,21 @@ body.step-dragging {
 }
 
 .step-unit-select {
-  width: 84px;
+  width: 64px;
   height: 30px;
   flex: 0 0 auto;
-  padding: 0 6px;
+  padding: 0 4px;
   background: var(--surface-high);
   border: 1px solid var(--outline-variant);
   border-radius: 2px;
-  font-family: var(--font-mono);
+  font-family: var(--font-mono), "Segoe UI Symbol", monospace;
   font-size: 11.5px;
   color: var(--on-surface);
   cursor: pointer;
+}
+
+.fixed-delay-unit-select {
+  width: 52px;
 }
 
 .step-unit-select:hover {

@@ -2450,6 +2450,31 @@
     return t(Number(count) === 1 ? "editor.scrollClicks.one" : "editor.scrollClicks.many");
   }
 
+  const DELAY_UNIT_LABEL_KEYS = {
+    ms: "editor.unitMs",
+    s: "editor.unitSeconds",
+    min: "editor.unitMinutes",
+    infinite: "editor.unitInfinite",
+  };
+  const DELAY_UNIT_NAME_KEYS = {
+    ms: "editor.unitNameMs",
+    s: "editor.unitNameSeconds",
+    min: "editor.unitNameMinutes",
+    infinite: "editor.unitNameInfinite",
+  };
+
+  function delayUnitLabel(unit) {
+    return t(DELAY_UNIT_LABEL_KEYS[unit] || "editor.unitMs");
+  }
+
+  function delayUnitFullLabel(unit) {
+    return t(DELAY_UNIT_NAME_KEYS[unit] || "editor.unitNameMs");
+  }
+
+  function delayUnitAriaLabel(unit) {
+    return t("editor.delayUnitAriaLabel", { unit: delayUnitFullLabel(unit) });
+  }
+
   function stepMarkup(action, index) {
     let content = "";
     const capturing = S.editor?.capture?.index === index;
@@ -2478,12 +2503,12 @@
           ? editor.fixedDelayUnit
           : DelayUnits.unitForAction(action);
       const displayMs = isInfinite ? null : locked ? editor.fixedDelayMs : action.ms;
-      const unitTitle = !isToggle ? t("editor.infiniteOnlyToggle") : t("editor.infiniteTooltip");
+      const unitTitle = !isToggle ? t("editor.infiniteOnlyToggle") : delayUnitAriaLabel(unit);
       const unitOptions = [
-        { value: "ms", label: "ms", disabled: false },
-        { value: "s", label: "s", disabled: false },
-        { value: "min", label: "min", disabled: false },
-        { value: "infinite", label: t("editor.unitInfinite"), disabled: !isToggle },
+        { value: "ms", label: delayUnitLabel("ms"), disabled: false },
+        { value: "s", label: delayUnitLabel("s"), disabled: false },
+        { value: "min", label: delayUnitLabel("min"), disabled: false },
+        { value: "infinite", label: delayUnitLabel("infinite"), disabled: !isToggle },
       ]
         .map(
           (option) =>
@@ -2502,7 +2527,7 @@
       }
       content = `<span class="step-icon">${icon("hourglass_empty")}</span>
         ${field}
-        <select class="step-unit-select" data-delay-unit="${index}" aria-label="${esc(t("editor.delayUnitAria"))}" title="${esc(unitTitle)}" ${locked ? "disabled" : ""}>${unitOptions}</select>
+        <select class="step-unit-select" data-delay-unit="${index}" aria-label="${esc(delayUnitAriaLabel(unit))}" title="${esc(unitTitle)}" ${locked ? "disabled" : ""}>${unitOptions}</select>
         <span class="step-label" style="color:var(--on-surface-variant);font-size:10px">${esc(t("editor.delay"))}</span>
         ${notes.join("")}`;
     } else if (action.kind === "launch") {
@@ -2834,10 +2859,10 @@
                   <input type="checkbox" id="fixed-delay-toggle" aria-label="${esc(t("editor.fixedDelay"))}" ${editor.fixedDelay ? "checked" : ""} />
                   <span>${esc(t("editor.fixedDelay"))}</span>
                   <input id="fixed-delay-value" class="step-delay-input" type="text" inputmode="decimal" autocomplete="off" spellcheck="false" value="${esc(delayFormat(editor.fixedDelayMs, editor.fixedDelayUnit))}" aria-label="${esc(t("editor.fixedDelayAria"))}" ${editor.fixedDelay ? "" : "disabled"} />
-                  <select id="fixed-delay-unit" class="step-unit-select" aria-label="${esc(t("editor.delayUnitAria"))}" ${editor.fixedDelay ? "" : "disabled"}>
+                  <select id="fixed-delay-unit" class="step-unit-select fixed-delay-unit-select" aria-label="${esc(delayUnitAriaLabel(editor.fixedDelayUnit))}" title="${esc(delayUnitAriaLabel(editor.fixedDelayUnit))}" ${editor.fixedDelay ? "" : "disabled"}>
                     ${DelayUnits.FINITE_UNITS.map(
                       (unit) =>
-                        `<option value="${unit}" ${editor.fixedDelayUnit === unit ? "selected" : ""}>${esc(unit)}</option>`,
+                        `<option value="${unit}" ${editor.fixedDelayUnit === unit ? "selected" : ""}>${esc(delayUnitLabel(unit))}</option>`,
                     ).join("")}
                   </select>
                 </div>
@@ -3023,6 +3048,9 @@
     });
     fixedDelayUnitSelect.addEventListener("change", () => {
       editor.fixedDelayUnit = fixedDelayUnitSelect.value;
+      const unitLabel = delayUnitAriaLabel(editor.fixedDelayUnit);
+      fixedDelayUnitSelect.setAttribute("aria-label", unitLabel);
+      fixedDelayUnitSelect.title = unitLabel;
       fixedDelayInput.value = delayFormat(editor.fixedDelayMs, editor.fixedDelayUnit);
       editor.dirty = true;
       if (editor.fixedDelay) applyFixedDelayToActions(editor);
