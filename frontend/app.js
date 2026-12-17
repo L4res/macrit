@@ -2423,7 +2423,25 @@
     </div>`;
   }
 
+  function updateEditorFooterButtons() {
+    const editor = S.editor;
+    const clearBtn = document.getElementById("clear-steps");
+    if (!editor || !clearBtn) return;
+    const recording = !!editor.recording;
+    const empty = !editor.actions.length;
+    const disabled = recording || empty;
+    const reason = recording
+      ? t("editor.clearAllDisabledRecording")
+      : empty
+        ? t("editor.clearAllDisabledEmpty")
+        : "";
+    clearBtn.setAttribute("aria-disabled", disabled ? "true" : "false");
+    clearBtn.title = disabled ? reason : t("editor.clearAll");
+    clearBtn.setAttribute("aria-label", disabled ? `${t("editor.clearAll")} — ${reason}` : t("editor.clearAll"));
+  }
+
   function renderSteps() {
+    updateEditorFooterButtons();
     const timeline = document.getElementById("timeline");
     if (!timeline) return;
     const editor = S.editor;
@@ -2689,7 +2707,8 @@
           </section>
 
           <footer class="editor-footer">
-            <button type="button" class="btn btn-secondary" id="reset-macro">${esc(t("common.reset"))}</button>
+            <button type="button" class="btn btn-secondary editor-clear-btn" id="clear-steps">${esc(t("editor.clearAll"))}</button>
+            <button type="button" class="btn btn-secondary" id="reset-macro">${esc(t("editor.stepBack"))}</button>
             <button type="button" class="btn btn-primary" id="save-macro">${esc(t("common.save"))}</button>
           </footer>
         </div>
@@ -2775,6 +2794,7 @@
     });
 
     document.getElementById("editor-back").addEventListener("click", leaveEditor);
+    document.getElementById("clear-steps").addEventListener("click", clearAllSteps);
     document.getElementById("reset-macro").addEventListener("click", resetEditor);
     document.getElementById("save-macro").addEventListener("click", saveMacro);
 
@@ -2891,6 +2911,7 @@
   }
 
   function renderRecordingBanner() {
+    updateEditorFooterButtons();
     const el = document.getElementById("recording-banner");
     if (!el) return;
     if (!S.editor?.recording) {
@@ -2992,13 +3013,35 @@
     }
   }
 
+  function clearAllSteps() {
+    const editor = S.editor;
+    const clearBtn = document.getElementById("clear-steps");
+    if (!editor || editor.recording || !editor.actions.length) return;
+    if (clearBtn?.getAttribute("aria-disabled") === "true") return;
+    confirmAction({
+      title: t("editor.clearAllTitle"),
+      message: t("editor.clearAllMessage"),
+      confirmLabel: t("editor.clearAll"),
+      danger: true,
+      focusCancel: true,
+      onConfirm: () => {
+        if (!S.editor || S.editor !== editor || editor.recording || !editor.actions.length) return;
+        editor.actions = [];
+        editor.dirty = true;
+        editor.capture = null;
+        renderSteps();
+        toast(t("editor.clearAllDone"));
+      },
+    });
+  }
+
   function resetEditor() {
     const editor = S.editor;
     if (!editor) return;
     confirmAction({
       title: t("editor.resetTitle"),
       message: t("editor.resetMessage"),
-      confirmLabel: t("common.reset"),
+      confirmLabel: t("editor.stepBack"),
       onConfirm: async () => {
         editor.name = editor.original.name;
         editor.type = editor.original.type;

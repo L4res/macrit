@@ -2483,7 +2483,7 @@ body.step-dragging {
 
 .recording-banner {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: 10px;
   padding: 10px 12px;
   margin-bottom: 8px;
@@ -2498,10 +2498,30 @@ body.step-dragging {
   font-weight: 600;
 }
 
+.recording-banner .rec-dot {
+  flex: 0 0 auto;
+  margin-top: 3px;
+}
+
+.recording-banner .rec-body {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.recording-banner .rec-text {
+  display: block;
+}
+
 .recording-banner .rec-count {
+  display: block;
   font-family: var(--font-mono);
-  font-size: 10.5px;
-  color: var(--on-surface-variant);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.35;
+  color: var(--error);
 }
 
 .timeline {
@@ -2718,6 +2738,33 @@ body.step-dragging {
   width: 180px;
   text-transform: uppercase;
   letter-spacing: 0.08em;
+}
+
+/* Apagar tudo: mesma geometria do botão secundário; perigo só em hover/foco. */
+.editor-footer .editor-clear-btn[aria-disabled="true"] {
+  pointer-events: auto;
+  cursor: not-allowed;
+}
+
+.editor-footer .editor-clear-btn[aria-disabled="true"]:hover {
+  background: var(--surface-high);
+  border-color: var(--outline-variant);
+  color: var(--on-surface);
+}
+
+.editor-footer .editor-clear-btn[aria-disabled="true"]:active {
+  transform: none;
+}
+
+.editor-footer .editor-clear-btn:not([aria-disabled="true"]):hover,
+.editor-footer .editor-clear-btn:not([aria-disabled="true"]):focus-visible {
+  background: var(--danger-soft);
+  border-color: var(--danger-border-soft);
+  color: var(--error);
+}
+
+.editor-footer .editor-clear-btn:not([aria-disabled="true"]):focus-visible {
+  outline-color: var(--error);
 }
 
 /* ---------------- Modals ---------------- */
