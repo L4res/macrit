@@ -1050,9 +1050,14 @@
         </div>`
       : `<p class="import-empty">${esc(t("import.noSensitive"))}</p>`;
     const normalizedMarkup = (preview.normalized || [])
-      .map(
-        (code) => `<p class="import-normalized">${icon("info")}<span>${esc(t(`import.normalized.${code}`))}</span></p>`,
-      )
+      .map((entry) => {
+        const [code, count] = String(entry).split(":");
+        const key =
+          count === undefined
+            ? `import.normalized.${code}`
+            : `import.normalized.${code}.${Number(count) === 1 ? "one" : "many"}`;
+        return `<p class="import-normalized">${icon("info")}<span>${esc(t(key, { count }))}</span></p>`;
+      })
       .join("");
 
     const modal = openDialog({
@@ -2310,6 +2315,71 @@
   /* Editor                                                             */
   /* ------------------------------------------------------------------ */
 
+  const DelayUnits = window.MacritDelayUnits;
+
+  function delayFormat(ms, unit) {
+    return DelayUnits.formatDelayValue(ms, unit, S.language);
+  }
+
+  function delayErrorText(reason) {
+    return t(reason === "range" ? "editor.delayOutOfRange" : "editor.delayInvalid");
+  }
+
+  // Applies the shared infinite-delay rule to the editor actions. Used by the
+  // type switcher, the editor opening, saving and the step-back reset, so the
+  // invariant lives in one place (DelayUnits.normalizeInfiniteDelays).
+  function applyInfiniteRuleToEditor(editor, options = {}) {
+    const { notify = true } = options;
+    const wasInfinite = editor.actions.map((action) => action && action.kind === "delayInfinite");
+    const count = DelayUnits.normalizeInfiniteDelays(editor.type, editor.actions);
+    if (count > 0 && editor.fixedDelay) {
+      editor.actions.forEach((action, index) => {
+        if (wasInfinite[index] && action.kind === "delay" && !editor.fixedDelayOriginal.has(action)) {
+          editor.fixedDelayOriginal.set(action, { ms: action.ms, unit: action.unit });
+        }
+      });
+      applyFixedDelayToActions(editor);
+    }
+    if (count > 0 && notify) {
+      toast(
+        t(count === 1 ? "editor.infiniteConverted.one" : "editor.infiniteConverted.many", { count }),
+      );
+    }
+    return count;
+  }
+
+  function applyFixedDelayToActions(editor) {
+    editor.actions.forEach((action) => {
+      if (action.kind === "delay") {
+        action.ms = editor.fixedDelayMs;
+        action.unit = editor.fixedDelayUnit;
+      }
+    });
+  }
+
+  function rememberFixedDelayOriginals(editor) {
+    editor.fixedDelayOriginal = new Map();
+    editor.actions.forEach((action) => {
+      if (action.kind === "delay") {
+        editor.fixedDelayOriginal.set(action, {
+          ms: action.ms,
+          unit: DelayUnits.unitForAction(action),
+        });
+      }
+    });
+  }
+
+  function restoreFixedDelayOriginals(editor) {
+    editor.actions.forEach((action) => {
+      if (action.kind === "delay" && editor.fixedDelayOriginal.has(action)) {
+        const original = editor.fixedDelayOriginal.get(action);
+        action.ms = original.ms;
+        action.unit = original.unit;
+      }
+    });
+    editor.fixedDelayOriginal = new Map();
+  }
+
   function ensureEditor(params) {
     const id = params.get("id") || "";
     const device = params.get("device") === "keyboard" ? "keyboard" : "mouse";
@@ -2320,23 +2390,29 @@
     if (id) {
       const macro = macroById(id);
       if (macro) {
+        const actions = JSON.parse(JSON.stringify(macro.actions));
+        // Defense in depth: the backend already normalizes profiles on load.
+        DelayUnits.ensureDelayUnits(actions);
+        DelayUnits.normalizeInfiniteDelays(macro.macroType, actions);
+        DelayUnits.ensureDelayUnits(actions);
         S.editor = {
           key,
           id: macro.id,
           device,
           name: macro.name,
           type: macro.macroType,
-          actions: JSON.parse(JSON.stringify(macro.actions)),
+          actions,
           original: {
             name: macro.name,
             type: macro.macroType,
-            actions: JSON.parse(JSON.stringify(macro.actions)),
+            actions: JSON.parse(JSON.stringify(actions)),
           },
           dirty: false,
           recording: false,
           capture: null,
           fixedDelay: false,
           fixedDelayMs: 1,
+          fixedDelayUnit: "ms",
           fixedDelayOriginal: new Map(),
         };
         return;
@@ -2355,6 +2431,7 @@
       capture: null,
       fixedDelay: false,
       fixedDelayMs: 1,
+      fixedDelayUnit: "ms",
       fixedDelayOriginal: new Map(),
     };
   }
@@ -2362,7 +2439,7 @@
   function stepIcon(action) {
     if (action.kind === "key") return "keyboard";
     if (action.kind === "mouse") return "mouse";
-    if (action.kind === "delay") return "hourglass_empty";
+    if (action.kind === "delay" || action.kind === "delayInfinite") return "hourglass_empty";
     if (action.kind === "launch") return "launch";
     if (action.kind === "system") return "settings_power";
     if (action.kind === "scroll") return "swap_vert";
@@ -2386,11 +2463,44 @@
         <button type="button" class="step-key ${capturing ? "capturing" : ""}" data-edit-key="${index}" title="${esc(t("editor.changeMouseTitle"))}">${esc(label)}</button>
         <span class="step-dir" title="${esc(direction)}">${icon(action.down ? "south" : "north")}</span>
         <span class="step-label" style="color:var(--on-surface-variant);font-size:10px">${esc(action.label || t("editor.click"))} • ${esc(direction)}</span>`;
-    } else if (action.kind === "delay") {
+    } else if (action.kind === "delay" || action.kind === "delayInfinite") {
+      const editor = S.editor;
+      const isInfinite = action.kind === "delayInfinite";
+      const isToggle = editor.type === "toggle";
+      const locked = editor.fixedDelay && !isInfinite;
+      const unit = isInfinite
+        ? "infinite"
+        : locked
+          ? editor.fixedDelayUnit
+          : DelayUnits.unitForAction(action);
+      const displayMs = isInfinite ? null : locked ? editor.fixedDelayMs : action.ms;
+      const unitTitle = !isToggle ? t("editor.infiniteOnlyToggle") : t("editor.infiniteTooltip");
+      const unitOptions = [
+        { value: "ms", label: "ms", disabled: false },
+        { value: "s", label: "s", disabled: false },
+        { value: "min", label: "min", disabled: false },
+        { value: "infinite", label: t("editor.unitInfinite"), disabled: !isToggle },
+      ]
+        .map(
+          (option) =>
+            `<option value="${option.value}" ${unit === option.value ? "selected" : ""} ${option.disabled ? "disabled" : ""}>${esc(option.label)}</option>`,
+        )
+        .join("");
+      const field = isInfinite
+        ? `<span class="step-delay-infinite" title="${esc(t("editor.infiniteTooltip"))}">∞</span>`
+        : `<input class="step-delay-input" type="text" inputmode="decimal" autocomplete="off" spellcheck="false" value="${esc(delayFormat(displayMs, unit))}" data-delay-index="${index}" aria-label="${esc(t("editor.delayAria"))}" ${locked ? "disabled" : ""} />`;
+      const notes = [];
+      if (isInfinite) {
+        notes.push(`<span class="step-note">${esc(t("editor.infiniteNextSteps"))}</span>`);
+        if (editor.fixedDelay) {
+          notes.push(`<span class="step-note">${esc(t("editor.infiniteFixedDelayNote"))}</span>`);
+        }
+      }
       content = `<span class="step-icon">${icon("hourglass_empty")}</span>
-        <input class="step-delay-input" type="number" min="1" max="3600000" value="${Number(action.ms) || 50}" data-delay-index="${index}" aria-label="${esc(t("editor.delayAria"))}" />
-        <span class="step-unit">ms</span>
-        <span class="step-label" style="color:var(--on-surface-variant);font-size:10px">${esc(t("editor.delay"))}</span>`;
+        ${field}
+        <select class="step-unit-select" data-delay-unit="${index}" aria-label="${esc(t("editor.delayUnitAria"))}" title="${esc(unitTitle)}" ${locked ? "disabled" : ""}>${unitOptions}</select>
+        <span class="step-label" style="color:var(--on-surface-variant);font-size:10px">${esc(t("editor.delay"))}</span>
+        ${notes.join("")}`;
     } else if (action.kind === "launch") {
       content = `<span class="step-icon green">${icon("launch")}</span>
         <span class="step-key static" style="min-width:0;max-width:330px;justify-content:flex-start;overflow:hidden;text-overflow:ellipsis" title="${esc(action.path)}">${esc(basename(action.path))}</span>
@@ -2457,14 +2567,54 @@
         renderSteps();
       }),
     );
-    timeline.querySelectorAll("[data-delay-index]").forEach((input) =>
-      input.addEventListener("input", () => {
-        const index = Number(input.dataset.delayIndex);
-        const value = Math.max(1, Math.min(3_600_000, Number(input.value) || 1));
-        editor.actions[index].ms = value;
+    timeline.querySelectorAll("[data-delay-index]").forEach((input) => {
+      const index = Number(input.dataset.delayIndex);
+      const action = editor.actions[index];
+      if (!action || action.kind !== "delay") return;
+      const unit = editor.fixedDelay ? editor.fixedDelayUnit : DelayUnits.unitForAction(action);
+      const apply = (showError) => {
+        const result = DelayUnits.evaluateDelayInput(input.value, unit);
+        if (!result.valid) {
+          input.classList.add("invalid");
+          if (showError) {
+            toast(delayErrorText(result.reason), "error");
+            input.value = delayFormat(action.ms, unit);
+            input.classList.remove("invalid");
+          }
+          return false;
+        }
+        input.classList.remove("invalid");
+        action.ms = result.ms;
         editor.dirty = true;
-      }),
-    );
+        return true;
+      };
+      input.addEventListener("input", () => apply(false));
+      input.addEventListener("change", () => {
+        if (apply(true)) input.value = delayFormat(action.ms, unit);
+      });
+    });
+    timeline.querySelectorAll("[data-delay-unit]").forEach((select) => {
+      select.addEventListener("change", () => {
+        const index = Number(select.dataset.delayUnit);
+        const action = editor.actions[index];
+        if (!action || editor.fixedDelay) return;
+        const value = select.value;
+        if (value === "infinite") {
+          if (editor.type !== "toggle") {
+            renderSteps();
+            return;
+          }
+          editor.actions[index] = { kind: "delayInfinite" };
+        } else if (action.kind === "delayInfinite") {
+          editor.actions[index] = { kind: "delay", ms: 50, unit: value };
+        } else if (action.kind === "delay") {
+          // Changing the unit only changes how the duration is shown.
+          action.unit = value;
+        }
+        editor.dirty = true;
+        renderSteps();
+      });
+    });
     timeline.querySelectorAll("[data-scroll-index]").forEach((input) => {
       const applyScrollClicks = () => {
         const index = Number(input.dataset.scrollIndex);
@@ -2542,7 +2692,7 @@
 
   function beginStepReorder(event, row) {
     if (event.button !== 0) return;
-    if (event.target.closest("button, input, .step-actions")) return;
+    if (event.target.closest("button, input, select, .step-actions")) return;
     const editor = S.editor;
     if (!editor) return;
     const from = Number(row.dataset.stepIndex);
@@ -2677,8 +2827,13 @@
                 <div class="fixed-delay-row">
                   <input type="checkbox" id="fixed-delay-toggle" aria-label="${esc(t("editor.fixedDelay"))}" ${editor.fixedDelay ? "checked" : ""} />
                   <span>${esc(t("editor.fixedDelay"))}</span>
-                  <input id="fixed-delay-ms" class="step-delay-input" type="number" min="1" max="3600000" value="${Number(editor.fixedDelayMs) || 1}" aria-label="${esc(t("editor.fixedDelayAria"))}" ${editor.fixedDelay ? "" : "disabled"} />
-                  <span class="step-unit">ms</span>
+                  <input id="fixed-delay-value" class="step-delay-input" type="text" inputmode="decimal" autocomplete="off" spellcheck="false" value="${esc(delayFormat(editor.fixedDelayMs, editor.fixedDelayUnit))}" aria-label="${esc(t("editor.fixedDelayAria"))}" ${editor.fixedDelay ? "" : "disabled"} />
+                  <select id="fixed-delay-unit" class="step-unit-select" aria-label="${esc(t("editor.delayUnitAria"))}" ${editor.fixedDelay ? "" : "disabled"}>
+                    ${DelayUnits.FINITE_UNITS.map(
+                      (unit) =>
+                        `<option value="${unit}" ${editor.fixedDelayUnit === unit ? "selected" : ""}>${esc(unit)}</option>`,
+                    ).join("")}
+                  </select>
                 </div>
 
                 <div class="timeline-toolbar">
@@ -2739,6 +2894,10 @@
         if (typeLabel) typeLabel.textContent = t(MACRO_TYPES[editor.type].labelKey);
         const typeDesc = document.getElementById("type-desc");
         if (typeDesc) typeDesc.textContent = t(MACRO_TYPES[editor.type].descKey);
+        // The invariant is enforced here too so the list immediately reflects
+        // the converted 50 ms delays and disabled Infinite option.
+        applyInfiniteRuleToEditor(editor, { notify: true });
+        renderSteps();
       }),
     );
 
@@ -2755,10 +2914,13 @@
         plusMenu.hidden = true;
         const kind = item.dataset.add;
         if (kind === "delay") {
-          const ms = editor.fixedDelay ? editor.fixedDelayMs : 50;
-          const action = { kind: "delay", ms };
+          const action = editor.fixedDelay
+            ? { kind: "delay", ms: editor.fixedDelayMs, unit: editor.fixedDelayUnit }
+            : { kind: "delay", ms: 50, unit: "ms" };
           editor.actions.push(action);
-          if (editor.fixedDelay) editor.fixedDelayOriginal.set(action, ms);
+          if (editor.fixedDelay) {
+            editor.fixedDelayOriginal.set(action, { ms: action.ms, unit: action.unit });
+          }
           editor.dirty = true;
           renderSteps();
         } else if (kind === "launch") {
@@ -2799,70 +2961,65 @@
     document.getElementById("save-macro").addEventListener("click", saveMacro);
 
     const fixedDelayToggle = document.getElementById("fixed-delay-toggle");
-    const fixedDelayInput = document.getElementById("fixed-delay-ms");
-    let lastFixedDelayMs = Math.max(1, Math.min(3_600_000, Number(editor.fixedDelayMs) || 1));
+    const fixedDelayInput = document.getElementById("fixed-delay-value");
+    const fixedDelayUnitSelect = document.getElementById("fixed-delay-unit");
+    let lastFixedDelayMs = Math.max(
+      DelayUnits.MIN_DELAY_MS,
+      Math.min(DelayUnits.MAX_DELAY_MS, Number(editor.fixedDelayMs) || DelayUnits.MIN_DELAY_MS),
+    );
     const readFixedDelay = () => {
-      const raw = fixedDelayInput.value.trim();
-      const value = Number(raw);
-      if (raw === "" || !Number.isFinite(value) || value < 1 || value > 3_600_000) {
-        return null;
-      }
-      return Math.round(value);
+      const result = DelayUnits.evaluateDelayInput(fixedDelayInput.value, editor.fixedDelayUnit);
+      return result.valid ? result.ms : null;
     };
-    const applyFixedDelayToActions = (ms) => {
-      editor.actions.forEach((action) => {
-        if (action.kind === "delay") action.ms = ms;
-      });
-    };
-    const rememberFixedDelayOriginals = () => {
-      editor.fixedDelayOriginal = new Map();
-      editor.actions.forEach((action) => {
-        if (action.kind === "delay") {
-          editor.fixedDelayOriginal.set(action, Number(action.ms) || 1);
+    const handleFixedDelayInput = (showError) => {
+      const result = DelayUnits.evaluateDelayInput(fixedDelayInput.value, editor.fixedDelayUnit);
+      if (!result.valid) {
+        fixedDelayInput.classList.add("invalid");
+        if (showError) {
+          toast(delayErrorText(result.reason), "error");
+          fixedDelayInput.value = delayFormat(lastFixedDelayMs, editor.fixedDelayUnit);
+          fixedDelayInput.classList.remove("invalid");
         }
-      });
+        return false;
+      }
+      fixedDelayInput.classList.remove("invalid");
+      lastFixedDelayMs = result.ms;
+      editor.fixedDelayMs = result.ms;
+      editor.dirty = true;
+      if (editor.fixedDelay) applyFixedDelayToActions(editor);
+      renderSteps();
+      return true;
     };
     fixedDelayToggle.addEventListener("change", () => {
       editor.fixedDelay = fixedDelayToggle.checked;
       editor.dirty = true;
       fixedDelayInput.disabled = !editor.fixedDelay;
+      fixedDelayUnitSelect.disabled = !editor.fixedDelay;
       if (editor.fixedDelay) {
         const value = readFixedDelay() ?? lastFixedDelayMs;
         lastFixedDelayMs = value;
         editor.fixedDelayMs = value;
-        fixedDelayInput.value = String(value);
-        rememberFixedDelayOriginals();
-        applyFixedDelayToActions(value);
+        fixedDelayInput.value = delayFormat(value, editor.fixedDelayUnit);
+        rememberFixedDelayOriginals(editor);
+        applyFixedDelayToActions(editor);
       } else {
-        editor.actions.forEach((action) => {
-          if (action.kind === "delay" && editor.fixedDelayOriginal.has(action)) {
-            action.ms = editor.fixedDelayOriginal.get(action);
-          }
-        });
-        editor.fixedDelayOriginal = new Map();
+        restoreFixedDelayOriginals(editor);
       }
       renderSteps();
     });
     fixedDelayInput.addEventListener("input", () => {
-      const value = readFixedDelay();
-      if (value === null) return;
-      lastFixedDelayMs = value;
-      editor.fixedDelayMs = value;
-      editor.dirty = true;
-      if (editor.fixedDelay) applyFixedDelayToActions(value);
-      renderSteps();
+      handleFixedDelayInput(false);
     });
-    fixedDelayInput.addEventListener("blur", () => {
-      const value = readFixedDelay();
-      if (value === null) {
-        fixedDelayInput.value = String(lastFixedDelayMs);
-        return;
+    fixedDelayInput.addEventListener("change", () => {
+      if (handleFixedDelayInput(true)) {
+        fixedDelayInput.value = delayFormat(editor.fixedDelayMs, editor.fixedDelayUnit);
       }
-      lastFixedDelayMs = value;
-      editor.fixedDelayMs = value;
-      if (Number(fixedDelayInput.value) !== value) fixedDelayInput.value = String(value);
+    });
+    fixedDelayUnitSelect.addEventListener("change", () => {
+      editor.fixedDelayUnit = fixedDelayUnitSelect.value;
+      fixedDelayInput.value = delayFormat(editor.fixedDelayMs, editor.fixedDelayUnit);
       editor.dirty = true;
-      if (editor.fixedDelay) applyFixedDelayToActions(value);
+      if (editor.fixedDelay) applyFixedDelayToActions(editor);
       renderSteps();
     });
 
@@ -2981,14 +3138,17 @@
       recordingTimer = null;
       if (actions.length) {
         const editor = S.editor;
-        const incoming = editor.fixedDelay
-          ? actions.map((action) => {
-              if (action.kind !== "delay") return action;
-              const copy = { ...action, ms: editor.fixedDelayMs };
-              editor.fixedDelayOriginal.set(copy, editor.fixedDelayMs);
-              return copy;
-            })
-          : actions;
+        const incoming = actions.map((action) => {
+          if (action.kind !== "delay") return action;
+          if (editor.fixedDelay) {
+            const copy = { kind: "delay", ms: editor.fixedDelayMs, unit: editor.fixedDelayUnit };
+            editor.fixedDelayOriginal.set(copy, { ms: copy.ms, unit: copy.unit });
+            return copy;
+          }
+          // Recorded delays get the automatic unit for their duration.
+          return { kind: "delay", ms: Number(action.ms) || 50 };
+        });
+        DelayUnits.ensureDelayUnits(incoming);
         S.editor.actions.push(...incoming);
         S.editor.dirty = true;
       }
@@ -3046,10 +3206,15 @@
         editor.name = editor.original.name;
         editor.type = editor.original.type;
         editor.actions = JSON.parse(JSON.stringify(editor.original.actions));
+        // Type and actions are restored together and then passed through the
+        // shared rule, so the editor never keeps Infinite outside Toggle.
+        DelayUnits.ensureDelayUnits(editor.actions);
+        DelayUnits.normalizeInfiniteDelays(editor.type, editor.actions);
         editor.dirty = false;
         editor.capture = null;
         editor.fixedDelay = false;
         editor.fixedDelayMs = 1;
+        editor.fixedDelayUnit = "ms";
         editor.fixedDelayOriginal = new Map();
         renderEditor();
         toast(t("editor.resetDone"));
@@ -3068,6 +3233,55 @@
       toast(t("editor.actionsRequired"), "error");
       return false;
     }
+    const timeline = document.getElementById("timeline");
+    if (timeline) {
+      for (const input of timeline.querySelectorAll("[data-delay-index]")) {
+        if (input.disabled) continue;
+        const index = Number(input.dataset.delayIndex);
+        const action = editor.actions[index];
+        if (!action || action.kind !== "delay") continue;
+        const unit = editor.fixedDelay ? editor.fixedDelayUnit : DelayUnits.unitForAction(action);
+        const result = DelayUnits.evaluateDelayInput(input.value, unit);
+        if (!result.valid) {
+          toast(delayErrorText(result.reason), "error");
+          input.focus();
+          return false;
+        }
+        action.ms = result.ms;
+      }
+    }
+    if (editor.fixedDelay) {
+      const fixedResult = DelayUnits.evaluateDelayInput(
+        document.getElementById("fixed-delay-value")?.value ?? "",
+        editor.fixedDelayUnit,
+      );
+      if (!fixedResult.valid) {
+        toast(delayErrorText(fixedResult.reason), "error");
+        document.getElementById("fixed-delay-value")?.focus();
+        return false;
+      }
+      editor.fixedDelayMs = fixedResult.ms;
+    }
+    // Same invariant as the backend: Infinite only exists in Toggle macros.
+    if (
+      editor.type !== "toggle" &&
+      editor.actions.some((action) => action && action.kind === "delayInfinite")
+    ) {
+      toast(t("editor.infiniteOnlyToggle"), "error");
+      return false;
+    }
+    for (const action of editor.actions) {
+      if (
+        action &&
+        action.kind === "delay" &&
+        (!Number.isInteger(action.ms) ||
+          action.ms < DelayUnits.MIN_DELAY_MS ||
+          action.ms > DelayUnits.MAX_DELAY_MS)
+      ) {
+        toast(t("editor.delayOutOfRange"), "error");
+        return false;
+      }
+    }
     return true;
   }
 
@@ -3078,14 +3292,17 @@
       toast(t("editor.stopBeforeSave"), "error");
       return;
     }
+    applyInfiniteRuleToEditor(editor, { notify: false });
     let actions = editor.actions;
     if (editor.fixedDelay) {
-      const fixedMs = Math.max(1, Math.min(3_600_000, Number(editor.fixedDelayMs) || 1));
+      const fixedMs = editor.fixedDelayMs;
+      // Infinite steps are preserved even with a fixed delay enabled.
       actions = actions.map((action) =>
-        action.kind === "delay" ? { ...action, ms: fixedMs } : action,
+        action.kind === "delay"
+          ? { ...action, ms: fixedMs, unit: editor.fixedDelayUnit }
+          : action,
       );
       editor.actions = actions;
-      editor.fixedDelayMs = fixedMs;
     }
     try {
       if (editor.id) {

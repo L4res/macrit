@@ -6,8 +6,9 @@
 
 use crate::keys;
 use crate::model::{
-    Action, Binding, Device, Macro, MacroType, Profile, ProfileFile, ScrollDirection, SystemAction,
-    DEFAULT_KEYBOARD_LAYOUT, DEFAULT_KEYBOARD_SIZE, PROFILE_FILE_VERSION,
+    is_valid_delay_ms, normalize_actions_for_type, Action, Binding, DelayUnit, Device, Macro,
+    MacroType, Profile, ProfileFile, ScrollDirection, SystemAction, DEFAULT_KEYBOARD_LAYOUT,
+    DEFAULT_KEYBOARD_SIZE, PROFILE_FILE_VERSION,
 };
 use serde::Serialize;
 use serde_json::{Map, Value};
@@ -22,7 +23,6 @@ pub const MAX_MACRO_NAME_CHARS: usize = 60;
 pub const MAX_MACRO_ID_CHARS: usize = 128;
 pub const MAX_LAUNCH_PATH_CHARS: usize = 4096;
 pub const MAX_ACTION_LABEL_CHARS: usize = 200;
-pub const MAX_DELAY_MS: u64 = 3_600_000;
 pub const MAX_SCROLL_CLICKS: u32 = 100_000;
 
 const MAX_ISSUES: usize = 3;
@@ -324,12 +324,27 @@ fn validate_action(value: &Value, path: &str, issues: &mut Vec<ImportIssue>) -> 
         }
         "delay" => {
             let ms = expect_u64(object, "ms", path, issues)?;
-            if ms == 0 || ms > MAX_DELAY_MS {
+            if !is_valid_delay_ms(ms) {
                 issues.push(invalid("import.delayOutOfRange", &format!("{path}.ms")));
                 return None;
             }
-            Some(Action::Delay { ms })
+            let unit = match object.get("unit") {
+                None | Some(Value::Null) => DelayUnit::Ms,
+                Some(Value::String(value)) => match DelayUnit::parse(value) {
+                    Some(unit) => unit,
+                    None => {
+                        issues.push(invalid("import.invalidDelayUnit", &format!("{path}.unit")));
+                        return None;
+                    }
+                },
+                Some(_) => {
+                    issues.push(invalid("import.invalidDelayUnit", &format!("{path}.unit")));
+                    return None;
+                }
+            };
+            Some(Action::Delay { ms, unit })
         }
+        "delayInfinite" => Some(Action::DelayInfinite),
         "launch" => {
             let path_value = expect_str(object, "path", path, issues)?;
             let path_value = trimmed_limited(
@@ -388,7 +403,12 @@ fn validate_action(value: &Value, path: &str, issues: &mut Vec<ImportIssue>) -> 
     }
 }
 
-fn validate_macro(value: &Value, index: usize, issues: &mut Vec<ImportIssue>) -> Option<Macro> {
+fn validate_macro(
+    value: &Value,
+    index: usize,
+    issues: &mut Vec<ImportIssue>,
+    adjusted_infinite: &mut usize,
+) -> Option<Macro> {
     let path = format!("macros[{index}]");
     let object = expect_object(value, &path, issues)?;
     let id = expect_str(object, "id", &path, issues)?;
@@ -432,6 +452,10 @@ fn validate_macro(value: &Value, index: usize, issues: &mut Vec<ImportIssue>) ->
             actions.push(action);
         }
     }
+    // Same shared normalization used when loading profiles from disk: an
+    // infinite delay outside a Toggle macro becomes 50 ms and is reported in
+    // the preview instead of rejecting the file.
+    *adjusted_infinite += normalize_actions_for_type(&macro_type, &mut actions);
     Some(Macro {
         id,
         profile_id,
@@ -638,9 +662,10 @@ pub fn parse_profile_json(raw: &str) -> Result<ParsedImport, Vec<ImportIssue>> {
     }
 
     let mut macros = Vec::new();
+    let mut adjusted_infinite = 0usize;
     if let Some(array) = macros_array {
         for (index, item) in array.iter().enumerate() {
-            if let Some(mac) = validate_macro(item, index, &mut issues) {
+            if let Some(mac) = validate_macro(item, index, &mut issues, &mut adjusted_infinite) {
                 macros.push(mac);
             }
         }
@@ -728,6 +753,9 @@ pub fn parse_profile_json(raw: &str) -> Result<ParsedImport, Vec<ImportIssue>> {
     file.profile.keyboard_layout = keyboard_layout;
 
     let mut normalized = Vec::new();
+    if adjusted_infinite > 0 {
+        normalized.push(format!("infiniteDelaysAdjusted:{adjusted_infinite}"));
+    }
     let mut order = Vec::new();
     let mut seen_order = HashSet::new();
     for id in raw_order.iter() {
@@ -1077,7 +1105,7 @@ mod tests {
 
     #[test]
     fn rejects_a_newer_profile_version() {
-        let raw = r#"{"version":5,"id":"p","name":"P","isDefault":false}"#;
+        let raw = r#"{"version":6,"id":"p","name":"P","isDefault":false}"#;
         assert_eq!(
             parse_profile_json(raw).unwrap_err()[0].code,
             "import.newerVersion"
@@ -1162,13 +1190,90 @@ mod tests {
         let raw = r#"{
             "version":4,"id":"p","name":"P","isDefault":false,
             "macros":[{"id":"m","profileId":"p","name":"M","macroType":"once",
-                "actions":[{"kind":"delay","ms":3600001}]}],
+                "actions":[{"kind":"delay","ms":86400001}]}],
             "bindings":[]
         }"#;
         assert_eq!(
             parse_profile_json(raw).unwrap_err()[0].code,
             "import.delayOutOfRange"
         );
+
+        let raw = r#"{
+            "version":5,"id":"p","name":"P","isDefault":false,
+            "macros":[{"id":"m","profileId":"p","name":"M","macroType":"once",
+                "actions":[{"kind":"delay","ms":1000,"unit":"hours"}]}],
+            "bindings":[]
+        }"#;
+        assert_eq!(
+            parse_profile_json(raw).unwrap_err()[0].code,
+            "import.invalidDelayUnit"
+        );
+    }
+
+    #[test]
+    fn imports_delay_units_and_accepts_infinite_in_toggle() {
+        let raw = r#"{
+            "version":5,"id":"p","name":"P","isDefault":false,
+            "macros":[{"id":"m","profileId":"p","name":"M","macroType":"toggle",
+                "actions":[
+                    {"kind":"delay","ms":90000,"unit":"min"},
+                    {"kind":"delay","ms":1500,"unit":"s"},
+                    {"kind":"delayInfinite"}
+                ]}],
+            "bindings":[]
+        }"#;
+        let parsed = parse_profile_json(raw).unwrap();
+        assert!(parsed.normalized.is_empty());
+        match &parsed.macros[0].actions[0] {
+            Action::Delay { ms, unit } => {
+                assert_eq!(*ms, 90000);
+                assert_eq!(*unit, DelayUnit::Min);
+            }
+            _ => panic!("expected delay"),
+        }
+        assert!(matches!(
+            parsed.macros[0].actions[2],
+            Action::DelayInfinite
+        ));
+    }
+
+    #[test]
+    fn import_normalizes_infinite_outside_toggle_and_reports_count() {
+        let raw = r#"{
+            "version":5,"id":"p","name":"P","isDefault":false,
+            "macros":[{"id":"m","profileId":"p","name":"M","macroType":"once",
+                "actions":[
+                    {"kind":"delayInfinite"},
+                    {"kind":"delay","ms":200,"unit":"ms"},
+                    {"kind":"delayInfinite"}
+                ]}],
+            "bindings":[]
+        }"#;
+        let parsed = parse_profile_json(raw).unwrap();
+        assert_eq!(parsed.normalized, vec!["infiniteDelaysAdjusted:2"]);
+        assert!(matches!(
+            parsed.macros[0].actions[0],
+            Action::Delay {
+                ms: 50,
+                unit: DelayUnit::Ms
+            }
+        ));
+        assert!(matches!(
+            parsed.macros[0].actions[1],
+            Action::Delay {
+                ms: 200,
+                unit: DelayUnit::Ms
+            }
+        ));
+        assert!(matches!(
+            parsed.macros[0].actions[2],
+            Action::Delay {
+                ms: 50,
+                unit: DelayUnit::Ms
+            }
+        ));
+        let preview = preview("t".into(), &parsed);
+        assert_eq!(preview.normalized, vec!["infiniteDelaysAdjusted:2"]);
     }
 
     #[test]

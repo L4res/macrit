@@ -1,6 +1,7 @@
 use crate::keys;
 use crate::model::{
     Action, AppData, Binding, Device, Macro, MacroType, ScrollDirection, SystemAction,
+    NORMALIZED_INFINITE_DELAY_MS,
 };
 use std::collections::{HashMap, HashSet};
 use std::process::Command;
@@ -168,10 +169,13 @@ impl RecordingState {
         if let Some(last) = self.last {
             let elapsed = now.saturating_duration_since(last).as_millis() as u64;
             if elapsed >= 5 {
-                if let Some(Action::Delay { ms }) = self.actions.last_mut() {
+                if let Some(Action::Delay { ms, .. }) = self.actions.last_mut() {
                     *ms += elapsed;
                 } else {
-                    self.actions.push(Action::Delay { ms: elapsed });
+                    self.actions.push(Action::Delay {
+                        ms: elapsed,
+                        unit: Default::default(),
+                    });
                 }
             }
         }
@@ -319,6 +323,15 @@ impl CancelToken {
         let cancelled = self.is_cancelled();
         drop(guard);
         cancelled
+    }
+
+    /// Blocks until the execution is cancelled, without timeout or polling.
+    /// Used by infinite delays; `cancel()` wakes the condvar immediately.
+    fn wait_cancelled_forever(&self) {
+        let mut guard = self.lock.lock().unwrap();
+        while !self.is_cancelled() {
+            guard = self.condvar.wait(guard).unwrap();
+        }
     }
 }
 
@@ -1119,7 +1132,7 @@ fn is_primary_click(action: &Action, down: bool) -> bool {
 }
 
 fn is_delay(action: &Action) -> bool {
-    matches!(action, Action::Delay { .. })
+    matches!(action, Action::Delay { .. } | Action::DelayInfinite)
 }
 
 /// Removes the primary click used to press the "Parar" button from the end
@@ -1188,10 +1201,29 @@ fn execute_macro(shared: Arc<EngineShared>, mac: Macro, cancel: Arc<CancelToken>
                         }
                     }
                 }
-                Action::Delay { ms } => {
+                Action::Delay { ms, .. } => {
                     // Atraso interrompível: acorda no notify_all do token,
                     // sem polling e sem sleep não cancelável.
                     if wait_cancelable(*ms, &cancel, &shared.paused) {
+                        break;
+                    }
+                }
+                Action::DelayInfinite => {
+                    // Defesa em profundidade: o motor nunca espera para sempre
+                    // em macro que não seja Alternar, mesmo que um perfil
+                    // editado à mão ou um bug do editor contorne a validação.
+                    if mac.macro_type != MacroType::Toggle {
+                        log_message(
+                            "[macrit] atraso infinito em macro que não é Alternar tratado como 50 ms",
+                        );
+                        if wait_cancelable(
+                            NORMALIZED_INFINITE_DELAY_MS,
+                            &cancel,
+                            &shared.paused,
+                        ) {
+                            break;
+                        }
+                    } else if wait_cancelable_forever(&cancel, &shared.paused) {
                         break;
                     }
                 }
@@ -1273,6 +1305,16 @@ fn wait_cancelable(ms: u64, cancel: &CancelToken, paused: &AtomicBool) -> bool {
             return true;
         }
     }
+}
+
+/// Espera sem prazo (atraso infinito) ou até cancelamento/pausa. O `Condvar`
+/// bloqueia de verdade, sem consumir CPU e sem polling, e acorda no `cancel()`.
+fn wait_cancelable_forever(cancel: &CancelToken, paused: &AtomicBool) -> bool {
+    if cancel.is_cancelled() || paused.load(Ordering::Relaxed) {
+        return true;
+    }
+    cancel.wait_cancelled_forever();
+    true
 }
 
 fn is_extended_key(vk: u16) -> bool {
@@ -1478,7 +1520,7 @@ fn run_screenshot(cancel: &CancelToken, paused: &AtomicBool, held_keys: &mut Vec
     false
 }
 
-fn log_hotkey_failure(message: &str) {
+fn log_message(message: &str) {
     use std::io::Write;
     let dir = crate::store::data_dir();
     let _ = std::fs::create_dir_all(&dir);
@@ -1490,6 +1532,10 @@ fn log_hotkey_failure(message: &str) {
     {
         let _ = writeln!(file, "{message}");
     }
+}
+
+fn log_hotkey_failure(message: &str) {
+    log_message(message);
 }
 
 fn run_hooks(shared: Arc<EngineShared>) {
@@ -1663,6 +1709,38 @@ mod tests {
     }
 
     #[test]
+    fn cancel_wakes_a_10s_delay_and_an_infinite_delay_in_under_50ms() {
+        for infinite in [false, true] {
+            let cancel = Arc::new(CancelToken::new());
+            let paused = AtomicBool::new(false);
+            let worker_cancel = cancel.clone();
+            let worker = thread::spawn(move || {
+                if infinite {
+                    wait_cancelable_forever(&worker_cancel, &paused)
+                } else {
+                    wait_cancelable(10_000, &worker_cancel, &paused)
+                }
+            });
+
+            thread::sleep(Duration::from_millis(20));
+            let sent = Instant::now();
+            cancel.cancel();
+            let stopped = worker.join().unwrap();
+            let latency = sent.elapsed();
+            eprintln!(
+                "parada de {}: {latency:?}",
+                if infinite { "atraso infinito" } else { "atraso de 10 s" }
+            );
+
+            assert!(stopped);
+            assert!(
+                latency < Duration::from_millis(50),
+                "parada demorou {latency:?}"
+            );
+        }
+    }
+
+    #[test]
     fn cancel_interrupts_a_large_sequence_of_1ms_delays() {
         let cancel = Arc::new(CancelToken::new());
         let paused = AtomicBool::new(false);
@@ -1714,12 +1792,12 @@ mod tests {
             &rec.actions[0],
             Action::Key { id, down: true, .. } if id == "KeyA"
         ));
-        assert!(matches!(&rec.actions[1], Action::Delay { ms: 100 }));
+        assert!(matches!(&rec.actions[1], Action::Delay { ms: 100, .. }));
         assert!(matches!(
             &rec.actions[2],
             Action::Key { id, down: false, .. } if id == "KeyA"
         ));
-        assert!(matches!(&rec.actions[3], Action::Delay { ms: 1000 }));
+        assert!(matches!(&rec.actions[3], Action::Delay { ms: 1000, .. }));
         assert!(matches!(
             &rec.actions[4],
             Action::Key { id, down: true, .. } if id == "PrintScreen"
@@ -1728,7 +1806,7 @@ mod tests {
             &rec.actions[5],
             Action::Key { id, down: false, .. } if id == "PrintScreen"
         ));
-        assert!(matches!(&rec.actions[6], Action::Delay { ms: 1000 }));
+        assert!(matches!(&rec.actions[6], Action::Delay { ms: 1000, .. }));
         assert!(matches!(
             &rec.actions[7],
             Action::Key { id, down: true, .. } if id == "KeyB"
@@ -1749,7 +1827,7 @@ mod tests {
             &rec.actions[0],
             Action::Key { id, down: true, .. } if id == "PrintScreen"
         ));
-        assert!(matches!(&rec.actions[1], Action::Delay { ms: 1000 }));
+        assert!(matches!(&rec.actions[1], Action::Delay { ms: 1000, .. }));
         assert!(matches!(
             &rec.actions[2],
             Action::Key { id, down: false, .. } if id == "PrintScreen"
@@ -1774,27 +1852,27 @@ mod tests {
             &rec.actions[0],
             Action::Key { id, down: true, .. } if id == "MetaLeft"
         ));
-        assert!(matches!(&rec.actions[1], Action::Delay { ms: 100 }));
+        assert!(matches!(&rec.actions[1], Action::Delay { ms: 100, .. }));
         assert!(matches!(
             &rec.actions[2],
             Action::Key { id, down: true, .. } if id == "ShiftLeft"
         ));
-        assert!(matches!(&rec.actions[3], Action::Delay { ms: 100 }));
+        assert!(matches!(&rec.actions[3], Action::Delay { ms: 100, .. }));
         assert!(matches!(
             &rec.actions[4],
             Action::Key { id, down: true, .. } if id == "KeyS"
         ));
-        assert!(matches!(&rec.actions[5], Action::Delay { ms: 100 }));
+        assert!(matches!(&rec.actions[5], Action::Delay { ms: 100, .. }));
         assert!(matches!(
             &rec.actions[6],
             Action::Key { id, down: false, .. } if id == "KeyS"
         ));
-        assert!(matches!(&rec.actions[7], Action::Delay { ms: 100 }));
+        assert!(matches!(&rec.actions[7], Action::Delay { ms: 100, .. }));
         assert!(matches!(
             &rec.actions[8],
             Action::Key { id, down: false, .. } if id == "ShiftLeft"
         ));
-        assert!(matches!(&rec.actions[9], Action::Delay { ms: 100 }));
+        assert!(matches!(&rec.actions[9], Action::Delay { ms: 100, .. }));
         assert!(matches!(
             &rec.actions[10],
             Action::Key { id, down: false, .. } if id == "MetaLeft"
@@ -1867,11 +1945,11 @@ mod tests {
             .collect();
         assert_eq!(keys, expected);
         assert_eq!(rec.actions.len(), 11);
-        assert!(matches!(&rec.actions[1], Action::Delay { ms: 100 }));
-        assert!(matches!(&rec.actions[3], Action::Delay { ms: 100 }));
-        assert!(matches!(&rec.actions[5], Action::Delay { ms: 100 }));
-        assert!(matches!(&rec.actions[7], Action::Delay { ms: 100 }));
-        assert!(matches!(&rec.actions[9], Action::Delay { ms: 100 }));
+        assert!(matches!(&rec.actions[1], Action::Delay { ms: 100, .. }));
+        assert!(matches!(&rec.actions[3], Action::Delay { ms: 100, .. }));
+        assert!(matches!(&rec.actions[5], Action::Delay { ms: 100, .. }));
+        assert!(matches!(&rec.actions[7], Action::Delay { ms: 100, .. }));
+        assert!(matches!(&rec.actions[9], Action::Delay { ms: 100, .. }));
     }
 
     #[test]
@@ -1975,12 +2053,12 @@ mod tests {
             &rec.actions[0],
             Action::Key { id, down: true, .. } if id == "PrintScreen"
         ));
-        assert!(matches!(&rec.actions[1], Action::Delay { ms: 1000 }));
+        assert!(matches!(&rec.actions[1], Action::Delay { ms: 1000, .. }));
         assert!(matches!(
             &rec.actions[2],
             Action::Key { id, down: false, .. } if id == "PrintScreen"
         ));
-        assert!(matches!(&rec.actions[3], Action::Delay { ms: 500 }));
+        assert!(matches!(&rec.actions[3], Action::Delay { ms: 500, .. }));
         assert!(matches!(
             &rec.actions[4],
             Action::Key { id, down: true, .. } if id == "KeyA"

@@ -2411,6 +2411,10 @@ body.step-dragging {
   cursor: not-allowed;
 }
 
+.fixed-delay-row .step-unit-select {
+  height: 30px;
+}
+
 .timeline-toolbar {
   display: flex;
   align-items: center;
@@ -2587,7 +2591,9 @@ body.step-dragging {
   min-width: 0;
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 6px;
+  row-gap: 2px;
 }
 
 .step-icon {
@@ -2690,10 +2696,73 @@ body.step-dragging {
   border-color: var(--primary);
 }
 
+.step-delay-input:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
 .step-unit {
   font-family: var(--font-mono);
   font-size: 10px;
   color: var(--on-surface-variant);
+}
+
+.step-delay-input.invalid {
+  border-color: var(--error);
+}
+
+.step-delay-infinite {
+  width: 68px;
+  height: 30px;
+  flex: 0 0 auto;
+  display: grid;
+  place-items: center;
+  background: var(--surface-high);
+  border: 1px solid var(--outline-variant);
+  border-radius: 2px;
+  font-family: var(--font-mono);
+  font-size: 20px;
+  line-height: 1;
+  color: var(--primary);
+}
+
+.step-unit-select {
+  width: 84px;
+  height: 30px;
+  flex: 0 0 auto;
+  padding: 0 6px;
+  background: var(--surface-high);
+  border: 1px solid var(--outline-variant);
+  border-radius: 2px;
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  color: var(--on-surface);
+  cursor: pointer;
+}
+
+.step-unit-select:hover {
+  border-color: var(--outline);
+}
+
+.step-unit-select:focus {
+  outline: none;
+  border-color: var(--primary);
+}
+
+.step-unit-select:disabled,
+.fixed-delay-row .step-unit-select:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.step-note {
+  flex-basis: 100%;
+  min-width: 0;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  line-height: 1.3;
+  color: var(--on-surface-variant);
+  white-space: normal;
 }
 
 .step-actions {

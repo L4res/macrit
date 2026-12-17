@@ -10,7 +10,8 @@ mod updater;
 use engine::Engine;
 use model::{
     normalize_keyboard_layout, normalize_keyboard_size, normalize_language, Action, AppData,
-    Binding, Device, Macro, MacroType, Profile, PublicState, RecordingStatus, StartupWarning,
+    validate_actions_for_type, Binding, Device, Macro, MacroType, Profile, PublicState,
+    RecordingStatus, StartupWarning,
     DEFAULT_KEYBOARD_LAYOUT, DEFAULT_KEYBOARD_SIZE,
 };
 use std::collections::HashMap;
@@ -218,6 +219,9 @@ fn create_macro(
     if name.chars().count() > 60 {
         return Err("O nome da macro deve ter no máximo 60 caracteres.".into());
     }
+    if let Err(key) = validate_actions_for_type(&macro_type, &actions) {
+        return Err(format!("i18n:{key}"));
+    }
     let mut data = state.data.lock().unwrap();
     let mac = Macro {
         id: uuid::Uuid::new_v4().to_string(),
@@ -245,6 +249,9 @@ fn update_macro(
     }
     if name.chars().count() > 60 {
         return Err("O nome da macro deve ter no máximo 60 caracteres.".into());
+    }
+    if let Err(key) = validate_actions_for_type(&macro_type, &actions) {
+        return Err(format!("i18n:{key}"));
     }
     let mut data = state.data.lock().unwrap();
     let Some(mac) = data.macros.iter_mut().find(|m| m.id == id) else {

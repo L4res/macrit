@@ -525,7 +525,9 @@ fn load_new_format(root: &Path, warnings: &mut Vec<StartupWarning>) -> Result<Ap
         start_with_windows: settings.start_with_windows,
         tray_notice_shown: settings.tray_notice_shown,
     };
-    data.normalize();
+    if data.normalize() > 0 {
+        warnings.push(StartupWarning::new("infiniteDelayNormalized"));
+    }
     Ok(data)
 }
 
@@ -548,7 +550,9 @@ fn rebuild_from_profiles(root: &Path, warnings: &mut Vec<StartupWarning>) -> App
         bindings,
         ..AppData::default()
     };
-    data.normalize();
+    if data.normalize() > 0 {
+        warnings.push(StartupWarning::new("infiniteDelayNormalized"));
+    }
     data
 }
 
@@ -573,7 +577,9 @@ fn migrate_legacy(root: &Path, warnings: &mut Vec<StartupWarning>) -> Result<App
         .map_err(|e| format!("Não foi possível ler os dados antigos: {e}"))?;
     let mut legacy: AppData = serde_json::from_str(&raw)
         .map_err(|e| format!("Os dados antigos estão corrompidos: {e}"))?;
-    legacy.normalize();
+    if legacy.normalize() > 0 {
+        warnings.push(StartupWarning::new("infiniteDelayNormalized"));
+    }
 
     // Never migrate without a safety copy.
     backup_legacy(root)?;
@@ -942,7 +948,9 @@ fn load_from(root: &Path) -> (AppData, Vec<StartupWarning>) {
             Err(_) => {
                 if let Ok(raw) = fs::read_to_string(legacy_data_file(root)) {
                     if let Ok(mut data) = serde_json::from_str::<AppData>(&raw) {
-                        data.normalize();
+                        if data.normalize() > 0 {
+                            warnings.push(StartupWarning::new("infiniteDelayNormalized"));
+                        }
                         return (data, warnings);
                     }
                 }
@@ -1031,6 +1039,7 @@ mod tests {
         Binding, Device, Macro, MacroType, Profile, DEFAULT_KEYBOARD_LAYOUT, DEFAULT_KEYBOARD_SIZE,
         DEFAULT_PROFILE_ID,
     };
+    use crate::model::{Action, DelayUnit};
 
     fn temp_root() -> PathBuf {
         let mut root = std::env::temp_dir();
@@ -1192,6 +1201,30 @@ mod tests {
         assert!(!path.exists());
         assert!(path.with_extension("bak").exists());
         assert!(loaded.profiles.iter().any(|p| p.id == DEFAULT_PROFILE_ID));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn loading_normalizes_infinite_delay_outside_toggle_without_rewriting() {
+        let root = temp_root();
+        let mut data = data_with_two_profiles();
+        data.macros[0].macro_type = MacroType::Once;
+        data.macros[0].actions = vec![Action::DelayInfinite];
+        save_to(&root, &data, true).unwrap();
+        let path = profile_path(&root, "p1");
+        let before = fs::read_to_string(&path).unwrap();
+
+        let (loaded, warnings) = load_from(&root);
+        assert!(warnings.iter().any(|w| w.code == "infiniteDelayNormalized"));
+        assert!(matches!(
+            loaded.macros[0].actions[0],
+            Action::Delay {
+                ms: 50,
+                unit: DelayUnit::Ms
+            }
+        ));
+        // Opening never rewrites profile files.
+        assert_eq!(fs::read_to_string(&path).unwrap(), before);
         fs::remove_dir_all(root).unwrap();
     }
 

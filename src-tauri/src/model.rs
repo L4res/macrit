@@ -7,12 +7,24 @@ pub const DEFAULT_PROFILE_ID: &str = "default";
 pub const APP_DATA_VERSION: u32 = 4;
 pub const SETTINGS_FILE_VERSION: u32 = 1;
 /// Version 2 adds the `scroll` macro step. Version 3 adds the persisted
-/// `macroOrder` list. Version 4 adds the `screenshot` system action. Older
-/// files stay readable because all changes are additive and no existing shape
-/// changed.
-pub const PROFILE_FILE_VERSION: u32 = 4;
+/// `macroOrder` list. Version 4 adds the `screenshot` system action. Version 5
+/// adds the optional `unit` on finite delays and the `delayInfinite` step.
+/// Older files stay readable because all changes are additive and no existing
+/// shape changed.
+pub const PROFILE_FILE_VERSION: u32 = 5;
 pub const DEFAULT_KEYBOARD_SIZE: &str = "100";
 pub const DEFAULT_KEYBOARD_LAYOUT: &str = "abnt2";
+
+/// Delay limits shared by the editor, the backend save commands and profile
+/// import. The canonical stored value is always milliseconds (24 hours max).
+pub const MIN_DELAY_MS: u64 = 1;
+pub const MAX_DELAY_MS: u64 = 86_400_000;
+/// Value used whenever an infinite delay is invalid for the macro type.
+pub const NORMALIZED_INFINITE_DELAY_MS: u64 = 50;
+
+pub fn is_valid_delay_ms(ms: u64) -> bool {
+    (MIN_DELAY_MS..=MAX_DELAY_MS).contains(&ms)
+}
 
 /// The profile ID is stored inside the JSON and referenced by the index. It
 /// no longer names the file, but it is still kept in a conservative format so
@@ -100,6 +112,29 @@ pub enum ScrollDirection {
     Down,
 }
 
+/// Display unit chosen by the user for a finite delay. The stored duration is
+/// still `ms`; the unit is only presentation. Missing units in legacy files
+/// default to milliseconds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum DelayUnit {
+    #[default]
+    Ms,
+    S,
+    Min,
+}
+
+impl DelayUnit {
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            "ms" => Some(DelayUnit::Ms),
+            "s" => Some(DelayUnit::S),
+            "min" => Some(DelayUnit::Min),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum Action {
@@ -115,7 +150,12 @@ pub enum Action {
     },
     Delay {
         ms: u64,
+        #[serde(default)]
+        unit: DelayUnit,
     },
+    /// Waits until the macro is stopped. Only valid in Toggle macros; every
+    /// other macro type must normalize it to a finite 50 ms delay.
+    DelayInfinite,
     Launch {
         path: String,
     },
@@ -282,6 +322,51 @@ impl Default for AppData {
     }
 }
 
+/// Data invariant: an infinite delay only exists in Toggle macros. Every path
+/// that loads, imports, edits or saves a macro must go through this function
+/// (directly or through `AppData::normalize`). Converts invalid infinite delays
+/// to a regular 50 ms delay and returns how many were converted.
+pub fn normalize_actions_for_type(macro_type: &MacroType, actions: &mut [Action]) -> usize {
+    if *macro_type == MacroType::Toggle {
+        return 0;
+    }
+    let mut converted = 0;
+    for action in actions {
+        if matches!(action, Action::DelayInfinite) {
+            *action = Action::Delay {
+                ms: NORMALIZED_INFINITE_DELAY_MS,
+                unit: DelayUnit::Ms,
+            };
+            converted += 1;
+        }
+    }
+    converted
+}
+
+/// Shared validation for saving macros. Returns an i18n key understood by the
+/// frontend so the message follows the selected language.
+pub fn validate_actions_for_type(
+    macro_type: &MacroType,
+    actions: &[Action],
+) -> Result<(), &'static str> {
+    for action in actions {
+        match action {
+            Action::Delay { ms, .. } => {
+                if !is_valid_delay_ms(*ms) {
+                    return Err("editor.delayOutOfRange");
+                }
+            }
+            Action::DelayInfinite => {
+                if *macro_type != MacroType::Toggle {
+                    return Err("editor.infiniteOnlyToggle");
+                }
+            }
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
 impl AppData {
     /// Removes a profile and everything that belongs to it. Returns whether the
     /// removed profile was the active one. The default profile is protected at
@@ -309,7 +394,10 @@ impl AppData {
         Ok(was_active)
     }
 
-    pub fn normalize(&mut self) {
+    /// Normalizes the aggregate in memory and returns how many invalid
+    /// infinite delays were converted to 50 ms. The caller decides whether the
+    /// conversion should be reported to the user.
+    pub fn normalize(&mut self) -> usize {
         if self.version < APP_DATA_VERSION {
             self.version = APP_DATA_VERSION;
         }
@@ -371,13 +459,16 @@ impl AppData {
         self.macros.retain(|m| profile_ids.contains(&m.profile_id));
 
         // A scroll step always represents at least one wheel click. Files
-        // edited by hand must not create an empty scroll step.
+        // edited by hand must not create an empty scroll step. Infinite delays
+        // outside Toggle macros are normalized to a regular 50 ms delay.
+        let mut normalized_infinite = 0;
         for mac in &mut self.macros {
             for action in &mut mac.actions {
                 if let Action::Scroll { clicks, .. } = action {
                     *clicks = (*clicks).max(1);
                 }
             }
+            normalized_infinite += normalize_actions_for_type(&mac.macro_type, &mut mac.actions);
         }
 
         // A binding may only point at a macro that belongs to the same profile.
@@ -394,6 +485,7 @@ impl AppData {
                     .map(|id| macro_owners.get(id) == Some(&b.profile_id))
                     .unwrap_or(true)
         });
+        normalized_infinite
     }
 }
 
@@ -423,6 +515,138 @@ pub struct RecordingStatus {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn delay_serialization_is_backward_compatible() {
+        // Legacy files have no `unit`: it defaults to milliseconds.
+        let old: Action = serde_json::from_str(r#"{"kind":"delay","ms":1500}"#).unwrap();
+        assert!(matches!(
+            old,
+            Action::Delay {
+                ms: 1500,
+                unit: DelayUnit::Ms
+            }
+        ));
+        let new: Action =
+            serde_json::from_str(r#"{"kind":"delay","ms":1500,"unit":"s"}"#).unwrap();
+        match &new {
+            Action::Delay { ms, unit } => {
+                assert_eq!(*ms, 1500);
+                assert_eq!(*unit, DelayUnit::S);
+            }
+            _ => panic!("expected delay"),
+        }
+        let serialized = serde_json::to_string(&new).unwrap();
+        assert!(serialized.contains(r#""unit":"s""#));
+
+        let infinite: Action = serde_json::from_str(r#"{"kind":"delayInfinite"}"#).unwrap();
+        assert!(matches!(infinite, Action::DelayInfinite));
+        assert_eq!(
+            serde_json::to_string(&infinite).unwrap(),
+            r#"{"kind":"delayInfinite"}"#
+        );
+        assert!(DelayUnit::parse("min") == Some(DelayUnit::Min));
+        assert!(DelayUnit::parse("hours").is_none());
+    }
+
+    #[test]
+    fn normalizes_infinite_delays_only_in_toggle_macros() {
+        let mut toggle_actions = vec![Action::DelayInfinite];
+        assert_eq!(normalize_actions_for_type(&MacroType::Toggle, &mut toggle_actions), 0);
+        assert!(matches!(toggle_actions[0], Action::DelayInfinite));
+
+        for macro_type in [MacroType::Once, MacroType::WhilePressed] {
+            let mut actions = vec![
+                Action::Delay {
+                    ms: 1000,
+                    unit: DelayUnit::S,
+                },
+                Action::DelayInfinite,
+                Action::DelayInfinite,
+            ];
+            assert_eq!(normalize_actions_for_type(&macro_type, &mut actions), 2);
+            assert!(matches!(
+                actions[1],
+                Action::Delay {
+                    ms: NORMALIZED_INFINITE_DELAY_MS,
+                    unit: DelayUnit::Ms
+                }
+            ));
+            assert!(matches!(
+                actions[2],
+                Action::Delay {
+                    ms: 50,
+                    unit: DelayUnit::Ms
+                }
+            ));
+            // Existing finite delays keep their value and unit.
+            assert!(matches!(
+                actions[0],
+                Action::Delay {
+                    ms: 1000,
+                    unit: DelayUnit::S
+                }
+            ));
+        }
+    }
+
+    #[test]
+    fn save_validation_rejects_infinite_outside_toggle_and_out_of_range() {
+        assert!(validate_actions_for_type(&MacroType::Toggle, &[Action::DelayInfinite]).is_ok());
+        assert_eq!(
+            validate_actions_for_type(&MacroType::Once, &[Action::DelayInfinite]),
+            Err("editor.infiniteOnlyToggle")
+        );
+        assert_eq!(
+            validate_actions_for_type(&MacroType::WhilePressed, &[Action::DelayInfinite]),
+            Err("editor.infiniteOnlyToggle")
+        );
+        assert!(validate_actions_for_type(
+            &MacroType::Once,
+            &[Action::Delay {
+                ms: MAX_DELAY_MS,
+                unit: DelayUnit::Min
+            }]
+        )
+        .is_ok());
+        assert_eq!(
+            validate_actions_for_type(
+                &MacroType::Once,
+                &[Action::Delay {
+                    ms: MAX_DELAY_MS + 1,
+                    unit: DelayUnit::Ms
+                }]
+            ),
+            Err("editor.delayOutOfRange")
+        );
+        assert_eq!(
+            validate_actions_for_type(
+                &MacroType::Once,
+                &[Action::Delay {
+                    ms: 0,
+                    unit: DelayUnit::Ms
+                }]
+            ),
+            Err("editor.delayOutOfRange")
+        );
+    }
+
+    #[test]
+    fn app_data_normalize_converts_invalid_infinite_and_reports_count() {
+        let mut data = sample_data_with_extra_profile();
+        data.macros[0].macro_type = MacroType::Once;
+        data.macros[0].actions = vec![Action::DelayInfinite, Action::DelayInfinite];
+        assert_eq!(data.normalize(), 2);
+        assert!(matches!(
+            data.macros[0].actions[0],
+            Action::Delay {
+                ms: 50,
+                unit: DelayUnit::Ms
+            }
+        ));
+        // Already normalized: a second pass reports nothing.
+        assert_eq!(data.normalize(), 0);
+    }
 
     #[test]
     fn normalizes_keyboard_options() {
