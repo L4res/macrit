@@ -11,11 +11,11 @@ const appJs = fs.readFileSync(path.join(rootDir, "frontend/app.js"), "utf8");
 const indexHtml = fs.readFileSync(path.join(rootDir, "frontend/index.html"), "utf8");
 
 const ORDERED_THEMES = [
-  "rubro", "default", "brasa", "madrugada", "oceano",
-  "night", "floresta", "celta", "manha", "doce",
-  "pastel", "rosa", "pessego", "cerceta", "flashbang",
+  "default", "rubro", "brasa", "madrugada", "oceano",
+  "night", "floresta", "deserto", "celta", "doce",
+  "pastel", "rosa", "pessego", "pistache", "flashbang",
 ];
-const LIGHT_THEMES = ["flashbang", "pastel", "doce", "pessego", "rosa", "cerceta"];
+const LIGHT_THEMES = ["flashbang", "pastel", "doce", "pessego", "rosa", "pistache"];
 
 const REQUIRED_VARS = [
   "--primary", "--on-primary", "--primary-container", "--on-primary-container",
@@ -162,10 +162,10 @@ test("every theme has a name in all three languages", () => {
     }
   }
   const expected = {
-    cerceta: ["Cerceta", "Cerceta", "Teal"],
+    pistache: ["Pistache", "Pistacho", "Pistachio"],
     doce: ["Doce", "Dulce", "Sweet"],
     madrugada: ["Madrugada", "Madrugada", "Dawn"],
-    manha: ["Manhã", "Mañana", "Morning"],
+    deserto: ["Deserto", "Desierto", "Desert"],
     oceano: ["Oceano", "Océano", "Ocean"],
     pessego: ["Pêssego", "Durazno", "Peach"],
     rosa: ["Rosa", "Rosa", "Pink"],
@@ -196,7 +196,7 @@ test("light theme flag is correct for all 15 themes", () => {
     assert.deepEqual([...htmlLight[1].matchAll(/"([^"]+)"/g)].map((m) => m[1]), LIGHT_THEMES);
   }
 
-  for (const id of ["doce", "pessego", "rosa", "cerceta"]) {
+  for (const id of ["doce", "pessego", "rosa", "pistache"]) {
     const vars = resolvedThemeVars(blocks, id);
     const m1 = parseColor(vars["--svg-m1"]);
     const m2 = parseColor(vars["--svg-m2"]);
@@ -230,7 +230,7 @@ test("required text and emphasis pairs meet WCAG AA contrast (4.5:1)", () => {
     }
   }
   // Solid highlight buttons use --primary-container in the new and redesigned themes.
-  const redesigned = ["celta", "floresta", "madrugada", "oceano", "manha", "doce", "pessego", "rosa", "cerceta"];
+  const redesigned = ["celta", "floresta", "madrugada", "oceano", "deserto", "doce", "pessego", "rosa", "pistache"];
   for (const id of redesigned) {
     const vars = resolvedThemeVars(blocks, id);
     const value = contrast(vars["--on-primary-container"], vars["--primary-container"]);
@@ -238,6 +238,37 @@ test("required text and emphasis pairs meet WCAG AA contrast (4.5:1)", () => {
       value >= 4.5,
       `[${id}] --on-primary-container on --primary-container is ${value.toFixed(2)}:1 (needs 4.5:1)`,
     );
+  }
+});
+
+test("madrugada stays dark and meets contrast on background, panels, cards and highlight", () => {
+  const blocks = themeBlocks();
+  const vars = resolvedThemeVars(blocks, "madrugada");
+
+  assert.equal(vars["--background"], "#040D12");
+  assert.equal(vars["--surface-low"], "#06141B");
+  assert.equal(vars["--surface-container"], "#11212D");
+  assert.equal(vars["--surface-lowest"], "#11212D");
+  assert.equal(vars["--on-surface"], "#CCD0CF");
+  assert.equal(vars["--on-surface-variant"], "#9BA8AB");
+  assert.equal(vars["--primary-container"], "#9BA8AB");
+  assert.equal(vars["--on-primary-container"], "#06141B");
+
+  for (const bg of ["--background", "--surface-low", "--surface-container"]) {
+    const text = contrast(vars["--on-surface"], vars[bg]);
+    assert.ok(text >= 4.5, `madrugada --on-surface on ${bg} is ${text.toFixed(2)}:1`);
+    const secondary = contrast(vars["--on-surface-variant"], vars[bg]);
+    assert.ok(secondary >= 4.5, `madrugada --on-surface-variant on ${bg} is ${secondary.toFixed(2)}:1`);
+  }
+
+  const highlight = contrast(vars["--on-primary-container"], vars["--primary-container"]);
+  assert.ok(highlight >= 4.5, `madrugada text on highlight is ${highlight.toFixed(2)}:1`);
+
+  for (const bg of ["--background", "--surface-low", "--surface-container", "--surface-high"]) {
+    for (const border of ["--outline", "--outline-variant"]) {
+      const value = contrast(vars[border], vars[bg]);
+      assert.ok(value >= 3, `madrugada ${border} on ${bg} is ${value.toFixed(2)}:1 (needs 3:1)`);
+    }
   }
 });
 

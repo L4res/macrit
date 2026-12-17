@@ -112,23 +112,23 @@
 
   // Fixed order, darkest to lightest, filled column by column (5 rows x 3 columns).
   const THEMES = [
-    { id: "rubro", nameKey: "themes.rubro" },
     { id: "default", nameKey: "themes.default" },
+    { id: "rubro", nameKey: "themes.rubro" },
     { id: "brasa", nameKey: "themes.brasa" },
     { id: "madrugada", nameKey: "themes.madrugada" },
     { id: "oceano", nameKey: "themes.oceano" },
     { id: "night", nameKey: "themes.night" },
     { id: "floresta", nameKey: "themes.floresta" },
+    { id: "deserto", nameKey: "themes.deserto" },
     { id: "celta", nameKey: "themes.celta" },
-    { id: "manha", nameKey: "themes.manha" },
     { id: "doce", nameKey: "themes.doce" },
     { id: "pastel", nameKey: "themes.pastel" },
     { id: "rosa", nameKey: "themes.rosa" },
     { id: "pessego", nameKey: "themes.pessego" },
-    { id: "cerceta", nameKey: "themes.cerceta" },
+    { id: "pistache", nameKey: "themes.pistache" },
     { id: "flashbang", nameKey: "themes.flashbang" },
   ];
-  const LIGHT_THEMES = ["flashbang", "pastel", "doce", "pessego", "rosa", "cerceta"];
+  const LIGHT_THEMES = ["flashbang", "pastel", "doce", "pessego", "rosa", "pistache"];
   const THEME_STORAGE_KEY = "macrit.theme";
 
   const DEFAULT_KEYBOARD_SIZE = "100";
