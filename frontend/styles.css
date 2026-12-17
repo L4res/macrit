@@ -1657,6 +1657,25 @@ body.step-dragging {
   margin-bottom: 10px;
 }
 
+.canvas-head-actions {
+  /* Single source of truth for the status pill and pause/resume button.
+     The pill's natural height is 34.5px: 11px text with inherited 1.5
+     line-height (16.5px) + 8px vertical padding + 1px borders. */
+  --status-control-height: 34.5px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.canvas-head-actions > .status-pill,
+.canvas-head-actions > .btn {
+  box-sizing: border-box;
+  height: var(--status-control-height);
+  min-height: var(--status-control-height);
+  max-height: var(--status-control-height);
+  white-space: nowrap;
+}
+
 .canvas-title {
   display: flex;
   align-items: center;

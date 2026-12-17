@@ -2241,7 +2241,7 @@
         <section class="device-canvas">
           <div class="canvas-head">
             <div class="canvas-title">${icon(deviceIcon(device))} ${esc(deviceName(device))}</div>
-            <div style="display:flex;align-items:center;gap:8px">
+            <div class="canvas-head-actions">
               <span class="status-pill"><span class="status-dot ${S.enginePaused ? "default" : "live"}"></span>${esc(S.enginePaused ? t("status.macrosPaused") : t("status.macrosActive"))}</span>
               <button type="button" class="btn btn-sm" id="toggle-pause" title="${esc(t("device.pauseTooltip"))}">${S.enginePaused ? icon("play_arrow") : icon("pause")} ${esc(S.enginePaused ? t("device.resume") : t("device.pause"))}</button>
             </div>
