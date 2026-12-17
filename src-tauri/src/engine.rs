@@ -47,6 +47,11 @@ const REFRESH_KEYBOARD_HOOK_MSG: u32 = WM_APP + 0x4D;
 // key-down entre eles, os dois viram um par pressionar/soltar sintético e o
 // Print aparece duplicado. Um key-up repetido dentro dessa janela é ignorado.
 const PRINT_DUPLICATE_RELEASE_MS: u64 = 80;
+// O Windows pode entregar ao hook somente o key-up do Print Screen. Sem um
+// "pressionar" real não há duração para medir, então o par sintético recebe
+// este atraso entre pressionar e soltar. Um tempo medido de verdade é mantido
+// quando for maior ou igual a este valor.
+const PRINT_HOLD_DELAY_MS: u64 = 50;
 // O Windows pode injetar teclas próprias ao tratar o Win (por exemplo, um Ctrl
 // fantasma). O hook ignora eventos injetados, mas o webview ainda pode reportá-
 // los. Um evento do webview igual a uma injeção recente é descartado.
@@ -141,6 +146,9 @@ struct RecordingState {
     down_buttons: HashSet<String>,
     scroll_remainder: i32,
     last_print_release: Option<Instant>,
+    // Instante do "pressionar" do Print Screen gravado, usado para medir a
+    // duração real do toque. Fica vazio quando só o key-up chega ao hook.
+    print_press_at: Option<Instant>,
 }
 
 impl RecordingState {
@@ -158,6 +166,7 @@ impl RecordingState {
             down_buttons: HashSet::new(),
             scroll_remainder: 0,
             last_print_release: None,
+            print_press_at: None,
         }
     }
 
@@ -185,7 +194,8 @@ impl RecordingState {
 
     /// Records a key transition using the instant when the physical event was
     /// observed. Keeping the timestamp in the caller lets the tests reproduce
-    /// exact gaps and keeps the synthetic Print pair on the release instant.
+    /// exact gaps. The synthetic Print pair is created on the release instant
+    /// with a guaranteed PRINT_HOLD_DELAY_MS between press and release.
     fn record_key_at(&mut self, vk: u16, down: bool, now: Instant) {
         self.modifiers.update(vk, down);
         let is_print = is_print_screen(vk);
@@ -214,9 +224,29 @@ impl RecordingState {
         };
         let id = keys::id_from_vk(vk);
         let label = keys::label_for_id(&id);
+        // O Print Screen pode chegar ao hook apenas como key-up: o par é
+        // criado no instante do key-up e não há duração real para medir.
+        // Nesse caso, e também quando o toque medido for menor que o atraso
+        // mínimo, entra uma etapa de atraso comum de PRINT_HOLD_DELAY_MS
+        // entre "Pressionar" e "Soltar". Um toque medido maior é preservado.
+        let print_hold = if is_print && !down {
+            let measured = self
+                .print_press_at
+                .take()
+                .map(|at| now.saturating_duration_since(at).as_millis() as u64)
+                .unwrap_or(0);
+            if synth_print_down || measured < PRINT_HOLD_DELAY_MS {
+                Some(measured.max(PRINT_HOLD_DELAY_MS))
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+        if is_print && down {
+            self.print_press_at = Some(now);
+        }
         if synth_print_down {
-            // O Print Screen pode chegar ao hook apenas como key-up. O par é
-            // criado no instante do key-up, sem inventar uma duração de hold.
             self.push_at(
                 Action::Key {
                     id: id.clone(),
@@ -226,7 +256,16 @@ impl RecordingState {
                 now,
             );
         }
-        self.push_at(Action::Key { id, label, down }, now);
+        if let Some(ms) = print_hold {
+            self.actions.push(Action::Delay {
+                ms,
+                unit: Default::default(),
+            });
+            self.last = Some(now);
+            self.actions.push(Action::Key { id, label, down });
+        } else {
+            self.push_at(Action::Key { id, label, down }, now);
+        }
         if is_print && !down {
             self.last_print_release = Some(now);
         }
@@ -642,6 +681,7 @@ impl EngineShared {
         rec.physical_down_keys.clear();
         rec.down_buttons.clear();
         rec.scroll_remainder = 0;
+        rec.print_press_at = None;
     }
 
     fn finish_recording(&self, drop_stop_click: bool) -> Vec<Action> {
@@ -1802,16 +1842,183 @@ mod tests {
             &rec.actions[4],
             Action::Key { id, down: true, .. } if id == "PrintScreen"
         ));
+        // Sem um pressionar real, o par sintético recebe o atraso mínimo.
+        assert!(matches!(&rec.actions[5], Action::Delay { ms: 50, .. }));
         assert!(matches!(
-            &rec.actions[5],
+            &rec.actions[6],
             Action::Key { id, down: false, .. } if id == "PrintScreen"
         ));
-        assert!(matches!(&rec.actions[6], Action::Delay { ms: 1000, .. }));
+        assert!(matches!(&rec.actions[7], Action::Delay { ms: 1000, .. }));
         assert!(matches!(
-            &rec.actions[7],
+            &rec.actions[8],
             Action::Key { id, down: true, .. } if id == "KeyB"
         ));
-        assert_eq!(rec.actions.len(), 8);
+        assert_eq!(rec.actions.len(), 9);
+    }
+
+    #[test]
+    fn print_key_up_only_records_press_delay_and_release() {
+        let mut rec = RecordingState::new();
+        rec.active = true;
+        let base = Instant::now();
+
+        // Apenas o key-up chega ao hook, no mesmo instante em que o par é
+        // criado: o atraso de 50 ms substitui a medição impossível.
+        rec.record_key_at(VK_SNAPSHOT.0, false, base);
+
+        assert_eq!(rec.actions.len(), 3);
+        assert!(matches!(
+            &rec.actions[0],
+            Action::Key { id, down: true, .. } if id == "PrintScreen"
+        ));
+        assert!(matches!(
+            &rec.actions[1],
+            Action::Delay { ms: 50, unit: crate::model::DelayUnit::Ms }
+        ));
+        assert!(matches!(
+            &rec.actions[2],
+            Action::Key { id, down: false, .. } if id == "PrintScreen"
+        ));
+    }
+
+    #[test]
+    fn print_hold_measured_above_minimum_is_kept() {
+        let mut rec = RecordingState::new();
+        rec.active = true;
+        let base = Instant::now();
+
+        rec.record_key_at(VK_SNAPSHOT.0, true, base);
+        rec.record_key_at(VK_SNAPSHOT.0, false, base + Duration::from_millis(120));
+
+        assert_eq!(rec.actions.len(), 3);
+        assert!(matches!(&rec.actions[1], Action::Delay { ms: 120, .. }));
+    }
+
+    #[test]
+    fn print_hold_measured_below_minimum_uses_fixed_delay() {
+        let mut rec = RecordingState::new();
+        rec.active = true;
+        let base = Instant::now();
+
+        rec.record_key_at(VK_SNAPSHOT.0, true, base);
+        rec.record_key_at(VK_SNAPSHOT.0, false, base + Duration::from_millis(20));
+
+        assert_eq!(rec.actions.len(), 3);
+        assert!(matches!(&rec.actions[1], Action::Delay { ms: 50, .. }));
+    }
+
+    #[test]
+    fn print_combinations_with_modifiers_keep_the_minimum_hold_delay() {
+        // (modificadores pressionados em ordem, nome do caso)
+        let cases: &[(&[u16], &str)] = &[
+            (&[0xA2], "Ctrl+Print"),
+            (&[0xA0], "Shift+Print"),
+            (&[0x5B], "Win+Print"),
+            (&[0x5B, 0xA0], "Win+Shift+Print"),
+        ];
+        for (modifiers, name) in cases {
+            let mut rec = RecordingState::new();
+            rec.active = true;
+            let base = Instant::now();
+
+            let mut at = 0u64;
+            for modifier in *modifiers {
+                rec.record_key_at(*modifier, true, base + Duration::from_millis(at));
+                at += 50;
+            }
+            // O Print chega só como key-up, como acontece no hook real.
+            rec.record_key_at(VK_SNAPSHOT.0, false, base + Duration::from_millis(at));
+            at += 50;
+            for modifier in modifiers.iter().rev() {
+                rec.record_key_at(*modifier, false, base + Duration::from_millis(at));
+                at += 50;
+            }
+
+            let print_press = rec
+                .actions
+                .iter()
+                .position(|action| {
+                    matches!(action, Action::Key { id, down: true, .. } if id == "PrintScreen")
+                })
+                .unwrap_or_else(|| panic!("pressionar do Print em {name}"));
+            assert!(
+                matches!(
+                    &rec.actions[print_press + 1],
+                    Action::Delay { ms: 50, .. }
+                ),
+                "atraso de 50 ms em {name}"
+            );
+            assert!(matches!(
+                &rec.actions[print_press + 2],
+                Action::Key { id, down: false, .. } if id == "PrintScreen"
+            ));
+            // O atraso antes do Print continua sendo o intervalo medido.
+            assert!(
+                matches!(&rec.actions[print_press - 1], Action::Delay { ms: 50, .. }),
+                "atraso antes do Print em {name}"
+            );
+        }
+    }
+
+    #[test]
+    fn other_keys_do_not_get_the_print_delay() {
+        let mut rec = RecordingState::new();
+        rec.active = true;
+        let base = Instant::now();
+
+        rec.record_key_at(0x41, true, base);
+        rec.record_key_at(0x41, false, base + Duration::from_millis(20));
+
+        assert_eq!(rec.actions.len(), 3);
+        assert!(matches!(
+            &rec.actions[0],
+            Action::Key { id, down: true, .. } if id == "KeyA"
+        ));
+        // O atraso continua sendo o medido (20 ms), sem o mínimo do Print.
+        assert!(matches!(&rec.actions[1], Action::Delay { ms: 20, .. }));
+        assert!(matches!(
+            &rec.actions[2],
+            Action::Key { id, down: false, .. } if id == "KeyA"
+        ));
+    }
+
+    #[test]
+    fn repeated_print_presses_each_get_the_hold_delay() {
+        let mut rec = RecordingState::new();
+        rec.active = true;
+        let base = Instant::now();
+
+        rec.record_key_at(VK_SNAPSHOT.0, false, base);
+        rec.record_key_at(VK_SNAPSHOT.0, false, base + Duration::from_millis(300));
+        rec.record_key_at(VK_SNAPSHOT.0, false, base + Duration::from_millis(600));
+
+        let delays: Vec<u64> = rec
+            .actions
+            .iter()
+            .filter_map(|action| match action {
+                Action::Delay { ms, .. } => Some(*ms),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(delays, [50, 300, 50, 300, 50]);
+        assert_eq!(rec.actions.len(), 11);
+    }
+
+    #[test]
+    fn print_key_up_while_recording_stops_gets_the_hold_delay() {
+        let mut rec = RecordingState::new();
+        rec.active = true;
+        let base = Instant::now();
+
+        rec.record_key_at(VK_SNAPSHOT.0, true, base);
+        rec.append_missing_releases(base + Duration::from_millis(10));
+
+        assert_eq!(rec.actions.len(), 3);
+        assert!(matches!(&rec.actions[1], Action::Delay { ms: 50, .. }));
+        assert!(matches!(
+            &rec.actions[2],
+            Action::Key { id, down: false, .. } if id == "PrintScreen"
+        ));
     }
 
     #[test]
