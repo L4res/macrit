@@ -15,6 +15,7 @@ window.MacritI18n["pt-BR"] = {
   "error.storageProfilesDir": "Não foi possível criar a pasta de perfis.",
   "error.storageInvalidProfile": "O perfil tem um identificador inválido.",
   "error.storageRemoveProfile": "Não foi possível remover o arquivo do perfil apagado.",
+  "notice.dismiss": "Fechar aviso",
   "app.footerNote.before": "Macrit é, e sempre será, gratuito, sem anúncios, e de ",
   "app.footerNote.link": "código aberto",
   "app.footerNote.after": ".",

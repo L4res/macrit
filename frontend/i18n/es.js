@@ -15,6 +15,7 @@ window.MacritI18n.es = {
   "error.storageProfilesDir": "No se pudo crear la carpeta de perfiles.",
   "error.storageInvalidProfile": "El perfil tiene un identificador no válido.",
   "error.storageRemoveProfile": "No se pudo eliminar el archivo del perfil borrado.",
+  "notice.dismiss": "Cerrar aviso",
   "app.footerNote.before": "Macrit es, y siempre será, gratuito, sin anuncios y de ",
   "app.footerNote.link": "código abierto",
   "app.footerNote.after": ".",

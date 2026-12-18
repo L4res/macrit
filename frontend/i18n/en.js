@@ -15,6 +15,7 @@ window.MacritI18n.en = {
   "error.storageProfilesDir": "Could not create the profiles folder.",
   "error.storageInvalidProfile": "The profile has an invalid identifier.",
   "error.storageRemoveProfile": "Could not remove the deleted profile file.",
+  "notice.dismiss": "Dismiss notice",
   "app.footerNote.before": "Macrit is, and always will be, free, ad-free, and ",
   "app.footerNote.link": "open source",
   "app.footerNote.after": ".",

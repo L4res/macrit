@@ -9,6 +9,7 @@
   const OPEN_SOURCE_URL = GITHUB_REPO_URL;
 
   const I18N = window.MacritI18n || {};
+  const Notices = window.MacritNotices || {};
   const DEFAULT_LANGUAGE = "pt-BR";
   const LANGUAGE_STORAGE_KEY = "macrit.language";
   const SUPPORTED_LANGUAGES = [
@@ -237,6 +238,62 @@
 
   function infoIcon() {
     return icon("info");
+  }
+
+  const NOTICE_FOCUS_TARGETS = {
+    profilesTip: ".device-card",
+    dragHint: "#macro-search",
+  };
+
+  function noticeIsVisible(id) {
+    if (!S.appVersion) return false;
+    return !Notices.isNoticeDismissed(id, S.appVersion);
+  }
+
+  function noticeDismissButtonMarkup(id) {
+    const label = esc(t("notice.dismiss"));
+    return `<button type="button" class="btn btn-icon notice-dismiss" data-dismiss-notice="${esc(id)}" aria-label="${label}" title="${label}">${iconSvg("close")}</button>`;
+  }
+
+  function bindNoticeDismiss() {
+    document.querySelectorAll("[data-dismiss-notice]").forEach((button) => {
+      button.addEventListener("click", (event) => {
+        const id = button.dataset.dismissNotice;
+        const notice = button.closest(".notice-dismissable");
+        if (!notice || notice.dataset.dismissing === "true") return;
+        notice.dataset.dismissing = "true";
+        // Keyboard activation has detail 0: move focus to a nearby control
+        // instead of letting it fall back to <body>. Mouse clicks keep focus.
+        const focusTarget =
+          event.detail === 0
+            ? document.querySelector(NOTICE_FOCUS_TARGETS[id] || "__none__")
+            : null;
+        Notices.dismissNotice(id, S.appVersion);
+        const finish = () => {
+          if (!notice.isConnected) return;
+          notice.remove();
+          if (focusTarget && document.contains(focusTarget)) focusTarget.focus();
+        };
+        const reducedMotion =
+          window.matchMedia &&
+          window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+        if (reducedMotion) {
+          finish();
+          return;
+        }
+        let finished = false;
+        const done = () => {
+          if (finished) return;
+          finished = true;
+          finish();
+        };
+        notice.classList.add("notice-leaving");
+        notice.addEventListener("transitionend", (transitionEvent) => {
+          if (transitionEvent.target === notice) done();
+        });
+        setTimeout(done, 150);
+      });
+    });
   }
 
   function reorderArrowsIcon() {
@@ -1261,10 +1318,11 @@
             </button>
           </section>
 
-          <div class="home-note">
+          ${noticeIsVisible("profilesTip") ? `<div class="home-note notice-dismissable">
             ${infoIcon()}
             <span>${esc(t("device.homeNote"))}</span>
-          </div>
+            ${noticeDismissButtonMarkup("profilesTip")}
+          </div>` : ""}
         </div>
       </main>
 
@@ -1335,6 +1393,7 @@
     document.querySelectorAll("[data-nav]").forEach((el) =>
       el.addEventListener("click", () => nav(el.dataset.nav)),
     );
+    bindNoticeDismiss();
   }
 
   /* ------------------------------------------------------------------ */
@@ -2247,9 +2306,10 @@
 
           <div id="macro-list" class="macro-list"></div>
 
-          <div class="sidebar-note">
+          ${noticeIsVisible("dragHint") ? `<div class="sidebar-note notice-dismissable">
             <div class="sidebar-note-head">${infoIcon()}<span>${esc(t("device.sidebarHint", { device: deviceName(device).toLowerCase() }))}</span></div>
-          </div>
+            ${noticeDismissButtonMarkup("dragHint")}
+          </div>` : ""}
         </aside>
 
         <section class="device-canvas">
@@ -2318,6 +2378,7 @@
 
     renderMacroList();
     bindDeviceKeys();
+    bindNoticeDismiss();
   }
 
   /* ------------------------------------------------------------------ */
@@ -3610,10 +3671,12 @@
   (async () => {
     try {
       await loadState();
+      // Resolve the app version before the first render so dismissible
+      // notices are never rendered and then removed in the same frame.
+      await refreshAppVersion();
       if (!location.hash) location.hash = "#/home";
       render();
       listenUpdateProgress();
-      refreshAppVersion();
       checkForUpdates();
     } catch (error) {
       app.innerHTML = `<div style="padding:40px;font-family:sans-serif;color:var(--on-surface)">
