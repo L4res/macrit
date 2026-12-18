@@ -215,17 +215,19 @@ button:disabled {
   flex-direction: column;
   height: 100%;
   min-height: 0;
-  animation: screen-in 150ms cubic-bezier(0.2, 0, 0, 1);
 }
 
-@keyframes screen-in {
-  from {
-    opacity: 0;
-    transform: translateY(4px);
-  }
-  to {
-    opacity: 1;
-    transform: none;
+/* Crossfade only when the whole screen is replaced (language/profile):
+   the old screen stays painted until the new one is ready. */
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation-duration: 160ms;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  ::view-transition-old(root),
+  ::view-transition-new(root) {
+    animation: none;
   }
 }
 
@@ -1339,7 +1341,10 @@ body.panel-resizing * {
   border: 1px solid var(--outline-variant);
   border-radius: var(--radius);
   color: var(--on-surface-variant);
-  transition: all 80ms ease-out;
+  transition:
+    background-color 120ms ease-out,
+    border-color 120ms ease-out,
+    color 120ms ease-out;
 }
 
 .type-btn .material-symbols-outlined {
@@ -1427,7 +1432,7 @@ body.panel-resizing * {
   text-align: left;
   color: var(--on-surface);
   cursor: pointer;
-  transition: background 80ms ease-out;
+  transition: background-color 120ms ease-out;
 }
 
 .macro-item:hover {
@@ -1468,10 +1473,10 @@ body.panel-resizing * {
   opacity: 0;
   cursor: grab;
   transition:
-    opacity 80ms ease-out,
-    color 80ms ease-out,
-    background 80ms ease-out,
-    border-color 80ms ease-out;
+    opacity 120ms ease-out,
+    color 120ms ease-out,
+    background-color 120ms ease-out,
+    border-color 120ms ease-out;
 }
 
 .macro-grip .macro-grip-icon {
@@ -1608,6 +1613,10 @@ body.step-dragging {
   color: var(--on-surface);
   overflow: hidden;
   white-space: nowrap;
+  transition:
+    background-color 120ms ease-out,
+    border-color 120ms ease-out,
+    color 120ms ease-out;
 }
 
 .macro-badge.assigned {
@@ -1645,7 +1654,7 @@ body.step-dragging {
   gap: 2px;
   flex: 0 0 auto;
   opacity: 0;
-  transition: opacity 80ms ease-out;
+  transition: opacity 120ms ease-out;
 }
 
 .macro-item:hover .macro-actions,
@@ -1769,6 +1778,49 @@ body.step-dragging {
   flex-direction: column;
 }
 
+/* Device tab swap: the stage keeps the reserved height and stacks the
+   incoming view so the old one stays painted until the fade finishes. */
+.canvas-stage {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.canvas-view {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  transition: opacity 180ms ease-out, transform 180ms ease-out;
+}
+
+/* The incoming view is already painted underneath the old one, so the fade
+   starts from real content and never shows an empty canvas. */
+.canvas-view-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  background: var(--surface-lowest);
+  overflow-y: auto;
+  overflow-x: hidden;
+}
+
+.canvas-view-leaving {
+  position: relative;
+  z-index: 1;
+  opacity: 0;
+  transform: translateY(-4px);
+  pointer-events: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .canvas-view {
+    transition: none;
+  }
+}
+
 .canvas-head {
   display: flex;
   align-items: center;
@@ -1831,6 +1883,14 @@ body.step-dragging {
   border-top: 1px solid var(--outline-variant);
   padding-top: 14px;
   flex-wrap: wrap;
+  /* Reserve the same footer height on both tabs so the keyboard controls
+     never jump when switching between Teclado and Mouse. */
+  min-height: 61px;
+  box-sizing: border-box;
+}
+
+.canvas-foot:empty {
+  border-top-color: transparent;
 }
 
 .keyboard-options {
@@ -1888,7 +1948,7 @@ body.step-dragging {
   color: var(--on-surface);
   padding: 5px 6px;
   border-radius: var(--radius);
-  transition: background 80ms ease-out;
+  transition: background-color 120ms ease-out;
 }
 
 .callout:hover {
@@ -2175,7 +2235,10 @@ body.step-dragging {
   font-family: var(--font-mono);
   font-size: 9.5px;
   line-height: 1.1;
-  transition: all 80ms ease-out;
+  transition:
+    background-color 120ms ease-out,
+    border-color 120ms ease-out,
+    color 120ms ease-out;
   overflow: hidden;
 }
 
@@ -2451,7 +2514,10 @@ body.step-dragging {
   border-radius: 3px;
   background: var(--surface-container);
   color: var(--on-surface-variant);
-  transition: all 80ms ease-out;
+  transition:
+    background-color 120ms ease-out,
+    border-color 120ms ease-out,
+    color 120ms ease-out;
 }
 
 .type-icon-btn:hover {
@@ -3091,7 +3157,10 @@ body.step-dragging {
   border-radius: var(--radius);
   text-align: left;
   color: var(--on-surface);
-  transition: all 80ms ease-out;
+  transition:
+    background-color 120ms ease-out,
+    border-color 120ms ease-out,
+    color 120ms ease-out;
 }
 
 .choice:hover {

@@ -11,6 +11,7 @@
   const I18N = window.MacritI18n || {};
   const Notices = window.MacritNotices || {};
   const PanelResize = window.MacritPanelResize || null;
+  const DeviceIncremental = window.MacritDeviceIncremental;
   const DEFAULT_LANGUAGE = "pt-BR";
   const LANGUAGE_STORAGE_KEY = "macrit.language";
   const SUPPORTED_LANGUAGES = [
@@ -190,6 +191,10 @@
   let leftPanelWidth = leftPanelPreferred;
   let leftPanelSaveTimer = null;
   let activeResizerCleanup = null;
+  let deviceView = null;
+  let canvasSwapToken = 0;
+  const keyElementSignatures = new WeakMap();
+  const macroItemSignatures = new WeakMap();
 
   S.theme = readStoredTheme();
   applyTheme(S.theme, false);
@@ -205,7 +210,7 @@
       const paused = !!event.payload;
       if (paused === S.enginePaused) return;
       S.enginePaused = paused;
-      if (!S.editor) render();
+      if (!S.editor) syncPauseIndicators();
       toast(
         paused ? t("device.enginePausedEvent") : t("device.engineResumedEvent"),
       );
@@ -276,6 +281,50 @@
     }
     if (!PanelResize) return;
     setLeftPanelPreference(PanelResize.DEFAULT_WIDTH, true);
+  }
+
+  function prefersReducedMotion() {
+    return Boolean(
+      window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches,
+    );
+  }
+
+  // Whole-screen swaps (language/profile) keep the old screen painted while
+  // the new one is ready. Without View Transitions the swap is synchronous,
+  // so it never paints an empty frame.
+  function withScreenTransition(mutate) {
+    if (
+      typeof document.startViewTransition === "function" &&
+      !prefersReducedMotion()
+    ) {
+      try {
+        const transition = document.startViewTransition(mutate);
+        if (transition.finished && typeof transition.finished.catch === "function") {
+          transition.finished.catch(() => {});
+        }
+        return;
+      } catch {
+        /* fallback para troca direta */
+      }
+    }
+    mutate();
+  }
+
+  function teardownDeviceView() {
+    canvasSwapToken += 1;
+    if (activeResizerCleanup) {
+      activeResizerCleanup();
+      activeResizerCleanup = null;
+    }
+    deviceView = null;
+  }
+
+  function setTextIfChanged(el, text) {
+    if (el && el.textContent !== text) el.textContent = text;
+  }
+
+  function setAttrIfChanged(el, name, value) {
+    if (el && el.getAttribute(name) !== value) el.setAttribute(name, value);
   }
 
   function icon(name, cls = "") {
@@ -858,9 +907,12 @@
       /* localStorage indisponível */
     }
     const reopenSettings = Boolean(document.querySelector(".settings-panel"));
-    closeDialog();
-    render();
-    if (reopenSettings) openSettingsDialog();
+    withScreenTransition(() => {
+      teardownDeviceView();
+      closeDialog();
+      render();
+      if (reopenSettings) openSettingsDialog();
+    });
     invoke("set_ui_language", { language: language.id }).catch(() => {});
     toast(t("language.applied", { name: t(`language.${language.id}`) }));
   }
@@ -984,7 +1036,7 @@
         closeDialog();
         await loadState();
         toast(t("profileDialog.created", { name }));
-        render();
+        withScreenTransition(() => render());
       } catch {
         /* toast já exibido */
       }
@@ -1039,7 +1091,7 @@
           await api("delete_profile", { profileId: profile.id });
           await loadState();
           toast(t("profile.deletedToast"));
-          render();
+          withScreenTransition(() => render());
         } catch {
           /* toast já exibido */
         }
@@ -1086,7 +1138,7 @@
         closeDialog();
         await loadState();
         toast(t("profile.renamedToast", { name }));
-        render();
+        withScreenTransition(() => render());
       } catch {
         /* toast já exibido */
       }
@@ -1233,7 +1285,7 @@
         closeDialog();
         await loadState();
         toast(t("import.importedToast", { name }));
-        render();
+        withScreenTransition(() => render());
       } catch {
         /* toast já exibido */
       }
@@ -1293,6 +1345,7 @@
   }
 
   function renderHome() {
+    teardownDeviceView();
     const profile = activeProfile();
     const name = profile?.name || "Default";
     const macroCount = S.macros.length;
@@ -1428,7 +1481,7 @@
           await loadState();
           menu.hidden = true;
           toast(t("device.profileSelected", { name: activeProfile()?.name || "Default" }));
-          render();
+          withScreenTransition(() => render());
         } catch {
           /* toast já exibido */
         }
@@ -1539,25 +1592,227 @@
     </div>`;
   }
 
+  function macroItemUiSignature(macro, reorderDisabled) {
+    return `${DeviceIncremental.macroItemSignature(
+      macro,
+      S.bindings,
+      S.activeProfileId,
+      reorderDisabled,
+    )}|${keyboardSettings().layout}`;
+  }
+
+  function macroListEmptyMarkup(query) {
+    return `<div class="empty-list">
+        ${icon("bolt")}
+        ${query ? esc(t("macro.emptySearch")) : t("macro.emptyDevice")}
+      </div>`;
+  }
+
+  function bindMacroItemActions(item) {
+    const unbind = item.querySelector("[data-unbind-macro]");
+    if (unbind && !unbind.dataset.boundAction) {
+      unbind.dataset.boundAction = "1";
+      unbind.addEventListener("click", async (event) => {
+        event.stopPropagation();
+        event.preventDefault();
+        const macroId = unbind.dataset.unbindMacro;
+        const bindings = S.bindings.filter(
+          (binding) =>
+            binding.profileId === S.activeProfileId && binding.macroId === macroId,
+        );
+        if (!bindings.length) return;
+        try {
+          for (const binding of bindings) {
+            await api("reset_binding", {
+              device: binding.device,
+              buttonId: binding.buttonId,
+            });
+          }
+          await loadState();
+          toast(t("macro.unboundToast"));
+          refreshDeviceView();
+        } catch {
+          /* toast já exibido */
+        }
+      });
+    }
+    const del = item.querySelector("[data-delete-macro]");
+    if (del && !del.dataset.boundAction) {
+      del.dataset.boundAction = "1";
+      del.addEventListener("click", (event) => {
+        event.stopPropagation();
+        event.preventDefault();
+        const macro = macroById(del.dataset.deleteMacro);
+        if (!macro) return;
+        confirmAction({
+          title: t("macro.deleteTitle"),
+          message: t("macro.deleteMessage", { name: macro.name }),
+          confirmLabel: t("common.delete"),
+          danger: true,
+          onConfirm: async () => {
+            try {
+              await api("delete_macro", { id: macro.id });
+              await loadState();
+              toast(t("macro.deletedToast"));
+              refreshDeviceView();
+            } catch {
+              /* toast já exibido */
+            }
+          },
+        });
+      });
+    }
+  }
+
+  function bindMacroListItem(item) {
+    item.addEventListener("pointerdown", (event) => {
+      if (event.button !== 0) return;
+      if (event.target.closest("button")) return;
+      beginMacroDrag(event, item);
+    });
+    item.addEventListener("click", (event) => {
+      if (event.target.closest("button")) return;
+      if (Date.now() < S.suppressMacroClickUntil) return;
+      nav(`#/editor?device=${S.device}&id=${encodeURIComponent(item.dataset.macroId)}`);
+    });
+    item.addEventListener("keydown", (event) => {
+      if (event.target !== item) return;
+      if (event.key !== "Enter" && event.key !== " ") return;
+      event.preventDefault();
+      if (Date.now() < S.suppressMacroClickUntil) return;
+      nav(`#/editor?device=${S.device}&id=${encodeURIComponent(item.dataset.macroId)}`);
+    });
+    const handle = item.querySelector("[data-reorder-handle]");
+    if (handle) {
+      handle.addEventListener("pointerdown", (event) => {
+        beginMacroReorder(event, item, handle);
+      });
+    }
+    bindMacroItemActions(item);
+  }
+
+  function bindMacroList() {
+    document.querySelectorAll(".macro-item").forEach((item) => {
+      if (!item.dataset.boundMacroItem) {
+        item.dataset.boundMacroItem = "1";
+        bindMacroListItem(item);
+      }
+    });
+  }
+
+  function createMacroItemElement(macro, reorderDisabled) {
+    const template = document.createElement("template");
+    template.innerHTML = macroItemMarkup(macro, reorderDisabled).trim();
+    const item = template.content.firstElementChild;
+    bindMacroListItem(item);
+    item.dataset.boundMacroItem = "1";
+    macroItemSignatures.set(item, macroItemUiSignature(macro, reorderDisabled));
+    return item;
+  }
+
+  function updateMacroItemElement(item, macro, reorderDisabled) {
+    const type = MACRO_TYPES[macro.macroType] || MACRO_TYPES.once;
+    const stepLabel = t(
+      macro.actions.length === 1 ? "macro.steps.one" : "macro.steps.many",
+      { count: macro.actions.length },
+    );
+    const linked = macroHasBindings(macro);
+
+    const badges = item.querySelector(".macro-badges");
+    if (badges) {
+      const holder = document.createElement("span");
+      holder.innerHTML = macroBadgesMarkup(macro).trim();
+      const nextBadges = holder.firstElementChild;
+      if (nextBadges && nextBadges.outerHTML !== badges.outerHTML) {
+        badges.replaceWith(nextBadges);
+      }
+    }
+
+    const name = item.querySelector(".macro-name");
+    if (name) {
+      setTextIfChanged(name, macro.name);
+      setAttrIfChanged(name, "title", macro.name);
+    }
+    const meta = item.querySelector(".macro-meta");
+    setTextIfChanged(meta, `${t(type.shortKey)} • ${stepLabel}`);
+
+    const ariaLabel = `${macro.name} — ${t("macro.dragHint")}`;
+    setAttrIfChanged(item, "aria-label", ariaLabel);
+
+    const handle = item.querySelector("[data-reorder-handle]");
+    if (handle) {
+      const reorderLabel = reorderDisabled
+        ? t("macro.reorderDisabled")
+        : t("macro.reorderHandle");
+      const gripClass = `macro-grip ${reorderDisabled ? "disabled" : ""}`;
+      if (handle.className !== gripClass) handle.className = gripClass;
+      setAttrIfChanged(handle, "title", reorderLabel);
+      setAttrIfChanged(handle, "aria-label", reorderLabel);
+      if (reorderDisabled) {
+        handle.disabled = true;
+        setAttrIfChanged(handle, "aria-disabled", "true");
+      } else {
+        handle.disabled = false;
+        handle.removeAttribute("aria-disabled");
+      }
+    }
+
+    const actions = item.querySelector(".macro-actions");
+    if (actions) {
+      const unbind = actions.querySelector("[data-unbind-macro]");
+      if (linked && !unbind) {
+        const template = document.createElement("template");
+        template.innerHTML = `<button type="button" class="icon-btn" data-unbind-macro="${esc(macro.id)}" title="${esc(t("macro.unbind"))}" aria-label="${esc(t("macro.unbind"))}">${iconSvg("link_off")}</button>`;
+        const button = template.content.firstElementChild;
+        actions.prepend(button);
+        bindMacroItemActions(item);
+      } else if (!linked && unbind) {
+        unbind.remove();
+      }
+    }
+    macroItemSignatures.set(item, macroItemUiSignature(macro, reorderDisabled));
+  }
+
   function renderMacroList() {
     const list = document.getElementById("macro-list");
     if (!list) return;
     const query = S.search.trim().toLowerCase();
+    const reorderDisabled = Boolean(query);
     const macros = macrosForCurrent().filter((m) =>
       m.name.toLowerCase().includes(query),
     );
     if (!macros.length) {
-      list.innerHTML = `<div class="empty-list">
-        ${icon("bolt")}
-        ${query ? esc(t("macro.emptySearch")) : t("macro.emptyDevice")}
-      </div>`;
-      bindMacroList();
+      const stateKey = `empty:${query ? "search" : "device"}:${S.language}`;
+      if (list.dataset.listState === stateKey) return;
+      list.dataset.listState = stateKey;
+      list.innerHTML = macroListEmptyMarkup(query);
       return;
     }
-    list.innerHTML = macros
-      .map((macro) => macroItemMarkup(macro, Boolean(query)))
-      .join("");
-    bindMacroList();
+    if (list.dataset.listState) {
+      delete list.dataset.listState;
+      list.innerHTML = "";
+    }
+
+    const desiredIds = new Set(macros.map((macro) => macro.id));
+    const existing = new Map();
+    Array.from(list.children).forEach((child) => {
+      const id = child.dataset?.macroId;
+      if (id && desiredIds.has(id)) existing.set(id, child);
+      else child.remove();
+    });
+
+    macros.forEach((macro, index) => {
+      let item = existing.get(macro.id);
+      const signature = macroItemUiSignature(macro, reorderDisabled);
+      if (!item) {
+        item = createMacroItemElement(macro, reorderDisabled);
+        existing.set(macro.id, item);
+      } else if (macroItemSignatures.get(item) !== signature) {
+        updateMacroItemElement(item, macro, reorderDisabled);
+      }
+      const currentAt = list.children[index] || null;
+      if (currentAt !== item) list.insertBefore(item, currentAt);
+    });
   }
 
   const DRAG_GHOST_MARGIN = 8;
@@ -1879,83 +2134,6 @@
     document.addEventListener("pointercancel", onUp);
   }
 
-  function bindMacroList() {
-    document.querySelectorAll(".macro-item").forEach((item) => {
-      item.addEventListener("pointerdown", (event) => {
-        if (event.button !== 0) return;
-        if (event.target.closest("button")) return;
-        beginMacroDrag(event, item);
-      });
-      item.addEventListener("click", (event) => {
-        if (event.target.closest("button")) return;
-        if (Date.now() < S.suppressMacroClickUntil) return;
-        nav(`#/editor?device=${S.device}&id=${encodeURIComponent(item.dataset.macroId)}`);
-      });
-      item.addEventListener("keydown", (event) => {
-        if (event.target !== item) return;
-        if (event.key !== "Enter" && event.key !== " ") return;
-        event.preventDefault();
-        if (Date.now() < S.suppressMacroClickUntil) return;
-        nav(`#/editor?device=${S.device}&id=${encodeURIComponent(item.dataset.macroId)}`);
-      });
-    });
-    document.querySelectorAll("[data-reorder-handle]").forEach((handle) => {
-      handle.addEventListener("pointerdown", (event) => {
-        const item = handle.closest(".macro-item");
-        if (!item) return;
-        beginMacroReorder(event, item, handle);
-      });
-    });
-    document.querySelectorAll("[data-unbind-macro]").forEach((btn) =>
-      btn.addEventListener("click", async (event) => {
-        event.stopPropagation();
-        event.preventDefault();
-        const macroId = btn.dataset.unbindMacro;
-        const bindings = S.bindings.filter(
-          (binding) =>
-            binding.profileId === S.activeProfileId && binding.macroId === macroId,
-        );
-        if (!bindings.length) return;
-        try {
-          for (const binding of bindings) {
-            await api("reset_binding", {
-              device: binding.device,
-              buttonId: binding.buttonId,
-            });
-          }
-          await loadState();
-          toast(t("macro.unboundToast"));
-          render();
-        } catch {
-          /* toast já exibido */
-        }
-      }),
-    );
-    document.querySelectorAll("[data-delete-macro]").forEach((btn) =>
-      btn.addEventListener("click", (event) => {
-        event.stopPropagation();
-        const macro = macroById(btn.dataset.deleteMacro);
-        if (!macro) return;
-        confirmAction({
-          title: t("macro.deleteTitle"),
-          message: t("macro.deleteMessage", { name: macro.name }),
-          confirmLabel: t("common.delete"),
-          danger: true,
-          onConfirm: async () => {
-            try {
-              await api("delete_macro", { id: macro.id });
-              await loadState();
-              toast(t("macro.deletedToast"));
-              render();
-            } catch {
-              /* toast já exibido */
-            }
-          },
-        });
-      }),
-    );
-  }
-
   function calloutClass(state, key) {
     if (state.kind === "macro") return "bound";
     if (state.kind === "disabled") return "disabled";
@@ -1970,7 +2148,7 @@
         : state.kind === "disabled"
           ? t("macro.infoDisabled")
           : t("macro.infoNone");
-    return `<button type="button" class="callout ${extraClass} ${calloutClass(state, key)}" data-device-key="${key}" aria-label="${esc(baseLabel)} (${key}) — ${esc(info)}">
+    return `<button type="button" class="callout ${extraClass} ${calloutClass(state, key)}" data-device-key="${key}" data-callout-key="${key}" aria-label="${esc(baseLabel)} (${key}) — ${esc(info)}">
       <span class="callout-label"><strong>${esc(baseLabel)} (${key})</strong><small>${esc(info)}</small></span>
       <span class="callout-line"></span>
       <span class="callout-dot"></span>
@@ -1986,8 +2164,8 @@
           ? t("macro.infoDisabled")
           : t("macro.infoNone");
     const cls = calloutClass(state, key);
-    return `<div class="mouse-top-callout ${cls}">
-      <button type="button" class="callout ${cls}" data-device-key="${key}" aria-label="${esc(baseLabel)} (${key}) — ${esc(info)}">
+    return `<div class="mouse-top-callout ${cls}" data-callout-wrap-key="${key}">
+      <button type="button" class="callout ${cls}" data-device-key="${key}" data-callout-key="${key}" aria-label="${esc(baseLabel)} (${key}) — ${esc(info)}">
         <span class="callout-label"><strong>${esc(baseLabel)} (${key})</strong><small>${esc(info)}</small></span>
       </button>
       <span class="callout-line" aria-hidden="true"></span>
@@ -2020,8 +2198,8 @@
         <path d="M 110 25 L 147 31 Q 185 42 185 92 L 185 145 L 110 145 Z" fill="var(--svg-m2)" stroke="var(--svg-stroke)" stroke-width="1.5" style="cursor:pointer" data-device-key="M2"/>
         <rect x="98" y="65" width="24" height="48" rx="6" fill="var(--svg-wheel)" stroke="var(--svg-wheel-stroke)" stroke-width="2" style="cursor:pointer" data-device-key="M3"/>
         <circle cx="110" cy="130" r="7" fill="var(--svg-wheel)" stroke="var(--svg-wheel-stroke)" stroke-width="2"/>
-        <rect x="27" y="135" width="8" height="36" rx="2" fill="${sideFill(m5)}" stroke="${sideStroke(m5)}" stroke-width="1.5"/>
-        <rect x="27" y="182" width="8" height="36" rx="2" fill="${sideFill(m4)}" stroke="${sideStroke(m4)}" stroke-width="1.5"/>
+        <rect x="27" y="135" width="8" height="36" rx="2" fill="${sideFill(m5)}" stroke="${sideStroke(m5)}" stroke-width="1.5" data-mouse-shape="M5"/>
+        <rect x="27" y="182" width="8" height="36" rx="2" fill="${sideFill(m4)}" stroke="${sideStroke(m4)}" stroke-width="1.5" data-mouse-shape="M4"/>
         <rect x="20" y="128" width="18" height="50" fill="transparent" style="cursor:pointer" data-device-key="M5"/>
         <rect x="20" y="175" width="18" height="50" fill="transparent" style="cursor:pointer" data-device-key="M4"/>
       </svg>
@@ -2117,8 +2295,8 @@
     </div>`;
   }
 
-  function bindDeviceKeys() {
-    document.querySelectorAll("[data-device-key]").forEach((el) => {
+  function bindDeviceKeys(root = document) {
+    root.querySelectorAll("[data-device-key]").forEach((el) => {
       el.addEventListener("dragover", (event) => {
         if (S.device === "mouse" && el.dataset.deviceKey === "M1") return;
         event.preventDefault();
@@ -2149,7 +2327,7 @@
       await loadState();
       const label = deviceButtonLabel(buttonId);
       toast(t("device.boundToast", { macro: macro.name, label }));
-      render();
+      refreshDeviceView();
     } catch {
       /* toast já exibido */
     }
@@ -2197,7 +2375,7 @@
         await loadState();
         closeDialog();
         toast(t("device.resetToast", { label }));
-        render();
+        refreshDeviceView();
       } catch {
         /* toast já exibido */
       }
@@ -2210,7 +2388,7 @@
         await loadState();
         closeDialog();
         toast(t("device.disabledToast", { label }));
-        render();
+        refreshDeviceView();
       } catch {
         /* toast já exibido */
       }
@@ -2274,7 +2452,7 @@
         await api("reset_binding", { device: S.device, buttonId });
         await loadState();
         closeDialog();
-        render();
+        refreshDeviceView();
       } catch {
         /* toast já exibido */
       }
@@ -2288,7 +2466,7 @@
           await loadState();
           closeDialog();
           toast(t("device.boundToast", { macro: macro.name, label }));
-          render();
+          refreshDeviceView();
         } catch {
           /* toast já exibido */
         }
@@ -2326,7 +2504,7 @@
         keyboardLayout: next.layout,
       });
       await loadState();
-      render();
+      refreshDeviceView();
     } catch {
       /* toast já exibido */
     }
@@ -2476,13 +2654,371 @@
     };
   }
 
-  function renderDevice() {
-    const device = S.device;
-    const profileName = activeProfile()?.name || "Default";
-    const macros = macrosForCurrent();
+  function canvasHintText(device) {
     const bindingCount = S.bindings.filter(
       (b) => b.device === device && !b.disabled && b.macroId,
     ).length;
+    return `${statusLabel(device)}${bindingCount ? ` • ${bindingCount} ${t(bindingCount === 1 ? "status.links.one" : "status.links.many")}` : ""}`;
+  }
+
+  function statusPillMarkup() {
+    return `<span class="status-pill"><span class="status-dot ${S.enginePaused ? "default" : "live"}"></span><span class="status-text">${esc(S.enginePaused ? t("status.macrosPaused") : t("status.macrosActive"))}</span></span>`;
+  }
+
+  function pauseButtonInnerMarkup() {
+    return `${S.enginePaused ? icon("play_arrow") : icon("pause")} ${esc(S.enginePaused ? t("device.resume") : t("device.pause"))}`;
+  }
+
+  function pauseButtonMarkup() {
+    return `<button type="button" class="btn btn-sm" id="toggle-pause" data-pause-state="${S.enginePaused}" title="${esc(t("device.pauseTooltip"))}">${pauseButtonInnerMarkup()}</button>`;
+  }
+
+  function canvasViewMarkup(device) {
+    return `<div class="canvas-head">
+      <div class="canvas-title">${icon(deviceIcon(device))} ${esc(deviceName(device))}</div>
+      <div class="canvas-head-actions">
+        ${statusPillMarkup()}
+        ${pauseButtonMarkup()}
+      </div>
+    </div>
+    <div class="canvas-hint">${esc(canvasHintText(device))}</div>
+    <div class="canvas-body">
+      ${device === "mouse" ? mouseViewMarkup() : keyboardViewMarkup()}
+    </div>
+    <div class="canvas-foot">${device === "keyboard" ? keyboardOptionsMarkup() : ""}</div>`;
+  }
+
+  function activeCanvasView() {
+    return deviceView?.root?.querySelector(".canvas-stage .canvas-view:last-child") || null;
+  }
+
+  function updateTabButtons(device) {
+    document.querySelectorAll("[data-device-tab]").forEach((btn) => {
+      const active = btn.dataset.deviceTab === device;
+      const className = `btn btn-sm ${active ? "btn-secondary" : "btn-ghost"}`;
+      if (btn.className !== className) btn.className = className;
+      const style = `border-color:${active ? "var(--outline)" : "transparent"}`;
+      setAttrIfChanged(btn, "style", style);
+    });
+  }
+
+  function syncPauseIndicators() {
+    const view = deviceView && deviceView.root && deviceView.root.isConnected ? activeCanvasView() : null;
+    if (!view) return;
+    const head = view.querySelector(".canvas-head");
+    if (!head) return;
+    const pill = head.querySelector(".status-pill");
+    if (pill) {
+      const dot = pill.querySelector(".status-dot");
+      const dotClass = `status-dot ${S.enginePaused ? "default" : "live"}`;
+      if (dot && dot.className !== dotClass) dot.className = dotClass;
+      const text = S.enginePaused ? t("status.macrosPaused") : t("status.macrosActive");
+      setTextIfChanged(pill.querySelector(".status-text"), text);
+    }
+    const button = head.querySelector("#toggle-pause");
+    if (button) {
+      const paused = String(Boolean(S.enginePaused));
+      if (button.dataset.pauseState !== paused) {
+        button.dataset.pauseState = paused;
+        button.innerHTML = pauseButtonInnerMarkup();
+        setAttrIfChanged(button, "title", t("device.pauseTooltip"));
+      }
+    }
+  }
+
+  function updateKeyboardKeyElement(el, key) {
+    const layout = keyboardSettings().layout;
+    const label = keyLabel(key, layout);
+    const state = bindingState("keyboard", key);
+    const bound = state.kind === "macro";
+    const disabled = state.kind === "disabled";
+    el.classList.toggle("bound", bound);
+    el.classList.toggle("disabled", disabled);
+    const macroName = bound ? state.macro.name : "";
+    const title = `${label}${macroName ? ` — ${macroName}` : disabled ? ` — ${t("macro.infoDisabled")}` : ""}`;
+    setAttrIfChanged(el, "title", title);
+    let macroSpan = el.querySelector(".key-macro");
+    if (macroName) {
+      if (!macroSpan) {
+        macroSpan = document.createElement("span");
+        macroSpan.className = "key-macro";
+        el.appendChild(macroSpan);
+      }
+      setTextIfChanged(macroSpan, macroName);
+    } else if (macroSpan) {
+      macroSpan.remove();
+    }
+  }
+
+  function updateMouseCalloutElement(view, key) {
+    const state = bindingState("mouse", key);
+    const baseLabel = mouseKeyLabel(key);
+    const info =
+      state.kind === "macro"
+        ? state.macro.name
+        : state.kind === "disabled"
+          ? t("macro.infoDisabled")
+          : t("macro.infoNone");
+    const cls = calloutClass(state, key);
+    view.querySelectorAll(`.callout[data-callout-key="${key}"]`).forEach((button) => {
+      button.classList.toggle("bound", cls === "bound");
+      button.classList.toggle("disabled", cls === "disabled");
+      setTextIfChanged(button.querySelector("small"), info);
+      setAttrIfChanged(button, "aria-label", `${baseLabel} (${key}) — ${info}`);
+    });
+    const wrapper = view.querySelector(`[data-callout-wrap-key="${key}"]`);
+    if (wrapper) {
+      const wrapperClass = `mouse-top-callout ${cls}`;
+      if (wrapper.className !== wrapperClass) wrapper.className = wrapperClass;
+    }
+    const sideFill =
+      cls === "bound"
+        ? "var(--svg-side-active)"
+        : cls === "disabled"
+          ? "var(--svg-side-disabled)"
+          : "var(--svg-side-default)";
+    const sideStroke =
+      cls === "bound"
+        ? "var(--svg-side-active-stroke)"
+        : cls === "disabled"
+          ? "var(--svg-side-disabled-stroke)"
+          : "var(--svg-side-border)";
+    view.querySelectorAll(`[data-mouse-shape="${key}"]`).forEach((shape) => {
+      setAttrIfChanged(shape, "fill", sideFill);
+      setAttrIfChanged(shape, "stroke", sideStroke);
+    });
+  }
+
+  function syncCanvasBindings(view, device) {
+    if (!view) return;
+    if (device === "keyboard") {
+      const layout = keyboardSettings().layout;
+      view.querySelectorAll(".kb-key[data-device-key]").forEach((button) => {
+        const key = button.dataset.deviceKey;
+        const signature = `${DeviceIncremental.bindingFingerprint(
+          "keyboard",
+          key,
+          S.bindings,
+          S.macros,
+          S.activeProfileId,
+        )}|${layout}`;
+        if (keyElementSignatures.get(button) === signature) return;
+        keyElementSignatures.set(button, signature);
+        updateKeyboardKeyElement(button, key);
+      });
+    } else {
+      for (const key of ["M1", "M2", "M3", "M4", "M5"]) {
+        const signature = DeviceIncremental.bindingFingerprint(
+          "mouse",
+          key,
+          S.bindings,
+          S.macros,
+          S.activeProfileId,
+        );
+        const marker = view.querySelector(`.callout[data-callout-key="${key}"]`);
+        if (!marker) continue;
+        if (keyElementSignatures.get(marker) === signature) continue;
+        keyElementSignatures.set(marker, signature);
+        updateMouseCalloutElement(view, key);
+      }
+    }
+  }
+
+  function syncKeyboardSelects(view) {
+    const { size, layout } = keyboardSettings();
+    const sizeSelect = view.querySelector("#keyboard-size-select");
+    if (sizeSelect && sizeSelect.value !== size) sizeSelect.value = size;
+    const layoutSelect = view.querySelector("#keyboard-layout-select");
+    if (layoutSelect && layoutSelect.value !== layout) layoutSelect.value = layout;
+  }
+
+  function syncDeviceChrome() {
+    if (!deviceView) return;
+    const device = deviceView.device;
+    const profileName = activeProfile()?.name || "Default";
+    const subtitle = deviceView.root.querySelector(".topbar .brand-subtitle");
+    setTextIfChanged(subtitle, `Macrit • ${deviceName(device)}`);
+    const chip = deviceView.root.querySelector(".topbar .user-chip span");
+    setTextIfChanged(chip, t("device.profileChip", { name: profileName }));
+    updateTabButtons(device);
+    const hint = deviceView.root.querySelector(".device-sidebar [data-sidebar-hint]");
+    if (hint) {
+      setTextIfChanged(
+        hint,
+        t("device.sidebarHint", { device: deviceName(device).toLowerCase() }),
+      );
+    }
+    const view = activeCanvasView();
+    if (view) {
+      const canvasHint = view.querySelector(".canvas-hint");
+      setTextIfChanged(canvasHint, canvasHintText(device));
+    }
+  }
+
+  async function toggleEnginePause() {
+    pauseCommandPending = true;
+    try {
+      const state = await api("set_engine_paused", { paused: !S.enginePaused });
+      S.enginePaused = !!state.enginePaused;
+      toast(S.enginePaused ? t("device.macrosPausedToast") : t("device.macrosResumedToast"));
+      syncPauseIndicators();
+    } catch {
+      /* toast já exibido */
+    } finally {
+      pauseCommandPending = false;
+    }
+  }
+
+  function bindCanvasControls(view, device) {
+    if (!view) return;
+    const pause = view.querySelector("#toggle-pause");
+    if (pause) pause.addEventListener("click", toggleEnginePause);
+    if (device === "keyboard") {
+      const sizeSelect = view.querySelector("#keyboard-size-select");
+      if (sizeSelect) {
+        sizeSelect.addEventListener("change", (event) => {
+          updateKeyboardSettings({ size: event.target.value });
+        });
+      }
+      const layoutSelect = view.querySelector("#keyboard-layout-select");
+      if (layoutSelect) {
+        layoutSelect.addEventListener("change", (event) => {
+          updateKeyboardSettings({ layout: event.target.value });
+        });
+      }
+    }
+  }
+
+  function finishCanvasSwap(stage) {
+    const views = Array.from(stage.querySelectorAll(".canvas-view"));
+    views.forEach((view, index) => {
+      if (index < views.length - 1) {
+        view.remove();
+        return;
+      }
+      view.classList.remove("canvas-view-overlay", "canvas-view-leaving");
+    });
+  }
+
+  function swapCanvasView(device, animate) {
+    const stage = deviceView?.root?.querySelector(".canvas-stage");
+    if (!stage) return;
+    canvasSwapToken += 1;
+    const token = canvasSwapToken;
+    finishCanvasSwap(stage);
+    const oldView = stage.querySelector(".canvas-view");
+    const newView = document.createElement("div");
+    newView.className = "canvas-view";
+    newView.dataset.deviceView = device;
+    newView.innerHTML = canvasViewMarkup(device);
+    bindCanvasControls(newView, device);
+    bindDeviceKeys(newView);
+    if (device === "keyboard") {
+      const { size, layout } = keyboardSettings();
+      deviceView.keyboardKey = `${size}:${layout}`;
+    }
+
+    if (!animate || prefersReducedMotion() || !oldView) {
+      if (oldView) oldView.replaceWith(newView);
+      else stage.appendChild(newView);
+      return;
+    }
+
+    // Build the incoming view hidden underneath the old one, then fade the old
+    // one out to reveal it: the canvas is never blank and its height is kept
+    // by the old view until the transition finishes.
+    newView.classList.add("canvas-view-overlay");
+    stage.appendChild(newView);
+    void newView.offsetHeight;
+    void oldView.offsetHeight;
+    oldView.classList.add("canvas-view-leaving");
+    let finished = false;
+    const done = () => {
+      if (finished || token !== canvasSwapToken) return;
+      finished = true;
+      oldView.remove();
+      newView.classList.remove("canvas-view-overlay");
+    };
+    oldView.addEventListener("transitionend", (event) => {
+      if (event.target === oldView && event.propertyName === "opacity") done();
+    });
+    setTimeout(done, DeviceIncremental.TAB_TRANSITION_MS + 80);
+  }
+
+  function switchDeviceTab(device, { updateHash = false } = {}) {
+    if (!deviceView || !deviceView.root.isConnected) {
+      S.device = device;
+      if (updateHash && location.hash !== `#/device/${device}`) {
+        location.hash = `#/device/${device}`;
+      } else {
+        render();
+      }
+      return;
+    }
+    if (deviceView.device === device) {
+      if (updateHash && location.hash !== `#/device/${device}`) {
+        location.hash = `#/device/${device}`;
+      }
+      return;
+    }
+    const plan = DeviceIncremental.tabSwitchPlan(deviceView.device, device);
+    const oldView = activeCanvasView();
+    const active = document.activeElement;
+    const refocusTab = !active || active === document.body || (oldView && oldView.contains(active));
+    S.device = device;
+    deviceView.device = device;
+    updateTabButtons(device);
+    syncDeviceChrome();
+    swapCanvasView(device, plan.transition);
+    if (refocusTab) {
+      const tab = document.querySelector(`[data-device-tab="${device}"]`);
+      if (tab) tab.focus({ preventScroll: true });
+    }
+    if (updateHash && location.hash !== `#/device/${device}`) {
+      location.hash = `#/device/${device}`;
+    }
+  }
+
+  function refreshDeviceView() {
+    if (!deviceView || !deviceView.root.isConnected) {
+      render();
+      return;
+    }
+    const device = deviceView.device;
+    if (device === "keyboard") {
+      const { size, layout } = keyboardSettings();
+      const keyboardKey = `${size}:${layout}`;
+      if (deviceView.keyboardKey !== keyboardKey) {
+        deviceView.keyboardKey = keyboardKey;
+        const view = activeCanvasView();
+        const body = view?.querySelector(".canvas-body");
+        if (body) {
+          body.innerHTML = keyboardViewMarkup();
+          bindDeviceKeys(body);
+        }
+        if (view) syncKeyboardSelects(view);
+      }
+    }
+    syncDeviceChrome();
+    renderMacroList();
+    const view = activeCanvasView();
+    syncCanvasBindings(view, device);
+    syncPauseIndicators();
+  }
+
+  function renderDevice() {
+    const device = S.device;
+    if (deviceView && deviceView.root && deviceView.root.isConnected) {
+      if (deviceView.device !== device) {
+        switchDeviceTab(device);
+      } else {
+        refreshDeviceView();
+      }
+      return;
+    }
+    teardownDeviceView();
+    const profileName = activeProfile()?.name || "Default";
+    const { size, layout } = keyboardSettings();
 
     app.innerHTML = `<div class="screen">
       <header class="topbar">
@@ -2490,8 +3026,8 @@
         <div class="topbar-actions">
           ${settingsButtonMarkup()}
           <div class="device-tabs" style="display:flex;align-items:center;background:var(--surface-lowest);border:1px solid var(--outline-variant);border-radius:3px;padding:3px;gap:3px">
-            <button type="button" class="btn btn-sm ${device === "keyboard" ? "btn-secondary" : "btn-ghost"}" data-device-tab="keyboard" style="${device === "keyboard" ? "border-color:var(--outline)" : "border-color:transparent"}">${icon("keyboard")} ${esc(t("device.tabKeyboard"))}</button>
-            <button type="button" class="btn btn-sm ${device === "mouse" ? "btn-secondary" : "btn-ghost"}" data-device-tab="mouse" style="${device === "mouse" ? "border-color:var(--outline)" : "border-color:transparent"}">${icon("mouse")} ${esc(t("device.tabMouse"))}</button>
+            <button type="button" class="btn btn-sm ${device === "keyboard" ? "btn-secondary" : "btn-ghost"}" data-device-tab="keyboard" style="border-color:${device === "keyboard" ? "var(--outline)" : "transparent"}">${icon("keyboard")} ${esc(t("device.tabKeyboard"))}</button>
+            <button type="button" class="btn btn-sm ${device === "mouse" ? "btn-secondary" : "btn-ghost"}" data-device-tab="mouse" style="border-color:${device === "mouse" ? "var(--outline)" : "transparent"}">${icon("mouse")} ${esc(t("device.tabMouse"))}</button>
           </div>
           <div class="user-chip">${icon("person")}<span>${esc(t("device.profileChip", { name: profileName }))}</span></div>
           <button type="button" class="btn" data-nav="#/home">${icon("arrow_back")} ${esc(t("device.backHome"))}</button>
@@ -2512,7 +3048,7 @@
           <div id="macro-list" class="macro-list"></div>
 
           ${noticeIsVisible("dragHint") ? `<div class="sidebar-note notice-dismissable">
-            <div class="sidebar-note-head">${infoIcon()}<span>${esc(t("device.sidebarHint", { device: deviceName(device).toLowerCase() }))}</span></div>
+            <div class="sidebar-note-head">${infoIcon()}<span data-sidebar-hint>${esc(t("device.sidebarHint", { device: deviceName(device).toLowerCase() }))}</span></div>
             ${noticeDismissButtonMarkup("dragHint")}
           </div>` : ""}
         </aside>
@@ -2520,33 +3056,25 @@
         <div class="device-resizer" role="separator" aria-orientation="vertical" tabindex="0" aria-label="${esc(t("panel.resizeAria"))}" title="${esc(t("panel.resizeTooltip"))}" aria-valuemin="${PanelResize ? PanelResize.MIN_WIDTH : 300}" aria-valuemax="${PanelResize ? PanelResize.maxWidth(window.innerWidth) : 560}" aria-valuenow="${leftPanelWidth}"></div>
 
         <section class="device-canvas">
-          <div class="canvas-head">
-            <div class="canvas-title">${icon(deviceIcon(device))} ${esc(deviceName(device))}</div>
-            <div class="canvas-head-actions">
-              <span class="status-pill"><span class="status-dot ${S.enginePaused ? "default" : "live"}"></span>${esc(S.enginePaused ? t("status.macrosPaused") : t("status.macrosActive"))}</span>
-              <button type="button" class="btn btn-sm" id="toggle-pause" title="${esc(t("device.pauseTooltip"))}">${S.enginePaused ? icon("play_arrow") : icon("pause")} ${esc(S.enginePaused ? t("device.resume") : t("device.pause"))}</button>
+          <div class="canvas-stage">
+            <div class="canvas-view" data-device-view="${device}">
+              ${canvasViewMarkup(device)}
             </div>
           </div>
-          <div class="canvas-hint">${esc(statusLabel(device))}${bindingCount ? ` • ${bindingCount} ${esc(t(bindingCount === 1 ? "status.links.one" : "status.links.many"))}` : ""}</div>
-
-          <div class="canvas-body">
-            ${device === "mouse" ? mouseViewMarkup() : keyboardViewMarkup()}
-          </div>
-
-          ${device === "keyboard" ? `<div class="canvas-foot">${keyboardOptionsMarkup()}</div>` : ""}
         </section>
       </main>
     </div>`;
 
+    deviceView = {
+      device,
+      root: app.querySelector(".screen"),
+      keyboardKey: `${size}:${layout}`,
+    };
+
     bindSettingsButton();
     document.querySelectorAll("[data-device-tab]").forEach((btn) =>
       btn.addEventListener("click", () => {
-        const target = btn.dataset.deviceTab;
-        if (target !== S.device) {
-          S.device = target;
-          S.search = "";
-          nav(`#/device/${target}`);
-        }
+        switchDeviceTab(btn.dataset.deviceTab, { updateHash: true });
       }),
     );
     document.querySelectorAll("[data-nav]").forEach((el) =>
@@ -2560,33 +3088,14 @@
       S.search = search.value;
       renderMacroList();
     });
-    document.getElementById("toggle-pause").addEventListener("click", async () => {
-      pauseCommandPending = true;
-      try {
-        const state = await api("set_engine_paused", { paused: !S.enginePaused });
-        S.enginePaused = !!state.enginePaused;
-        toast(S.enginePaused ? t("device.macrosPausedToast") : t("device.macrosResumedToast"));
-        render();
-      } catch {
-        /* toast já exibido */
-      } finally {
-        pauseCommandPending = false;
-      }
-    });
-
-    if (device === "keyboard") {
-      document.getElementById("keyboard-size-select").addEventListener("change", (event) => {
-        updateKeyboardSettings({ size: event.target.value });
-      });
-      document.getElementById("keyboard-layout-select").addEventListener("change", (event) => {
-        updateKeyboardSettings({ layout: event.target.value });
-      });
-    }
 
     renderMacroList();
-    bindDeviceKeys();
+    const view = activeCanvasView();
+    bindCanvasControls(view, device);
+    bindDeviceKeys(view);
     bindDeviceResizer();
     bindNoticeDismiss();
+    syncPauseIndicators();
   }
 
   /* ------------------------------------------------------------------ */
@@ -3098,6 +3607,7 @@
   }
 
   function renderEditor() {
+    teardownDeviceView();
     const editor = S.editor;
     const profileName = activeProfile()?.name || "Default";
     const typeInfo = MACRO_TYPES[editor.type];
@@ -3877,7 +4387,22 @@
       }
       S.editor = null;
     }
-    render();
+    const deviceHash =
+      location.hash.startsWith("#/device/")
+        ? location.hash.endsWith("keyboard")
+          ? "keyboard"
+          : "mouse"
+        : null;
+    const sameDeviceScreen =
+      deviceHash !== null &&
+      deviceView &&
+      deviceView.root?.isConnected &&
+      deviceView.device === deviceHash;
+    if (sameDeviceScreen) {
+      render();
+      return;
+    }
+    withScreenTransition(() => render());
   });
 
   (async () => {
