@@ -179,6 +179,8 @@ window.MacritI18n.en = {
   "device.searchPlaceholder": "Search for a macro",
   "device.sidebarHint": "Drag a macro onto a {device} button or click the button to choose its assignment.",
   "device.pauseTooltip": "Pause/Resume all macros (Ctrl+Shift+M)",
+  "panel.resizeAria": "Resize macro panel",
+  "panel.resizeTooltip": "Drag to resize (double-click to reset)",
   "device.resume": "Resume",
   "device.pause": "Pause",
   "device.macrosPausedToast": "Macros paused.",

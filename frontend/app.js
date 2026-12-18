@@ -10,6 +10,7 @@
 
   const I18N = window.MacritI18n || {};
   const Notices = window.MacritNotices || {};
+  const PanelResize = window.MacritPanelResize || null;
   const DEFAULT_LANGUAGE = "pt-BR";
   const LANGUAGE_STORAGE_KEY = "macrit.language";
   const SUPPORTED_LANGUAGES = [
@@ -183,11 +184,18 @@
   let recordingTimer = null;
   let pauseCommandPending = false;
   let updateProgressListening = false;
+  let leftPanelPreferred = PanelResize
+    ? PanelResize.readStoredWidth()
+    : 360;
+  let leftPanelWidth = leftPanelPreferred;
+  let leftPanelSaveTimer = null;
+  let activeResizerCleanup = null;
 
   S.theme = readStoredTheme();
   applyTheme(S.theme, false);
   S.language = readStoredLanguage();
   applyLanguage(S.language, false);
+  syncLeftPanelWidth();
   invoke("set_ui_language", { language: S.language }).catch(() => {});
 
   const listenEnginePaused = tauri.event?.listen;
@@ -215,6 +223,59 @@
       .replaceAll(">", "&gt;")
       .replaceAll('"', "&quot;")
       .replaceAll("'", "&#39;");
+  }
+
+  function applyLeftPanelWidth(width) {
+    leftPanelWidth = width;
+    if (!PanelResize) return;
+    document.documentElement.style.setProperty("--left-panel-width", `${width}px`);
+    const handle = document.querySelector(".device-resizer");
+    if (handle) {
+      handle.setAttribute("aria-valuenow", String(width));
+      handle.setAttribute("aria-valuemin", String(PanelResize.MIN_WIDTH));
+      handle.setAttribute("aria-valuemax", String(PanelResize.maxWidth(window.innerWidth)));
+    }
+  }
+
+  // Reapplies the limits for the current window without touching the stored
+  // preference; used on startup and whenever the window is resized.
+  function syncLeftPanelWidth() {
+    if (!PanelResize) {
+      applyLeftPanelWidth(leftPanelPreferred);
+      return leftPanelWidth;
+    }
+    const effective = PanelResize.clampWidth(leftPanelPreferred, window.innerWidth);
+    applyLeftPanelWidth(effective);
+    return effective;
+  }
+
+  function setLeftPanelPreference(width, persist = false) {
+    if (PanelResize) leftPanelPreferred = PanelResize.clampToBounds(width);
+    else leftPanelPreferred = width;
+    const effective = PanelResize
+      ? PanelResize.clampWidth(leftPanelPreferred, window.innerWidth)
+      : leftPanelPreferred;
+    applyLeftPanelWidth(effective);
+    if (persist && PanelResize) PanelResize.saveWidth(leftPanelPreferred);
+    return effective;
+  }
+
+  function scheduleLeftPanelSave() {
+    if (!PanelResize) return;
+    if (leftPanelSaveTimer !== null) clearTimeout(leftPanelSaveTimer);
+    leftPanelSaveTimer = setTimeout(() => {
+      leftPanelSaveTimer = null;
+      PanelResize.saveWidth(leftPanelPreferred);
+    }, 150);
+  }
+
+  function resetLeftPanelWidth() {
+    if (leftPanelSaveTimer !== null) {
+      clearTimeout(leftPanelSaveTimer);
+      leftPanelSaveTimer = null;
+    }
+    if (!PanelResize) return;
+    setLeftPanelPreference(PanelResize.DEFAULT_WIDTH, true);
   }
 
   function icon(name, cls = "") {
@@ -1468,7 +1529,7 @@
       <button type="button" class="macro-grip ${reorderDisabled ? "disabled" : ""}" data-reorder-handle="${esc(macro.id)}" title="${esc(reorderLabel)}" aria-label="${esc(reorderLabel)}" ${reorderDisabled ? 'aria-disabled="true" disabled' : ""}>${reorderArrowsIcon()}</button>
       ${macroBadgesMarkup(macro)}
       <span class="macro-info">
-        <span class="macro-name">${esc(macro.name)}</span>
+        <span class="macro-name" title="${esc(macro.name)}">${esc(macro.name)}</span>
         <span class="macro-meta">${esc(t(type.shortKey))} • ${esc(stepLabel)}</span>
       </span>
       <span class="macro-actions">
@@ -2271,6 +2332,150 @@
     }
   }
 
+  function bindDeviceResizer() {
+    if (activeResizerCleanup) {
+      activeResizerCleanup();
+      activeResizerCleanup = null;
+    }
+    const handle = document.querySelector(".device-resizer");
+    if (!handle || !PanelResize) return;
+
+    let drag = null;
+    let frame = null;
+    let pendingWidth = null;
+
+    const applyPending = () => {
+      frame = null;
+      if (pendingWidth === null) return;
+      const width = pendingWidth;
+      pendingWidth = null;
+      leftPanelPreferred = PanelResize.clampToBounds(width);
+      applyLeftPanelWidth(width);
+    };
+
+    const cancelFrame = () => {
+      if (frame !== null) {
+        cancelAnimationFrame(frame);
+        frame = null;
+      }
+    };
+
+    const endDrag = (save) => {
+      if (!drag) return;
+      const { pointerId, moved } = drag;
+      cancelFrame();
+      if (pendingWidth !== null) {
+        const width = pendingWidth;
+        pendingWidth = null;
+        leftPanelPreferred = PanelResize.clampToBounds(width);
+        applyLeftPanelWidth(width);
+      }
+      drag = null;
+      document.body.classList.remove("panel-resizing");
+      try {
+        if (handle.hasPointerCapture(pointerId)) handle.releasePointerCapture(pointerId);
+      } catch {
+        /* captura já liberada */
+      }
+      if (save && moved) PanelResize.saveWidth(leftPanelPreferred);
+    };
+
+    const onPointerDown = (event) => {
+      if (event.button !== 0 || drag) return;
+      drag = {
+        pointerId: event.pointerId,
+        startX: event.clientX,
+        startWidth: leftPanelWidth,
+        moved: false,
+      };
+      document.body.classList.add("panel-resizing");
+      try {
+        handle.setPointerCapture(event.pointerId);
+      } catch {
+        /* captura opcional */
+      }
+    };
+
+    const onPointerMove = (event) => {
+      if (!drag || event.pointerId !== drag.pointerId) return;
+      const dx = event.clientX - drag.startX;
+      if (dx === 0) return;
+      event.preventDefault();
+      drag.moved = true;
+      const next = PanelResize.clampWidth(drag.startWidth + dx, window.innerWidth);
+      pendingWidth = next;
+      if (frame === null) {
+        frame = requestAnimationFrame(applyPending);
+      }
+    };
+
+    const onPointerUp = (event) => {
+      if (!drag || event.pointerId !== drag.pointerId) return;
+      endDrag(true);
+    };
+
+    const onPointerCancel = (event) => {
+      if (!drag || event.pointerId !== drag.pointerId) return;
+      endDrag(false);
+    };
+
+    const onLostCapture = (event) => {
+      if (!drag || event.pointerId !== drag.pointerId) return;
+      endDrag(false);
+    };
+
+    const onBlur = () => endDrag(false);
+
+    const onDoubleClick = (event) => {
+      event.preventDefault();
+      resetLeftPanelWidth();
+    };
+
+    const onKeyDown = (event) => {
+      if (drag) return;
+      if (event.key === "Enter") {
+        event.preventDefault();
+        resetLeftPanelWidth();
+        return;
+      }
+      const next = PanelResize.stepWidth(
+        leftPanelWidth,
+        event.key,
+        event.shiftKey,
+        window.innerWidth,
+      );
+      if (next === null) return;
+      event.preventDefault();
+      if (next === leftPanelWidth) return;
+      setLeftPanelPreference(next, false);
+      scheduleLeftPanelSave();
+    };
+
+    handle.addEventListener("pointerdown", onPointerDown);
+    handle.addEventListener("pointermove", onPointerMove);
+    handle.addEventListener("pointerup", onPointerUp);
+    handle.addEventListener("pointercancel", onPointerCancel);
+    handle.addEventListener("lostpointercapture", onLostCapture);
+    handle.addEventListener("dblclick", onDoubleClick);
+    handle.addEventListener("keydown", onKeyDown);
+    window.addEventListener("blur", onBlur);
+
+    activeResizerCleanup = () => {
+      cancelFrame();
+      pendingWidth = null;
+      drag = null;
+      document.body.classList.remove("panel-resizing");
+      handle.removeEventListener("pointerdown", onPointerDown);
+      handle.removeEventListener("pointermove", onPointerMove);
+      handle.removeEventListener("pointerup", onPointerUp);
+      handle.removeEventListener("pointercancel", onPointerCancel);
+      handle.removeEventListener("lostpointercapture", onLostCapture);
+      handle.removeEventListener("dblclick", onDoubleClick);
+      handle.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("blur", onBlur);
+    };
+  }
+
   function renderDevice() {
     const device = S.device;
     const profileName = activeProfile()?.name || "Default";
@@ -2311,6 +2516,8 @@
             ${noticeDismissButtonMarkup("dragHint")}
           </div>` : ""}
         </aside>
+
+        <div class="device-resizer" role="separator" aria-orientation="vertical" tabindex="0" aria-label="${esc(t("panel.resizeAria"))}" title="${esc(t("panel.resizeTooltip"))}" aria-valuemin="${PanelResize ? PanelResize.MIN_WIDTH : 300}" aria-valuemax="${PanelResize ? PanelResize.maxWidth(window.innerWidth) : 560}" aria-valuenow="${leftPanelWidth}"></div>
 
         <section class="device-canvas">
           <div class="canvas-head">
@@ -2378,6 +2585,7 @@
 
     renderMacroList();
     bindDeviceKeys();
+    bindDeviceResizer();
     bindNoticeDismiss();
   }
 
@@ -3653,6 +3861,10 @@
         menu.hidden = true;
       });
     }
+  });
+
+  window.addEventListener("resize", () => {
+    syncLeftPanelWidth();
   });
 
   window.addEventListener("hashchange", () => {

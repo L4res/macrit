@@ -1242,8 +1242,9 @@ button:disabled {
 .device-layout {
   flex: 1 1 auto;
   min-height: 0;
+  position: relative;
   display: grid;
-  grid-template-columns: 360px minmax(0, 1fr);
+  grid-template-columns: var(--left-panel-width, 360px) minmax(0, 1fr);
 }
 
 .device-sidebar {
@@ -1254,7 +1255,52 @@ button:disabled {
   background: var(--surface-low);
   border-right: 1px solid var(--outline-variant);
   min-height: 0;
+  min-width: 0;
   overflow-y: auto;
+  overflow-x: hidden;
+}
+
+.device-resizer {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: var(--left-panel-width, 360px);
+  width: 10px;
+  z-index: 20;
+  cursor: col-resize;
+  touch-action: none;
+  outline: none;
+}
+
+.device-resizer::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: -1px;
+  width: 2px;
+  background: transparent;
+  transition: background 80ms ease-out;
+}
+
+.device-resizer:hover::before,
+.device-resizer:focus-visible::before,
+body.panel-resizing .device-resizer::before {
+  background: var(--primary);
+}
+
+.device-resizer:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: -2px;
+}
+
+body.panel-resizing {
+  user-select: none;
+  cursor: col-resize;
+}
+
+body.panel-resizing * {
+  cursor: col-resize !important;
 }
 
 .sidebar-heading {
@@ -1589,11 +1635,15 @@ body.step-dragging {
   font-size: 9.5px;
   color: var(--on-surface-variant);
   margin-top: 1px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .macro-actions {
   display: flex;
   gap: 2px;
+  flex: 0 0 auto;
   opacity: 0;
   transition: opacity 80ms ease-out;
 }
@@ -1682,6 +1732,12 @@ body.step-dragging {
   gap: 8px;
 }
 
+.sidebar-note-head > span:not(.material-symbols-outlined) {
+  min-width: 0;
+  overflow-wrap: break-word;
+  word-break: break-word;
+}
+
 .sidebar-note-head .material-symbols-outlined {
   font-size: 16px;
   flex: 0 0 auto;
@@ -1704,6 +1760,7 @@ body.step-dragging {
 .device-canvas {
   position: relative;
   min-height: 0;
+  min-width: 0;
   overflow-y: auto;
   overflow-x: hidden;
   padding: 28px 32px;
@@ -3154,9 +3211,6 @@ body.step-dragging {
 }
 
 @media (max-width: 1100px) {
-  .device-layout {
-    grid-template-columns: 330px minmax(0, 1fr);
-  }
   .callout-line {
     width: 48px;
   }
@@ -3184,6 +3238,9 @@ body.step-dragging {
     border-right: 0;
     border-bottom: 1px solid var(--outline-variant);
     max-height: none;
+  }
+  .device-resizer {
+    display: none;
   }
   .device-canvas {
     min-height: 620px;
