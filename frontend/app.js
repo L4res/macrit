@@ -2836,10 +2836,15 @@
     if (!deviceView) return;
     const device = deviceView.device;
     const profileName = activeProfile()?.name || "Default";
+    const profileChip = t("device.profileChip", { name: profileName });
     const subtitle = deviceView.root.querySelector(".topbar .brand-subtitle");
     setTextIfChanged(subtitle, `Macrit • ${deviceName(device)}`);
-    const chip = deviceView.root.querySelector(".topbar .user-chip span");
-    setTextIfChanged(chip, t("device.profileChip", { name: profileName }));
+    const chip = deviceView.root.querySelector(".topbar .user-chip");
+    const chipLabel = chip?.querySelector(".user-chip-label");
+    if (chipLabel) {
+      setTextIfChanged(chipLabel, profileChip);
+      setAttrIfChanged(chip, "title", profileChip);
+    }
     updateTabButtons(device);
     const hint = deviceView.root.querySelector(".device-sidebar [data-sidebar-hint]");
     if (hint) {
@@ -3018,6 +3023,7 @@
     }
     teardownDeviceView();
     const profileName = activeProfile()?.name || "Default";
+    const profileChip = t("device.profileChip", { name: profileName });
     const { size, layout } = keyboardSettings();
 
     app.innerHTML = `<div class="screen">
@@ -3029,7 +3035,7 @@
             <button type="button" class="btn btn-sm ${device === "keyboard" ? "btn-secondary" : "btn-ghost"}" data-device-tab="keyboard" style="border-color:${device === "keyboard" ? "var(--outline)" : "transparent"}">${icon("keyboard")} ${esc(t("device.tabKeyboard"))}</button>
             <button type="button" class="btn btn-sm ${device === "mouse" ? "btn-secondary" : "btn-ghost"}" data-device-tab="mouse" style="border-color:${device === "mouse" ? "var(--outline)" : "transparent"}">${icon("mouse")} ${esc(t("device.tabMouse"))}</button>
           </div>
-          <div class="user-chip">${icon("person")}<span>${esc(t("device.profileChip", { name: profileName }))}</span></div>
+          <div class="user-chip" title="${esc(profileChip)}">${icon("person")}<span class="user-chip-label">${esc(profileChip)}</span></div>
           <button type="button" class="btn" data-nav="#/home">${icon("arrow_back")} ${esc(t("device.backHome"))}</button>
         </div>
       </header>
@@ -3610,6 +3616,7 @@
     teardownDeviceView();
     const editor = S.editor;
     const profileName = activeProfile()?.name || "Default";
+    const profileChip = t("device.profileChip", { name: profileName });
     const typeInfo = MACRO_TYPES[editor.type];
 
     app.innerHTML = `<div class="screen">
@@ -3617,7 +3624,7 @@
         ${brand(t("editor.brand"))}
         <div class="topbar-actions">
           ${settingsButtonMarkup()}
-          <div class="user-chip">${icon("person")}<span>${esc(t("device.profileChip", { name: profileName }))}</span></div>
+          <div class="user-chip" title="${esc(profileChip)}">${icon("person")}<span class="user-chip-label">${esc(profileChip)}</span></div>
           <button type="button" class="btn" id="editor-back">${icon("arrow_back")} ${esc(t("editor.back"))}</button>
         </div>
       </header>
