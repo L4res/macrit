@@ -484,7 +484,7 @@ test(
       );
       await waitFor(
         cdp,
-        `window.__MACRIT_TEST__.state.profiles.find((p) => p.id === "alex").name === "Alex Pro" && !document.querySelector("#rename-profile-name") && document.querySelector(".screen") !== window.__preRenameScreen`,
+        `window.__MACRIT_TEST__.state.profiles.find((p) => p.id === "alex").name === "Alex Pro" && !document.querySelector("#rename-profile-name") && document.querySelector(".screen") === window.__preRenameScreen && document.querySelector("#profile-menu")?.textContent.includes("Alex Pro")`,
         "rename to Alex Pro",
       );
       await evaluate(cdp, `document.getElementById("profile-menu-btn").click()`);

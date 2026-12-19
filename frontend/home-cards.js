@@ -1,0 +1,295 @@
+// Lógica pura dos cards da tela inicial ("Qual dispositivo você quer
+// configurar?"). Fica em um módulo UMD carregado antes de app.js no navegador
+// e exigido pelos testes Node em scripts/home-cards.test.js.
+(function (root, factory) {
+  const keyboardLayout =
+    typeof module === "object" && module.exports
+      ? require("./keyboard-layout.js")
+      : root.MacritKeyboardLayout;
+  const api = factory(keyboardLayout);
+  if (typeof module === "object" && module.exports) {
+    module.exports = api;
+  }
+  if (root) {
+    root.MacritHomeCards = api;
+  }
+})(typeof globalThis !== "undefined" ? globalThis : this, function (KeyboardLayout) {
+  // Teclas neutras da pré-visualização quando ainda não há vínculo (ou quando
+  // há só um vínculo e ele precisa de companhia). A ordem é a de exibição.
+  const SAMPLE_KEYS = Object.freeze(["Escape", "F1", "KeyQ", "KeyW", "KeyE", "KeyR"]);
+  // Botões do mouse que podem receber macros; M1 é protegido e nunca recebe
+  // preenchimento de destaque.
+  const MOUSE_BUTTONS = Object.freeze(["M2", "M3", "M4", "M5"]);
+  const KEYBOARD_PREVIEW_LIMIT = 6;
+  const NAME_MAX = 32;
+
+  function macroMapOf(macros) {
+    const map = new Map();
+    (macros || []).forEach((macro) => {
+      if (macro && macro.id) map.set(macro.id, macro);
+    });
+    return map;
+  }
+
+  // Vínculos ativos do perfil ativo para um dispositivo: mesma regra do
+  // contador da tela do dispositivo (não desativado e com macro definida).
+  function deviceBindings({ bindings, macros, profileId, device }) {
+    const macroById = macroMapOf(macros);
+    const seen = new Set();
+    const list = [];
+    (bindings || []).forEach((binding) => {
+      if (!binding) return;
+      if (binding.profileId !== profileId) return;
+      if (binding.device !== device) return;
+      if (binding.disabled || !binding.macroId) return;
+      if (seen.has(binding.buttonId)) return;
+      seen.add(binding.buttonId);
+      const macro = macroById.get(binding.macroId);
+      list.push({
+        buttonId: binding.buttonId,
+        macroId: binding.macroId,
+        macroName: macro && typeof macro.name === "string" ? macro.name : "",
+      });
+    });
+    return list;
+  }
+
+  // Ordem de leitura do mapa do teclado para o layout do perfil: bloco
+  // principal fileira por fileira (esquerda para a direita), depois o bloco de
+  // navegação e o teclado numérico, ambos por linha e coluna.
+  function keyboardReadingOrder(layout) {
+    const order = [];
+    const seen = new Set();
+    const push = (id) => {
+      if (!id || seen.has(id)) return;
+      seen.add(id);
+      order.push(id);
+    };
+    const rows = KeyboardLayout ? KeyboardLayout.keyRowsForLayout(layout) : [];
+    rows.forEach((row) => row.forEach((entry) => push(entry[0])));
+    const byRowColumn = (a, b) => a[2] - b[2] || a[1] - b[1];
+    if (KeyboardLayout) {
+      [...KeyboardLayout.NAV_KEYS].sort(byRowColumn).forEach((entry) => push(entry[0]));
+      [...KeyboardLayout.NUMPAD_KEYS].sort(byRowColumn).forEach((entry) => push(entry[0]));
+    }
+    return order;
+  }
+
+  function keyLabelFor(id, layout, translate) {
+    if (!KeyboardLayout) return id;
+    return KeyboardLayout.keyLabel(id, layout, translate);
+  }
+
+  function truncateName(value, max = NAME_MAX) {
+    const text = String(value ?? "");
+    const limit = Math.max(1, max);
+    if (text.length <= limit) return text;
+    if (limit === 1) return "…";
+    return `${text.slice(0, limit - 1)}…`;
+  }
+
+  function badgeKey(count) {
+    if (count <= 0) return "home.badge.none";
+    if (count === 1) return "home.badge.one";
+    return "home.badge.many";
+  }
+
+  function badgeTextFor(count, t) {
+    return t(badgeKey(count), { count });
+  }
+
+  function buildKeyboardPreview(entries, layout, t) {
+    const total = entries.length;
+    if (total === 0) {
+      return {
+        total: 0,
+        keys: SAMPLE_KEYS.map((id) => ({
+          id,
+          label: keyLabelFor(id, layout, t),
+          active: false,
+        })),
+        more: 0,
+        legend: { kind: "empty", text: t("home.keyboard.noKeys") },
+      };
+    }
+
+    const order = keyboardReadingOrder(layout);
+    const position = new Map(order.map((id, index) => [id, index]));
+    const sorted = entries
+      .slice()
+      .sort((a, b) => {
+        const ai = position.has(a.buttonId) ? position.get(a.buttonId) : Number.MAX_SAFE_INTEGER;
+        const bi = position.has(b.buttonId) ? position.get(b.buttonId) : Number.MAX_SAFE_INTEGER;
+        return ai - bi;
+      });
+
+    if (total === 1) {
+      const only = sorted[0];
+      const activeLabel = keyLabelFor(only.buttonId, layout, t);
+      const keys = [{ id: only.buttonId, label: activeLabel, active: true }];
+      SAMPLE_KEYS.forEach((sample) => {
+        if (keys.length >= KEYBOARD_PREVIEW_LIMIT) return;
+        if (sample === only.buttonId) return;
+        keys.push({ id: sample, label: keyLabelFor(sample, layout, t), active: false });
+      });
+      return {
+        total,
+        keys,
+        more: 0,
+        legend: {
+          kind: "single",
+          keyLabel: activeLabel,
+          macroName: truncateName(only.macroName),
+          macroFullName: only.macroName,
+        },
+      };
+    }
+
+    const shown = sorted.slice(0, KEYBOARD_PREVIEW_LIMIT).map((entry) => ({
+      id: entry.buttonId,
+      label: keyLabelFor(entry.buttonId, layout, t),
+      active: true,
+    }));
+    const more = Math.max(0, total - KEYBOARD_PREVIEW_LIMIT);
+    const legend = {
+      kind: "count",
+      count: total,
+      text: t(total === 1 ? "home.keyboard.keysWithMacro.one" : "home.keyboard.keysWithMacro.many", {
+        count: total,
+      }),
+    };
+    if (more > 0) {
+      legend.more = more;
+      legend.moreLabel = t(
+        more === 1 ? "home.keyboard.keysWithMacro.one" : "home.keyboard.keysWithMacro.many",
+        { count: more },
+      );
+    }
+    return { total, keys: shown, more, legend };
+  }
+
+  function buildMousePreview(entries, t) {
+    const byButton = new Map(entries.map((entry) => [entry.buttonId, entry]));
+    const ordered = MOUSE_BUTTONS.filter((id) => byButton.has(id)).map((id) => byButton.get(id));
+    const highlighted = {};
+    MOUSE_BUTTONS.forEach((id) => {
+      highlighted[id] = byButton.has(id);
+    });
+    const base = {
+      total: entries.length,
+      highlighted,
+      highlightedCount: ordered.length,
+    };
+    if (ordered.length === 0) {
+      return {
+        ...base,
+        buttons: MOUSE_BUTTONS.map((id) => ({ id, active: false })),
+        lines: [{ kind: "empty", text: t("home.mouse.noButtons") }],
+      };
+    }
+    if (ordered.length === 1) {
+      const only = ordered[0];
+      return {
+        ...base,
+        buttons: MOUSE_BUTTONS.map((id) => ({ id, active: highlighted[id] })),
+        lines: [
+          {
+            kind: "single",
+            button: only.buttonId,
+            macroName: truncateName(only.macroName),
+            macroFullName: only.macroName,
+          },
+        ],
+      };
+    }
+    return {
+      ...base,
+      buttons: MOUSE_BUTTONS.map((id) => ({ id, active: highlighted[id] })),
+      lines: [
+        { kind: "multiButtons", buttons: ordered.map((entry) => entry.buttonId) },
+        {
+          kind: "count",
+          count: ordered.length,
+          text: t("home.mouse.buttonsOf", { count: ordered.length }),
+        },
+      ],
+    };
+  }
+
+  // Modelo completo dos dois cards a partir do estado do perfil ativo.
+  function buildCardModels({ bindings, macros, profileId, keyboardLayout, t }) {
+    const keyboardBindings = deviceBindings({
+      bindings,
+      macros,
+      profileId,
+      device: "keyboard",
+    });
+    const mouseBindings = deviceBindings({
+      bindings,
+      macros,
+      profileId,
+      device: "mouse",
+    });
+    const keyboardBadge = badgeTextFor(keyboardBindings.length, t);
+    const mouseBadge = badgeTextFor(mouseBindings.length, t);
+    return {
+      keyboard: {
+        device: "keyboard",
+        count: keyboardBindings.length,
+        badgeText: keyboardBadge,
+        ariaLabel: `${t("device.keyboard")}: ${keyboardBadge}. ${t("device.configureKeyboard")}`,
+        preview: {
+          type: "keyboard",
+          ...buildKeyboardPreview(keyboardBindings, keyboardLayout, t),
+        },
+      },
+      mouse: {
+        device: "mouse",
+        count: mouseBindings.length,
+        badgeText: mouseBadge,
+        ariaLabel: `${t("device.mouse")}: ${mouseBadge}. ${t("device.configureMouse")}`,
+        preview: {
+          type: "mouse",
+          ...buildMousePreview(mouseBindings, t),
+        },
+      },
+    };
+  }
+
+  function modelSignature(model) {
+    return JSON.stringify({
+      count: model.count,
+      badgeText: model.badgeText,
+      ariaLabel: model.ariaLabel,
+      preview: model.preview,
+    });
+  }
+
+  // O aviso de dica só aparece com o perfil Default como único perfil do app
+  // e enquanto não tiver sido fechado na versão atual.
+  function shouldShowProfilesTip({ profiles, appVersion, dismissed }) {
+    if (!appVersion) return false;
+    if (dismissed) return false;
+    if (!Array.isArray(profiles) || profiles.length !== 1) return false;
+    const only = profiles[0];
+    if (!only) return false;
+    return only.isDefault === true || only.id === "default";
+  }
+
+  return {
+    SAMPLE_KEYS,
+    MOUSE_BUTTONS,
+    KEYBOARD_PREVIEW_LIMIT,
+    NAME_MAX,
+    deviceBindings,
+    keyboardReadingOrder,
+    truncateName,
+    badgeKey,
+    badgeTextFor,
+    buildKeyboardPreview,
+    buildMousePreview,
+    buildCardModels,
+    modelSignature,
+    shouldShowProfilesTip,
+  };
+});

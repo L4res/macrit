@@ -1,0 +1,879 @@
+/*
+ * DOM tests for the home screen: incremental card updates when switching /
+ * creating / deleting profiles, dismissible tip without layout hole, vertical
+ * centering, hover/focus stability and the narrow layout. Runs the real
+ * frontend in headless Chromium/Edge through the DevTools protocol with the
+ * Tauri API mocked, and skips when no browser is available.
+ */
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const http = require("node:http");
+const net = require("node:net");
+const os = require("node:os");
+const path = require("node:path");
+const { spawn } = require("node:child_process");
+
+const FRONTEND = path.join(__dirname, "..", "frontend");
+const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const MIME = {
+  ".html": "text/html; charset=utf-8",
+  ".js": "text/javascript; charset=utf-8",
+  ".css": "text/css; charset=utf-8",
+  ".png": "image/png",
+  ".woff2": "font/woff2",
+};
+
+function findBrowser() {
+  if (process.env.MACRIT_BROWSER && fs.existsSync(process.env.MACRIT_BROWSER)) {
+    return process.env.MACRIT_BROWSER;
+  }
+  const candidates = [];
+  if (process.platform === "win32") {
+    const roots = [
+      process.env["ProgramFiles"],
+      process.env["ProgramFiles(x86)"],
+      process.env.LOCALAPPDATA,
+    ].filter(Boolean);
+    for (const root of roots) {
+      candidates.push(
+        path.join(root, "Microsoft", "Edge", "Application", "msedge.exe"),
+        path.join(root, "Google", "Chrome", "Application", "chrome.exe"),
+        path.join(root, "Chromium", "Application", "chrome.exe"),
+      );
+    }
+    for (const root of roots) {
+      const edgeCore = path.join(root, "Microsoft", "EdgeCore");
+      if (!fs.existsSync(edgeCore)) continue;
+      for (const entry of fs.readdirSync(edgeCore)) {
+        candidates.push(path.join(edgeCore, entry, "msedge.exe"));
+      }
+    }
+  } else if (process.platform === "darwin") {
+    candidates.push(
+      "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+      "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
+      "/Applications/Chromium.app/Contents/MacOS/Chromium",
+    );
+  } else {
+    candidates.push(
+      "/usr/bin/google-chrome",
+      "/usr/bin/chromium",
+      "/usr/bin/chromium-browser",
+      "/usr/bin/microsoft-edge",
+      "/snap/bin/chromium",
+    );
+  }
+  return candidates.find((candidate) => candidate && fs.existsSync(candidate)) || null;
+}
+
+function sceneFor(scenario) {
+  if (scenario === "single") {
+    return {
+      profiles: [
+        { id: "default", name: "Default", isDefault: true, keyboardSize: "100", keyboardLayout: "abnt2" },
+      ],
+      activeProfileId: "default",
+      macros: [
+        { id: "m1", profileId: "default", name: "Abrir jogo", macroType: "once", actions: [] },
+      ],
+      bindings: [
+        { profileId: "default", device: "keyboard", buttonId: "KeyQ", macroId: "m1", disabled: false },
+      ],
+    };
+  }
+  return {
+    profiles: [
+      { id: "default", name: "Default", isDefault: true, keyboardSize: "100", keyboardLayout: "abnt2" },
+      { id: "jogos", name: "Jogos", isDefault: false, keyboardSize: "100", keyboardLayout: "abnt2" },
+    ],
+    activeProfileId: "default",
+    macros: [
+      { id: "m1", profileId: "default", name: "Abrir jogo", macroType: "once", actions: [] },
+      { id: "j1", profileId: "jogos", name: "Abrir jogo", macroType: "once", actions: [] },
+      { id: "j2", profileId: "jogos", name: "auto-run", macroType: "once", actions: [] },
+    ],
+    bindings: [
+      { profileId: "default", device: "keyboard", buttonId: "KeyQ", macroId: "m1", disabled: false },
+      { profileId: "jogos", device: "keyboard", buttonId: "KeyQ", macroId: "j1", disabled: false },
+      { profileId: "jogos", device: "mouse", buttonId: "M5", macroId: "j2", disabled: false },
+    ],
+  };
+}
+
+function testPageHtml(scenario) {
+  const source = fs.readFileSync(path.join(FRONTEND, "index.html"), "utf8");
+  const scene = sceneFor(scenario);
+  const mock = `<script>
+(() => {
+  const state = ${JSON.stringify(scene)};
+  const listeners = {};
+  const clone = (value) => JSON.parse(JSON.stringify(value));
+  const snapshot = () => ({
+    profiles: clone(state.profiles),
+    activeProfileId: state.activeProfileId,
+    macros: clone(state.macros.filter((macro) => macro.profileId === state.activeProfileId)),
+    bindings: clone(state.bindings.filter((binding) => binding.profileId === state.activeProfileId)),
+    enginePaused: false,
+    recording: false,
+    closeToTray: false,
+    startWithWindows: false,
+    warnings: [],
+  });
+  const activeBinding = (device, buttonId) =>
+    state.bindings.find(
+      (binding) =>
+        binding.profileId === state.activeProfileId &&
+        binding.device === device &&
+        binding.buttonId === buttonId,
+    );
+  async function invoke(command, args = {}) {
+    if (command === "get_state") return snapshot();
+    if (command === "get_app_version") return "1.0.8";
+    if (command === "check_for_update") return null;
+    if (command === "set_ui_language") return null;
+    if (command === "set_settings") return { closeToTray: false, startWithWindows: false };
+    if (command === "select_profile") {
+      if (!state.profiles.some((profile) => profile.id === args.profileId)) {
+        throw new Error("unknown profile");
+      }
+      state.activeProfileId = args.profileId;
+      return null;
+    }
+    if (command === "create_profile") {
+      const id = "p" + (state.profiles.length + 1);
+      state.profiles.push({
+        id,
+        name: args.name,
+        isDefault: false,
+        keyboardSize: args.keyboardSize || "100",
+        keyboardLayout: args.keyboardLayout || "abnt2",
+      });
+      state.activeProfileId = id;
+      return null;
+    }
+    if (command === "delete_profile") {
+      state.profiles = state.profiles.filter((profile) => profile.id !== args.profileId);
+      state.macros = state.macros.filter((macro) => macro.profileId !== args.profileId);
+      state.bindings = state.bindings.filter((binding) => binding.profileId !== args.profileId);
+      if (state.activeProfileId === args.profileId) state.activeProfileId = "default";
+      return null;
+    }
+    if (command === "rename_profile") {
+      const profile = state.profiles.find((item) => item.id === args.profileId);
+      if (profile) profile.name = args.name;
+      return null;
+    }
+    if (command === "set_binding") {
+      const existing = activeBinding(args.device, args.buttonId);
+      if (existing) {
+        existing.macroId = args.macroId;
+        existing.disabled = false;
+      } else {
+        state.bindings.push({
+          profileId: state.activeProfileId,
+          device: args.device,
+          buttonId: args.buttonId,
+          macroId: args.macroId,
+          disabled: false,
+        });
+      }
+      return null;
+    }
+    if (command === "reset_binding") {
+      state.bindings = state.bindings.filter(
+        (binding) =>
+          !(
+            binding.profileId === state.activeProfileId &&
+            binding.device === args.device &&
+            binding.buttonId === args.buttonId
+          ),
+      );
+      return null;
+    }
+    if (command === "disable_binding") {
+      const existing = activeBinding(args.device, args.buttonId);
+      if (existing) existing.disabled = true;
+      return null;
+    }
+    throw new Error("unhandled test command: " + command);
+  }
+  window.__MACRIT_TEST__ = { state, snapshot };
+  window.__TAURI__ = {
+    core: { invoke },
+    event: {
+      listen(name, listener) {
+        (listeners[name] ||= []).push(listener);
+        return Promise.resolve(() => {});
+      },
+    },
+    opener: { openUrl: () => Promise.resolve() },
+  };
+})();
+</script>
+`;
+  return source.replace(
+    '<script src="app.js"></script>',
+    `${mock}    <script src="app.js"></script>`,
+  );
+}
+
+function startServer() {
+  return new Promise((resolve, reject) => {
+    const server = http.createServer((request, response) => {
+      const [rawPath, query = ""] = request.url.split("?");
+      const requestPath = decodeURIComponent(rawPath);
+      if (requestPath === "/__test.html") {
+        const scenario = new URLSearchParams(query).get("scenario") || "single";
+        response.writeHead(200, { "Content-Type": MIME[".html"] });
+        response.end(testPageHtml(scenario));
+        return;
+      }
+      const filePath = path.resolve(FRONTEND, `.${requestPath}`);
+      if (!filePath.startsWith(FRONTEND) || !fs.existsSync(filePath) || !fs.statSync(filePath).isFile()) {
+        response.writeHead(404);
+        response.end("not found");
+        return;
+      }
+      response.writeHead(200, {
+        "Content-Type": MIME[path.extname(filePath)] || "application/octet-stream",
+      });
+      fs.createReadStream(filePath).pipe(response);
+    });
+    server.on("error", reject);
+    server.listen(0, "127.0.0.1", () => resolve(server));
+  });
+}
+
+function freePort() {
+  return new Promise((resolve, reject) => {
+    const server = net.createServer();
+    server.on("error", reject);
+    server.listen(0, "127.0.0.1", () => {
+      const port = server.address().port;
+      server.close(() => resolve(port));
+    });
+  });
+}
+
+async function waitForPageTarget(port, timeoutMs = 12000) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    try {
+      const response = await fetch(`http://127.0.0.1:${port}/json/list`);
+      const targets = await response.json();
+      const page = targets.find((target) => target.type === "page" && target.webSocketDebuggerUrl);
+      if (page) return page;
+    } catch {
+      /* browser still starting */
+    }
+    await delay(100);
+  }
+  throw new Error("headless browser did not expose a page target");
+}
+
+function connectCdp(url) {
+  return new Promise((resolve, reject) => {
+    const socket = new WebSocket(url);
+    let sequence = 0;
+    const pending = new Map();
+    socket.addEventListener("open", () => {
+      resolve({
+        send(method, params = {}) {
+          return new Promise((res, rej) => {
+            const id = (sequence += 1);
+            pending.set(id, { res, rej });
+            socket.send(JSON.stringify({ id, method, params }));
+          });
+        },
+        close() {
+          try {
+            socket.close();
+          } catch {
+            /* already closed */
+          }
+        },
+      });
+    });
+    socket.addEventListener("message", (event) => {
+      const message = JSON.parse(event.data);
+      if (!message.id || !pending.has(message.id)) return;
+      const { res, rej } = pending.get(message.id);
+      pending.delete(message.id);
+      if (message.error) rej(new Error(`${message.error.message} (${message.error.code})`));
+      else res(message.result);
+    });
+    socket.addEventListener("error", () => reject(new Error("DevTools WebSocket error")));
+  });
+}
+
+async function evaluate(cdp, expression) {
+  const result = await cdp.send("Runtime.evaluate", {
+    expression,
+    awaitPromise: true,
+    returnByValue: true,
+  });
+  if (result.exceptionDetails) {
+    const details = result.exceptionDetails;
+    throw new Error(
+      details.exception?.description || details.text || "evaluation failed in test page",
+    );
+  }
+  return result.result.value;
+}
+
+const PAGE_HELPERS = `(() => {
+  const card = (device) => document.querySelector('[data-home-card="' + device + '"]');
+  const preview = (device) => document.querySelector('[data-home-preview="' + device + '"]');
+  const q = (selector) => document.querySelector(selector);
+  const refs = () => ({
+    screen: q("#home-screen"),
+    topbar: q(".topbar"),
+    main: q(".home-main"),
+    inner: q(".home-inner"),
+    content: q(".home-content"),
+    heading: q(".home-heading"),
+    grid: q(".device-grid"),
+    keyboardCard: card("keyboard"),
+    mouseCard: card("mouse"),
+    keyboardPreview: preview("keyboard"),
+    mousePreview: preview("mouse"),
+    keyboardBadge: q('[data-home-card="keyboard"] [data-home-badge]'),
+    mouseBadge: q('[data-home-card="mouse"] [data-home-badge]'),
+    menu: q("#profile-menu"),
+    footer: q(".home-footer"),
+    notice: q("#home-profiles-tip"),
+  });
+  window.__T = {
+    refs,
+    wait: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+    centerOffset() {
+      const top = q(".topbar").getBoundingClientRect().bottom;
+      const bottom = q(".home-footer").getBoundingClientRect().top;
+      const rect = q(".home-content").getBoundingClientRect();
+      return Math.abs((rect.top + rect.bottom) / 2 - (top + bottom) / 2);
+    },
+    rectOf(device) {
+      const rect = card(device).getBoundingClientRect();
+      return { x: rect.x, y: rect.y, width: rect.width, height: rect.height };
+    },
+    async measure(label, action, waitMs = 80) {
+      const htmlOf = (snapshot) => ({
+        keyboardPreview: snapshot.keyboardPreview ? snapshot.keyboardPreview.innerHTML : null,
+        mousePreview: snapshot.mousePreview ? snapshot.mousePreview.innerHTML : null,
+        keyboardCard: snapshot.keyboardCard ? snapshot.keyboardCard.outerHTML : null,
+        mouseCard: snapshot.mouseCard ? snapshot.mouseCard.outerHTML : null,
+      });
+      const before = refs();
+      const beforeHtml = htmlOf(before);
+      const records = [];
+      const observer = new MutationObserver((list) => {
+        for (const record of list) records.push(record);
+      });
+      observer.observe(document.getElementById("app"), {
+        childList: true,
+        subtree: true,
+        attributes: true,
+        characterData: true,
+      });
+      await action();
+      await this.wait(waitMs);
+      for (const record of observer.takeRecords()) records.push(record);
+      observer.disconnect();
+      const after = refs();
+      const same = {};
+      for (const [key, value] of Object.entries(before)) {
+        same[key] = Boolean(value) && value === after[key];
+      }
+      const afterHtml = htmlOf(after);
+      const changed = {
+        keyboardPreview: beforeHtml.keyboardPreview !== afterHtml.keyboardPreview,
+        mousePreview: beforeHtml.mousePreview !== afterHtml.mousePreview,
+        keyboardCard: beforeHtml.keyboardCard !== afterHtml.keyboardCard,
+        mouseCard: beforeHtml.mouseCard !== afterHtml.mouseCard,
+      };
+      const keysOf = (device) => {
+        const node = preview(device);
+        if (!node) return null;
+        return [...node.querySelectorAll(".home-key")]
+          .map((key) => (key.classList.contains("is-active") ? "*" : "") + key.textContent)
+          .join(",");
+      };
+      const keyLegendOf = (device) => {
+        const node = preview(device);
+        const legend = node ? node.querySelector(".home-preview-legend") : null;
+        return legend ? legend.textContent : null;
+      };
+      const mouseLinesOf = () => {
+        const node = preview("mouse");
+        if (!node) return null;
+        return [...node.querySelectorAll(".home-preview-legend, .home-preview-sub")]
+          .map((line) => line.textContent)
+          .join(" | ");
+      };
+      const afterText = {
+        keyboardBadge: after.keyboardBadge ? after.keyboardBadge.textContent : null,
+        mouseBadge: after.mouseBadge ? after.mouseBadge.textContent : null,
+        keyboardKeys: keysOf("keyboard"),
+        keyboardLegend: keyLegendOf("keyboard"),
+        mouseKeys: keysOf("mouse"),
+        mouseLegend: keyLegendOf("mouse"),
+        mouseLines: mouseLinesOf(),
+        keyboardAria: after.keyboardCard ? after.keyboardCard.getAttribute("aria-label") : null,
+        mouseAria: after.mouseCard ? after.mouseCard.getAttribute("aria-label") : null,
+        profileName: q("[data-home-profile-name]")?.textContent || null,
+        notice: Boolean(after.notice),
+      };
+      return { label, mutations: records.length, same, changed, afterText };
+    },
+    keysOf: (device) => {
+      const node = preview(device);
+      if (!node) return null;
+      return [...node.querySelectorAll(".home-key")]
+        .map((key) => (key.classList.contains("is-active") ? "*" : "") + key.textContent)
+        .join(",");
+    },
+    keyLegendOf: (device) => {
+      const node = preview(device);
+      const legend = node ? node.querySelector(".home-preview-legend") : null;
+      return legend ? legend.textContent : null;
+    },
+    mouseLinesOf: () => {
+      const node = preview("mouse");
+      if (!node) return null;
+      return [...node.querySelectorAll(".home-preview-legend, .home-preview-sub")]
+        .map((line) => line.textContent)
+        .join(" | ");
+    },
+  };
+})()`;
+
+async function waitForHome(cdp) {
+  const deadline = Date.now() + 15000;
+  while (Date.now() < deadline) {
+    try {
+      const ready = await evaluate(
+        cdp,
+        `document.readyState === "complete" && Boolean(document.querySelector("#home-screen")) && Boolean(document.querySelector('[data-home-card="keyboard"]'))`,
+      );
+      if (ready) return;
+    } catch {
+      /* navigation still in progress */
+    }
+    await delay(100);
+  }
+  throw new Error("app did not render the home screen");
+}
+
+async function openPage(cdp, port, scenario) {
+  await cdp.send("Page.navigate", {
+    url: `http://127.0.0.1:${port}/__test.html?scenario=${scenario}#/home`,
+  });
+  await waitForHome(cdp);
+  await evaluate(cdp, PAGE_HELPERS);
+}
+
+async function measure(cdp, label, actionCode, waitMs = 80) {
+  return evaluate(
+    cdp,
+    `window.__T.measure(${JSON.stringify(label)}, async () => {\n${actionCode}\n}, ${waitMs})`,
+  );
+}
+
+test(
+  "home screen updates cards incrementally, hides the tip without leaving space and stays centered",
+  { timeout: 180000 },
+  async (t) => {
+    const browserPath = findBrowser();
+    if (!browserPath || typeof WebSocket !== "function") {
+      t.skip("no Chromium/Edge browser (or WebSocket support) available for DOM test");
+      return;
+    }
+
+    const server = await startServer();
+    const { port: serverPort } = server.address();
+    const browserPort = await freePort();
+    const userDir = fs.mkdtempSync(path.join(os.tmpdir(), "macrit-home-test-"));
+    const browser = spawn(
+      browserPath,
+      [
+        "--headless=new",
+        "--disable-gpu",
+        "--disable-extensions",
+        "--disable-background-networking",
+        "--no-first-run",
+        "--no-default-browser-check",
+        `--remote-debugging-port=${browserPort}`,
+        `--user-data-dir=${userDir}`,
+        "about:blank",
+      ],
+      { stdio: "ignore", windowsHide: true },
+    );
+    let cdp = null;
+    try {
+      const target = await waitForPageTarget(browserPort);
+      cdp = await connectCdp(target.webSocketDebuggerUrl);
+      await cdp.send("Page.enable");
+      await cdp.send("Runtime.enable");
+      await cdp.send("Emulation.setDeviceMetricsOverride", {
+        width: 1280,
+        height: 800,
+        deviceScaleFactor: 1,
+        mobile: false,
+      });
+
+      // ---- Scenario single: only Default, tip visible -------------------
+      await openPage(cdp, serverPort, "single");
+
+      const initial = await evaluate(
+        cdp,
+        `(() => {
+          const T = window.__T;
+          return {
+            title: document.querySelector(".home-heading h1").textContent,
+            subtitle: document.querySelector(".home-heading p").textContent,
+            profileButton: document.getElementById("profile-menu-btn").textContent.replace(/\\s+/g, " ").trim(),
+            notice: Boolean(T.refs().notice),
+            centerOffset: T.centerOffset(),
+            keyboardBadge: T.refs().keyboardBadge.textContent,
+            keyboardKeys: T.keysOf("keyboard"),
+            keyboardLegend: T.keyLegendOf("keyboard"),
+            mouseBadge: T.refs().mouseBadge.textContent,
+            mouseLines: T.mouseLinesOf(),
+            keyboardAria: T.refs().keyboardCard.getAttribute("aria-label"),
+            cardCount: document.querySelectorAll("[data-home-card]").length,
+            cardsHaveNestedInteractive: document.querySelectorAll("[data-home-card] button, [data-home-card] a").length,
+          };
+        })()`,
+      );
+      assert.equal(initial.title, "Qual dispositivo você quer configurar?");
+      assert.equal(
+        initial.subtitle,
+        "As macros ficam no perfil e valem para o teclado e para o mouse.",
+      );
+      assert.ok(initial.profileButton.includes("Default"));
+      assert.equal(initial.profileButton.includes("Selecionar perfil"), false);
+      assert.equal(initial.notice, true);
+      assert.ok(initial.centerOffset <= 2, `content should be vertically centered (${initial.centerOffset}px)`);
+      assert.equal(initial.keyboardBadge, "1 botão ativo");
+      assert.equal(initial.keyboardKeys, "*Q,Esc,F1,W,E,R");
+      assert.equal(initial.keyboardLegend, "Q · Abrir jogo");
+      assert.equal(initial.mouseBadge, "Nenhum botão ativo");
+      assert.equal(initial.mouseLines, "Nenhum botão com macro ainda");
+      assert.equal(initial.keyboardAria, "Teclado: 1 botão ativo. Configurar Teclado");
+      assert.equal(initial.cardCount, 2);
+      assert.equal(initial.cardsHaveNestedInteractive, 0, "cards must be a single interactive target");
+
+      // Criar perfil: some a dica na hora (sem recriar casca/cards) e o
+      // perfil novo fica ativo.
+      await evaluate(cdp, `document.getElementById("profile-menu-btn").click()`);
+      await evaluate(cdp, `document.querySelector("[data-open-profile]").click()`);
+      await delay(60);
+      const create = await measure(
+        cdp,
+        "create profile",
+        `
+          const input = document.querySelector("#new-profile-name");
+          input.value = "Jogos";
+          input.dispatchEvent(new Event("input", { bubbles: true }));
+          document.querySelector("#confirm-create-profile").click();
+          await __T.wait(120);
+        `,
+        120,
+      );
+      for (const key of ["screen", "topbar", "main", "inner", "content", "heading", "grid", "keyboardCard", "mouseCard", "footer"]) {
+        assert.equal(create.same[key], true, `create profile: ${key} was recreated`);
+      }
+      assert.equal(create.afterText.profileName, "Jogos");
+      assert.equal(create.afterText.keyboardBadge, "Nenhum botão ativo");
+      assert.equal(create.afterText.mouseBadge, "Nenhum botão ativo");
+      assert.equal(create.afterText.keyboardLegend, "Nenhuma tecla com macro ainda");
+      assert.equal(create.afterText.mouseLines, "Nenhum botão com macro ainda");
+
+      // Voltar ao Default (vinculo existente) e apagar Jogos: a dica volta
+      // porque só restou o Default e ela não foi dispensada.
+      await evaluate(cdp, `document.getElementById("profile-menu-btn").click()`);
+      const backDefault = await measure(
+        cdp,
+        "select Default",
+        `document.querySelector('[data-profile-id="default"]').click();`,
+        120,
+      );
+      for (const key of ["screen", "main", "inner", "content", "grid", "keyboardCard", "mouseCard", "footer"]) {
+        assert.equal(backDefault.same[key], true, `select Default: ${key} was recreated`);
+      }
+      assert.equal(backDefault.afterText.profileName, "Default");
+      assert.equal(backDefault.afterText.keyboardBadge, "1 botão ativo");
+
+      const createdProfileId = await evaluate(
+        cdp,
+        `window.__MACRIT_TEST__.state.profiles.find((profile) => profile.name === "Jogos").id`,
+      );
+      await evaluate(cdp, `document.getElementById("profile-menu-btn").click()`);
+      await evaluate(cdp, `document.querySelector('[data-delete-profile="${createdProfileId}"]').click()`);
+      await delay(60);
+      const remove = await measure(
+        cdp,
+        "delete Jogos",
+        `document.querySelector("#confirm-action").click();`,
+        200,
+      );
+      for (const key of ["screen", "main", "inner", "content", "grid", "keyboardCard", "mouseCard", "footer"]) {
+        assert.equal(remove.same[key], true, `delete Jogos: ${key} was recreated`);
+      }
+      assert.equal(remove.afterText.notice, true, "tip must return when only Default remains");
+      const backCenter = await evaluate(cdp, `window.__T.centerOffset()`);
+      assert.ok(backCenter <= 3, `content should center with the tip back (${backCenter}px)`);
+
+      // Fechar a dica não recria o contêiner, não recria os cards e mantém a
+      // tela centralizada, sem espaço reservado no lugar do aviso.
+      const dismiss = await measure(
+        cdp,
+        "dismiss tip",
+        `document.querySelector("#home-profiles-tip [data-dismiss-notice]").click();`,
+        220,
+      );
+      for (const key of ["screen", "topbar", "main", "inner", "content", "heading", "grid", "keyboardCard", "mouseCard", "keyboardPreview", "mousePreview", "footer"]) {
+        assert.equal(dismiss.same[key], true, `dismiss tip: ${key} was recreated`);
+      }
+      assert.equal(dismiss.afterText.notice, false);
+      assert.ok(dismiss.mutations <= 6, `dismiss tip should mutate locally (${dismiss.mutations})`);
+      const afterDismiss = await evaluate(cdp, `window.__T.centerOffset()`);
+      assert.ok(afterDismiss <= 2, `content should stay centered after closing the tip (${afterDismiss}px)`);
+      const hole = await evaluate(
+        cdp,
+        `(() => {
+          const footerTop = document.querySelector(".home-footer").getBoundingClientRect().top;
+          const contentBottom = document.querySelector(".home-content").getBoundingClientRect().bottom;
+          return footerTop - contentBottom;
+        })()`,
+      );
+      assert.ok(hole > 20, "no blank slot should remain where the tip was");
+
+      // ---- Scenario multi: keyboard unchanged, mouse differs ------------
+      await openPage(cdp, serverPort, "multi");
+      const multiBefore = await evaluate(
+        cdp,
+        `({ notice: Boolean(window.__T.refs().notice),
+            keyboardKeys: window.__T.keysOf("keyboard"),
+            keyboardLegend: window.__T.keyLegendOf("keyboard"),
+            mouseLines: window.__T.mouseLinesOf(),
+            mouseCardAria: window.__T.refs().mouseCard.getAttribute("aria-label") })`,
+      );
+      assert.equal(multiBefore.notice, false, "tip is hidden with more than one profile");
+      assert.equal(multiBefore.keyboardKeys, "*Q,Esc,F1,W,E,R");
+      assert.equal(multiBefore.keyboardLegend, "Q · Abrir jogo");
+      assert.equal(multiBefore.mouseLines, "Nenhum botão com macro ainda");
+
+      await evaluate(cdp, `document.getElementById("profile-menu-btn").click()`);
+      const switchToJogos = await measure(
+        cdp,
+        "switch to Jogos",
+        `document.querySelector('[data-profile-id="jogos"]').click();`,
+        140,
+      );
+      for (const key of ["screen", "topbar", "main", "inner", "content", "heading", "grid", "keyboardCard", "mouseCard", "keyboardPreview", "footer"]) {
+        assert.equal(switchToJogos.same[key], true, `switch to Jogos: ${key} was recreated`);
+      }
+      assert.equal(switchToJogos.same.mousePreview, true);
+      assert.equal(switchToJogos.changed.mousePreview, true, "affected mouse preview should update " + JSON.stringify(switchToJogos.afterText));
+      assert.equal(switchToJogos.changed.keyboardPreview, false, "unchanged keyboard preview should not be touched");
+      assert.equal(switchToJogos.changed.keyboardCard, false, "unchanged keyboard card should not be touched");
+      assert.equal(switchToJogos.afterText.mouseBadge, "1 botão ativo");
+      assert.equal(switchToJogos.afterText.mouseLines, "M5 · auto-run");
+      assert.equal(switchToJogos.afterText.keyboardBadge, "1 botão ativo");
+      assert.equal(switchToJogos.afterText.keyboardLegend, "Q · Abrir jogo");
+      assert.equal(switchToJogos.afterText.keyboardKeys, "*Q,Esc,F1,W,E,R");
+      assert.equal(switchToJogos.afterText.mouseAria, "Mouse: 1 botão ativo. Configurar Mouse");
+      assert.ok(switchToJogos.mutations <= 10, `profile switch should mutate only what changed (${switchToJogos.mutations})`);
+
+      await evaluate(cdp, `document.getElementById("profile-menu-btn").click()`);
+      const switchBack = await measure(
+        cdp,
+        "switch back to Default",
+        `document.querySelector('[data-profile-id="default"]').click();`,
+        140,
+      );
+      for (const key of ["screen", "main", "inner", "content", "grid", "keyboardCard", "mouseCard", "keyboardPreview", "footer"]) {
+        assert.equal(switchBack.same[key], true, `switch back: ${key} was recreated`);
+      }
+      assert.equal(switchBack.same.mousePreview, true);
+      assert.equal(switchBack.changed.mousePreview, true);
+      assert.equal(switchBack.changed.keyboardPreview, false);
+      assert.equal(switchBack.changed.keyboardCard, false);
+      assert.equal(switchBack.afterText.mouseBadge, "Nenhum botão ativo");
+      assert.equal(switchBack.afterText.mouseLines, "Nenhum botão com macro ainda");
+
+      // Hover e foco não mudam o tamanho do card. Hover aplica destaque.
+      const hoverBefore = await evaluate(
+        cdp,
+        `(() => {
+          const rect = window.__T.rectOf("keyboard");
+          const r = document.querySelector('[data-home-card="keyboard"]').getBoundingClientRect();
+          return { rect, x: r.x + r.width / 2, y: r.y + r.height / 2 };
+        })()`,
+      );
+      await cdp.send("Input.dispatchMouseEvent", {
+        type: "mouseMoved",
+        x: hoverBefore.x,
+        y: hoverBefore.y,
+      });
+      await delay(220);
+      const hoverAfter = await evaluate(
+        cdp,
+        `(() => {
+          const el = document.querySelector('[data-home-card="keyboard"]');
+          const style = getComputedStyle(el);
+          return {
+            rect: window.__T.rectOf("keyboard"),
+            hovered: el.matches(":hover"),
+            borderColor: style.borderColor,
+            backgroundColor: style.backgroundColor,
+            arrowTransform: getComputedStyle(el.querySelector(".device-card-foot .material-symbols-outlined")).transform,
+          };
+        })()`,
+      );
+      assert.equal(hoverAfter.hovered, true);
+      assert.deepEqual(hoverAfter.rect, hoverBefore.rect, "hover must not resize the card");
+      assert.notEqual(hoverAfter.borderColor, "");
+      assert.notEqual(hoverAfter.arrowTransform, "none");
+      await cdp.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: 1, y: 1 });
+      await delay(220);
+
+      const focusBefore = await evaluate(cdp, `window.__T.rectOf("mouse")`);
+      for (let step = 0; step < 8; step += 1) {
+        await cdp.send("Input.dispatchKeyEvent", {
+          type: "keyDown",
+          key: "Tab",
+          code: "Tab",
+          windowsVirtualKeyCode: 9,
+        });
+        await cdp.send("Input.dispatchKeyEvent", {
+          type: "keyUp",
+          key: "Tab",
+          code: "Tab",
+          windowsVirtualKeyCode: 9,
+        });
+        const activeCard = await evaluate(
+          cdp,
+          `document.activeElement && document.activeElement.getAttribute("data-home-card")`,
+        );
+        if (activeCard === "mouse") break;
+      }
+      const focusState = await evaluate(
+        cdp,
+        `(() => {
+          const el = document.querySelector('[data-home-card="mouse"]');
+          const style = getComputedStyle(el);
+          return {
+            activeCard: document.activeElement && document.activeElement.getAttribute("data-home-card"),
+            matchesFocusVisible: el.matches(":focus-visible"),
+            rect: window.__T.rectOf("mouse"),
+            outlineStyle: style.outlineStyle,
+            outlineWidth: style.outlineWidth,
+            outlineOffset: style.outlineOffset,
+          };
+        })()`,
+      );
+      assert.equal(focusState.activeCard, "mouse");
+      assert.equal(focusState.matchesFocusVisible, true);
+      assert.equal(focusState.outlineStyle, "solid");
+      assert.equal(focusState.outlineWidth, "2px");
+      assert.equal(focusState.outlineOffset, "3px");
+      assert.deepEqual(focusState.rect, focusBefore, "focus must not resize the card");
+
+      // Janela estreita: cards empilham e o título diminui para 32 px.
+      await cdp.send("Emulation.setDeviceMetricsOverride", {
+        width: 820,
+        height: 720,
+        deviceScaleFactor: 1,
+        mobile: false,
+      });
+      await delay(150);
+      const narrow = await evaluate(
+        cdp,
+        `(() => {
+          const grid = getComputedStyle(document.querySelector(".device-grid"));
+          const h1 = getComputedStyle(document.querySelector(".home-heading h1"));
+          const cards = [...document.querySelectorAll("[data-home-card]")].map((card) => card.getBoundingClientRect());
+          return {
+            columns: grid.gridTemplateColumns.split(" ").filter(Boolean).length,
+            h1Size: h1.fontSize,
+            stacked: cards.length === 2 && cards[1].top >= cards[0].bottom - 0.5,
+          };
+        })()`,
+      );
+      assert.equal(narrow.columns, 1);
+      assert.equal(narrow.h1Size, "32px");
+      assert.equal(narrow.stacked, true);
+
+      // No cenário multi, vincular uma macro no dispositivo e voltar
+      // atualiza o card do dispositivo correspondente.
+      await cdp.send("Emulation.setDeviceMetricsOverride", {
+        width: 1280,
+        height: 800,
+        deviceScaleFactor: 1,
+        mobile: false,
+      });
+      await evaluate(cdp, `document.querySelector('[data-home-card="keyboard"]').click()`);
+      await delay(300);
+      const onDevice = await evaluate(
+        cdp,
+        `(() => {
+          const ready = Boolean(document.querySelector(".keyboard-wrap [data-device-key]"));
+          return { ready, hash: location.hash };
+        })()`,
+      );
+      assert.equal(onDevice.ready, true);
+      assert.equal(onDevice.hash, "#/device/keyboard");
+      const bind = await evaluate(
+        cdp,
+        `(() => {
+          const key = document.querySelector('.keyboard-wrap [data-device-key="KeyE"]');
+          const event = new Event("drop", { bubbles: true, cancelable: true });
+          event.dataTransfer = { getData: () => "m1" };
+          key.dispatchEvent(event);
+          return true;
+        })()`,
+      );
+      assert.equal(bind, true);
+      await delay(200);
+      await evaluate(cdp, `document.querySelector('[data-nav="#/home"]').click()`);
+      await waitForHome(cdp);
+      const backHome = await evaluate(
+        cdp,
+        `(() => {
+          const refs = window.__T.refs();
+          return {
+            badge: refs.keyboardBadge.textContent,
+            keys: window.__T.keysOf("keyboard"),
+            legend: window.__T.keyLegendOf("keyboard"),
+            mouseBadge: refs.mouseBadge.textContent,
+            mouseLines: window.__T.mouseLinesOf(),
+            activeProfile: window.__MACRIT_TEST__.state.activeProfileId,
+          };
+        })()`,
+      );
+      assert.equal(backHome.activeProfile, "default");
+      assert.equal(backHome.badge, "2 botões ativos");
+      assert.equal(backHome.keys, "*Q,*E");
+      assert.equal(backHome.legend, "2 teclas com macro");
+      assert.equal(backHome.mouseBadge, "Nenhum botão ativo");
+      assert.equal(backHome.mouseLines, "Nenhum botão com macro ainda");
+    } finally {
+      if (cdp) cdp.close();
+      try {
+        browser.kill();
+      } catch {
+        /* already closed */
+      }
+      server.close();
+      await delay(200);
+      try {
+        fs.rmSync(userDir, { recursive: true, force: true });
+      } catch {
+        /* best effort */
+      }
+    }
+  },
+);

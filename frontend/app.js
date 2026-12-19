@@ -13,6 +13,7 @@
   const PanelResize = window.MacritPanelResize || null;
   const DeviceIncremental = window.MacritDeviceIncremental;
   const MouseLayout = window.MacritMouseLayout;
+  const HomeCards = window.MacritHomeCards;
   const DEFAULT_LANGUAGE = "pt-BR";
   const LANGUAGE_STORAGE_KEY = "macrit.language";
   const SUPPORTED_LANGUAGES = [
@@ -1049,7 +1050,7 @@
         closeDialog();
         await loadState();
         toast(t("profileDialog.created", { name }));
-        withScreenTransition(() => render());
+        refreshAfterStateChange();
       } catch {
         /* toast já exibido */
       }
@@ -1104,7 +1105,7 @@
           await api("delete_profile", { profileId: profile.id });
           await loadState();
           toast(t("profile.deletedToast"));
-          withScreenTransition(() => render());
+          refreshAfterStateChange();
         } catch {
           /* toast já exibido */
         }
@@ -1151,7 +1152,7 @@
         closeDialog();
         await loadState();
         toast(t("profile.renamedToast", { name }));
-        withScreenTransition(() => render());
+        refreshAfterStateChange();
       } catch {
         /* toast já exibido */
       }
@@ -1298,7 +1299,7 @@
         closeDialog();
         await loadState();
         toast(t("import.importedToast", { name }));
-        withScreenTransition(() => render());
+        refreshAfterStateChange();
       } catch {
         /* toast já exibido */
       }
@@ -1318,7 +1319,19 @@
   /* Home                                                               */
   /* ------------------------------------------------------------------ */
 
-  function profileMenuMarkup() {
+  function profilesMenuSignature() {
+    return JSON.stringify({
+      active: S.activeProfileId,
+      language: S.language,
+      profiles: S.profiles.map((profile) => [
+        profile.id,
+        profile.name,
+        Boolean(profile.isDefault),
+      ]),
+    });
+  }
+
+  function profileMenuItemsMarkup() {
     const items = S.profiles
       .map((profile) => {
         const active = profile.id === S.activeProfileId;
@@ -1344,8 +1357,7 @@
         </div>`;
       })
       .join("");
-    return `<div class="menu" id="profile-menu" hidden>
-      <div class="menu-label">${esc(t("device.profileMenu"))}</div>
+    return `<div class="menu-label">${esc(t("device.profileMenu"))}</div>
       <div class="profile-menu-list">${items}</div>
       <div class="menu-sep"></div>
       <button type="button" class="menu-item" style="color:var(--primary)" data-open-profile>
@@ -1353,103 +1365,281 @@
       </button>
       <button type="button" class="menu-item" style="color:var(--primary)" data-import-profile>
         ${icon("upload_file")}<span style="font-weight:600">${esc(t("device.importProfile"))}</span>
-      </button>
+      </button>`;
+  }
+
+  function bindProfileMenu(menu) {
+    menu.querySelectorAll("[data-open-profile]").forEach((el) =>
+      el.addEventListener("click", () => openProfileDialog()),
+    );
+    menu.querySelectorAll("[data-import-profile]").forEach((el) =>
+      el.addEventListener("click", () => {
+        menu.hidden = true;
+        openImportProfileDialog();
+      }),
+    );
+    menu.querySelectorAll("[data-profile-id]").forEach((el) =>
+      el.addEventListener("click", async () => {
+        const id = el.dataset.profileId;
+        if (id === S.activeProfileId) {
+          menu.hidden = true;
+          return;
+        }
+        try {
+          await api("select_profile", { profileId: id });
+          await loadState();
+          menu.hidden = true;
+          toast(t("device.profileSelected", { name: activeProfile()?.name || "Default" }));
+          refreshAfterStateChange();
+        } catch {
+          /* toast já exibido */
+        }
+      }),
+    );
+    menu.querySelectorAll("[data-rename-profile]").forEach((el) =>
+      el.addEventListener("click", (event) => {
+        event.stopPropagation();
+        const profile = S.profiles.find((p) => p.id === el.dataset.renameProfile);
+        if (!profile) return;
+        menu.hidden = true;
+        openRenameProfileDialog(profile);
+      }),
+    );
+    menu.querySelectorAll("[data-delete-profile]").forEach((el) =>
+      el.addEventListener("click", (event) => {
+        event.stopPropagation();
+        const profile = S.profiles.find((p) => p.id === el.dataset.deleteProfile);
+        if (!profile || profile.isDefault || profile.id === "default") return;
+        openDeleteProfileDialog(profile);
+      }),
+    );
+  }
+
+  const homeCardSignatures = new WeakMap();
+
+  function homeProfilesTipVisible() {
+    if (!HomeCards) return false;
+    return HomeCards.shouldShowProfilesTip({
+      profiles: S.profiles,
+      appVersion: S.appVersion,
+      dismissed: Notices.isNoticeDismissed("profilesTip", S.appVersion),
+    });
+  }
+
+  function homeNoteMarkup() {
+    return `<div class="home-note notice-dismissable" id="home-profiles-tip">
+      ${infoIcon()}
+      <span>${esc(t("device.homeNote"))}</span>
+      ${noticeDismissButtonMarkup("profilesTip")}
     </div>`;
+  }
+
+  function homeCardModels() {
+    return HomeCards.buildCardModels({
+      bindings: S.bindings,
+      macros: S.macros,
+      profileId: S.activeProfileId,
+      keyboardLayout: keyboardSettings().layout,
+      t,
+    });
+  }
+
+  function homeKeyboardPreviewMarkup(preview) {
+    const keys = preview.keys
+      .map((key) => {
+        const classes = `home-key${key.active ? " is-active" : ""}`;
+        const title = key.active ? ` title="${esc(key.label)}"` : "";
+        return `<span class="${classes}"${title}>${esc(key.label)}</span>`;
+      })
+      .join("");
+    const more =
+      preview.more > 0
+        ? `<span class="home-key home-key-more" title="${esc(preview.legend.moreLabel || "")}">+${preview.more}</span>`
+        : "";
+    let legend = "";
+    if (preview.legend.kind === "single") {
+      const full = `${preview.legend.keyLabel} · ${preview.legend.macroFullName}`;
+      legend = `<span class="home-preview-legend" title="${esc(full)}"><strong class="home-preview-accent">${esc(preview.legend.keyLabel)}</strong> · <span class="home-preview-name">${esc(preview.legend.macroName)}</span></span>`;
+    } else {
+      legend = `<span class="home-preview-legend">${esc(preview.legend.text)}</span>`;
+    }
+    return `<div class="home-keys">${keys}${more}</div>${legend}`;
+  }
+
+  function homeMousePreviewMarkup(preview) {
+    const highlighted = preview.highlighted || {};
+    const regionClass = (id) =>
+      `home-mouse-region${highlighted[id] ? " is-active" : ""}`;
+    const svg = `<svg class="home-mouse-svg" width="40" height="56" viewBox="0 0 60 84" aria-hidden="true" focusable="false">
+      <path class="${regionClass("M1")}" d="M28 4A20 20 0 0 0 8 24V38H28Z"/>
+      <path class="${regionClass("M2")}" d="M32 4A20 20 0 0 1 52 24V38H32Z"/>
+      <rect class="${regionClass("M3")}" x="29" y="12" width="6" height="12" rx="3"/>
+      <rect class="${regionClass("M5")}" x="6" y="42" width="6" height="11" rx="3"/>
+      <rect class="${regionClass("M4")}" x="6" y="56" width="6" height="11" rx="3"/>
+      <path class="home-mouse-body" d="M30 3C16 3 6 16 6 32v26c0 13 11 23 24 23s24-10 24-23V32C54 16 44 3 30 3Z"/>
+      <path class="home-mouse-lines" d="M30 4V38M8 38H52"/>
+    </svg>`;
+    const lines = preview.lines
+      .map((line) => {
+        if (line.kind === "single") {
+          const full = `${line.button} · ${line.macroFullName}`;
+          return `<span class="home-preview-legend" title="${esc(full)}"><strong class="home-preview-accent">${esc(line.button)}</strong> · <span class="home-preview-name">${esc(line.macroName)}</span></span>`;
+        }
+        if (line.kind === "multiButtons") {
+          const buttons = line.buttons
+            .map((button) => `<strong class="home-preview-accent">${esc(button)}</strong>`)
+            .join(" · ");
+          return `<span class="home-preview-legend">${buttons}</span>`;
+        }
+        if (line.kind === "count") {
+          return `<span class="home-preview-sub">${esc(line.text)}</span>`;
+        }
+        return `<span class="home-preview-legend">${esc(line.text)}</span>`;
+      })
+      .join("");
+    return `${svg}<div class="home-mouse-text">${lines}</div>`;
+  }
+
+  function homeCardMarkup(device, model) {
+    const isKeyboard = device === "keyboard";
+    const title = t(isKeyboard ? "device.keyboard" : "device.mouse");
+    const description = t(
+      isKeyboard ? "home.keyboardDescription" : "home.mouseDescription",
+    );
+    const action = t(
+      isKeyboard ? "device.configureKeyboard" : "device.configureMouse",
+    );
+    const preview = isKeyboard
+      ? homeKeyboardPreviewMarkup(model.preview)
+      : homeMousePreviewMarkup(model.preview);
+    return `<button type="button" class="device-card" data-nav="#/device/${device}" data-home-card="${device}" aria-label="${esc(model.ariaLabel)}">
+      <div class="device-card-head">
+        <span class="device-icon-box">${icon(isKeyboard ? "keyboard" : "mouse")}</span>
+        <h2>${esc(title)}</h2>
+        <span class="device-count-badge${model.count > 0 ? " is-active" : ""}" data-home-badge>${esc(model.badgeText)}</span>
+      </div>
+      <p class="device-card-desc">${esc(description)}</p>
+      <div class="home-preview" data-home-preview="${device}">${preview}</div>
+      <div class="device-card-foot">
+        <span>${esc(action)}</span>
+        ${icon("arrow_forward")}
+      </div>
+    </button>`;
+  }
+
+  function updateHomeNotice(screen) {
+    const content = screen.querySelector(".home-content");
+    if (!content) return;
+    const existing = document.getElementById("home-profiles-tip");
+    const show = homeProfilesTipVisible();
+    if (show && !existing) {
+      content.insertAdjacentHTML("beforeend", homeNoteMarkup());
+      bindNoticeDismiss();
+    } else if (!show && existing) {
+      existing.remove();
+    }
+  }
+
+  // Atualiza a tela inicial montada sem recriar a casca nem os cards que não
+  // mudaram. Usada por ações locais (trocar/criar/importar/apagar/renomear
+  // perfil) em vez de um render completo.
+  function updateHome() {
+    const screen = document.getElementById("home-screen");
+    if (!screen || !HomeCards) return false;
+    const name = activeProfile()?.name || "Default";
+    setTextIfChanged(screen.querySelector("[data-home-profile-name]"), name);
+    setAttrIfChanged(
+      screen.querySelector("#profile-menu-btn"),
+      "aria-label",
+      t("device.profileChip", { name }),
+    );
+    const menu = screen.querySelector("#profile-menu");
+    if (menu) {
+      const signature = profilesMenuSignature();
+      if (menu.dataset.profileSignature !== signature) {
+        menu.innerHTML = profileMenuItemsMarkup();
+        menu.dataset.profileSignature = signature;
+        bindProfileMenu(menu);
+      }
+    }
+    const models = homeCardModels();
+    screen.querySelectorAll("[data-home-card]").forEach((card) => {
+      const device = card.dataset.homeCard;
+      const model = models[device];
+      if (!model) return;
+      const signature = HomeCards.modelSignature(model);
+      if (homeCardSignatures.get(card) === signature) return;
+      homeCardSignatures.set(card, signature);
+      setAttrIfChanged(card, "aria-label", model.ariaLabel);
+      const badge = card.querySelector("[data-home-badge]");
+      if (badge) {
+        setTextIfChanged(badge, model.badgeText);
+        badge.classList.toggle("is-active", model.count > 0);
+      }
+      const preview = card.querySelector("[data-home-preview]");
+      if (preview) {
+        preview.innerHTML =
+          device === "keyboard"
+            ? homeKeyboardPreviewMarkup(model.preview)
+            : homeMousePreviewMarkup(model.preview);
+      }
+    });
+    updateHomeNotice(screen);
+    return true;
+  }
+
+  function isHomeRoute() {
+    const hash = location.hash || "#/home";
+    return !hash.startsWith("#/device/") && !hash.startsWith("#/editor");
+  }
+
+  function refreshAfterStateChange() {
+    if (isHomeRoute() && document.getElementById("home-screen")) {
+      updateHome();
+      return;
+    }
+    withScreenTransition(() => render());
   }
 
   function renderHome() {
     teardownDeviceView();
-    const profile = activeProfile();
-    const name = profile?.name || "Default";
-    const macroCount = S.macros.length;
-    const boundCount = S.bindings.filter((b) => !b.disabled && b.macroId).length;
-    const boundText =
-      boundCount === 0
-        ? t("device.bound.none")
-        : boundCount === 1
-          ? t("device.bound.one")
-          : t("device.bound.many", { count: boundCount });
+    const name = activeProfile()?.name || "Default";
+    const models = homeCardModels();
+    const notice = homeProfilesTipVisible() ? homeNoteMarkup() : "";
 
-    app.innerHTML = `<div class="screen">
+    app.innerHTML = `<div class="screen" id="home-screen">
       <header class="topbar">
         ${brand()}
         <div class="topbar-actions">
           ${settingsButtonMarkup()}
           <div class="menu-wrap">
-            <button type="button" class="btn" id="profile-menu-btn" aria-haspopup="menu" aria-expanded="false">
+            <button type="button" class="btn profile-btn" id="profile-menu-btn" aria-haspopup="menu" aria-expanded="false" aria-label="${esc(t("device.profileChip", { name }))}">
               ${icon("person")}
-              <span>${esc(t("device.selectProfile"))} <strong style="color:var(--on-surface)">${esc(name)}</strong></span>
+              <span class="profile-btn-name" data-home-profile-name>${esc(name)}</span>
               ${icon("expand_more")}
             </button>
-            ${profileMenuMarkup()}
+            <div class="menu" id="profile-menu" hidden>
+              ${profileMenuItemsMarkup()}
+            </div>
           </div>
         </div>
       </header>
 
       <main class="home-main">
         <div class="home-inner">
-          <section class="home-hero">
-            <div>
-              <h1>${esc(t("device.choose"))}</h1>
-              <p>${esc(t("device.heroLead"))}<br>${esc(t("device.profilePrefix"))} <strong style="color:var(--on-surface)">${esc(name)}</strong>, ${esc(boundText)}</p>
-            </div>
-            <div class="status-pill">
-              <span class="status-dot live"></span>
-              <span>${esc(t("status.profile"))}: ${esc(name.toUpperCase())} • ${macroCount} ${esc(t("status.macros"))}</span>
-            </div>
-          </section>
+          <div class="home-content">
+            <header class="home-heading">
+              <h1>${esc(t("home.title"))}</h1>
+              <p>${esc(t("home.subtitle"))}</p>
+            </header>
 
-          <section class="device-grid">
-            <button type="button" class="device-card" data-nav="#/device/keyboard">
-              <div class="device-card-top">
-                <div class="device-icon-box">${icon("keyboard")}</div>
-                <span class="tag">${esc(t("device.anyKeyboard"))}</span>
-              </div>
-              <div>
-                <h2>${esc(t("device.keyboard"))}</h2>
-                <p>${esc(t("device.keyboardDescription"))}</p>
-                <div class="keycap-preview" style="margin-top:16px">
-                  <span class="keycap">CTRL</span>
-                  <span class="keycap">SHIFT</span>
-                  <span class="keycap hot">F1</span>
-                  <span class="keycap">F2</span>
-                  <span class="keycap">DEL</span>
-                </div>
-              </div>
-              <div class="device-card-foot">
-                <span>${esc(t("device.configureKeyboard"))}</span>
-                ${icon("arrow_forward")}
-              </div>
-            </button>
+            <section class="device-grid">
+              ${homeCardMarkup("keyboard", models.keyboard)}
+              ${homeCardMarkup("mouse", models.mouse)}
+            </section>
 
-            <button type="button" class="device-card" data-nav="#/device/mouse">
-              <div class="device-card-top">
-                <div class="device-icon-box">${icon("mouse")}</div>
-                <span class="tag">${esc(t("device.anyMouse"))}</span>
-              </div>
-              <div>
-                <h2>${esc(t("device.mouse"))}</h2>
-                <p>${esc(t("device.mouseDescription"))}</p>
-                <div class="keycap-preview" style="margin-top:16px">
-                  <span class="keycap">M1</span>
-                  <span class="keycap">M2</span>
-                  <span class="keycap">M3</span>
-                  <span class="keycap hot">M4</span>
-                  <span class="keycap">M5</span>
-                </div>
-              </div>
-              <div class="device-card-foot">
-                <span>${esc(t("device.configureMouse"))}</span>
-                ${icon("arrow_forward")}
-              </div>
-            </button>
-          </section>
-
-          ${noticeIsVisible("profilesTip") ? `<div class="home-note notice-dismissable">
-            ${infoIcon()}
-            <span>${esc(t("device.homeNote"))}</span>
-            ${noticeDismissButtonMarkup("profilesTip")}
-          </div>` : ""}
+            ${notice}
+          </div>
         </div>
       </main>
 
@@ -1473,50 +1663,14 @@
       menu.hidden = !menu.hidden;
       menuBtn.setAttribute("aria-expanded", String(!menu.hidden));
     });
-    document.querySelectorAll("[data-open-profile]").forEach((el) =>
-      el.addEventListener("click", openProfileDialog),
-    );
-    document.querySelectorAll("[data-import-profile]").forEach((el) =>
-      el.addEventListener("click", () => {
-        menu.hidden = true;
-        openImportProfileDialog();
-      }),
-    );
-    document.querySelectorAll("[data-profile-id]").forEach((el) =>
-      el.addEventListener("click", async () => {
-        const id = el.dataset.profileId;
-        if (id === S.activeProfileId) {
-          menu.hidden = true;
-          return;
-        }
-        try {
-          await api("select_profile", { profileId: id });
-          await loadState();
-          menu.hidden = true;
-          toast(t("device.profileSelected", { name: activeProfile()?.name || "Default" }));
-          withScreenTransition(() => render());
-        } catch {
-          /* toast já exibido */
-        }
-      }),
-    );
-    document.querySelectorAll("[data-rename-profile]").forEach((el) =>
-      el.addEventListener("click", (event) => {
-        event.stopPropagation();
-        const profile = S.profiles.find((p) => p.id === el.dataset.renameProfile);
-        if (!profile) return;
-        menu.hidden = true;
-        openRenameProfileDialog(profile);
-      }),
-    );
-    document.querySelectorAll("[data-delete-profile]").forEach((el) =>
-      el.addEventListener("click", (event) => {
-        event.stopPropagation();
-        const profile = S.profiles.find((p) => p.id === el.dataset.deleteProfile);
-        if (!profile || profile.isDefault || profile.id === "default") return;
-        openDeleteProfileDialog(profile);
-      }),
-    );
+    menu.dataset.profileSignature = profilesMenuSignature();
+    bindProfileMenu(menu);
+    document.querySelectorAll("[data-home-card]").forEach((card) => {
+      homeCardSignatures.set(
+        card,
+        HomeCards.modelSignature(models[card.dataset.homeCard]),
+      );
+    });
     document.querySelectorAll("[data-nav]").forEach((el) =>
       el.addEventListener("click", () => nav(el.dataset.nav)),
     );

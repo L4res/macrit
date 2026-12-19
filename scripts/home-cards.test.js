@@ -1,0 +1,619 @@
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const vm = require("node:vm");
+
+const HomeCards = require("../frontend/home-cards.js");
+const KeyboardLayout = require("../frontend/keyboard-layout.js");
+const Notices = require("../frontend/notices.js");
+
+const root = path.join(__dirname, "..");
+const LANGUAGES = ["pt-BR", "es", "en"];
+
+function loadDictionary(file, key) {
+  const code = fs.readFileSync(path.join(root, "frontend", "i18n", file), "utf8");
+  const window = { MacritI18n: {} };
+  vm.runInNewContext(code, { window });
+  return window.MacritI18n[key];
+}
+
+const DICTIONARIES = {
+  "pt-BR": loadDictionary("pt-BR.js", "pt-BR"),
+  es: loadDictionary("es.js", "es"),
+  en: loadDictionary("en.js", "en"),
+};
+
+function translator(language) {
+  const dict = DICTIONARIES[language];
+  return (key, vars) => {
+    let text = dict[key];
+    if (text === undefined) throw new Error(`missing translation ${language}:${key}`);
+    if (vars) {
+      text = text.replace(/\{(\w+)\}/g, (match, name) =>
+        Object.prototype.hasOwnProperty.call(vars, name) ? String(vars[name]) : match,
+      );
+    }
+    return text;
+  };
+}
+
+function fixture(bindings, macroNames = {}) {
+  const macros = Object.entries(macroNames).map(([id, name]) => ({ id, name }));
+  return { bindings, macros, profileId: "default", keyboardLayout: "abnt2" };
+}
+
+function keyboardModel(bindings, options = {}) {
+  const { language = "pt-BR", macroNames = {}, keyboardLayout = "abnt2" } = options;
+  const macros = Object.entries(macroNames).map(([id, name]) => ({ id, name }));
+  return HomeCards.buildCardModels({
+    bindings,
+    macros,
+    profileId: "default",
+    keyboardLayout,
+    t: translator(language),
+  }).keyboard;
+}
+
+function keyboardBinding(buttonId, macroId = "m1") {
+  return { profileId: "default", device: "keyboard", buttonId, macroId, disabled: false };
+}
+
+function mouseBinding(buttonId, macroId = "m1") {
+  return { profileId: "default", device: "mouse", buttonId, macroId, disabled: false };
+}
+
+function mouseModel(bindings, options = {}) {
+  const { language = "pt-BR", macroNames = {} } = options;
+  const macros = Object.entries(macroNames).map(([id, name]) => ({ id, name }));
+  return HomeCards.buildCardModels({
+    bindings,
+    macros,
+    profileId: "default",
+    keyboardLayout: "abnt2",
+    t: translator(language),
+  }).mouse;
+}
+
+test("keyboard preview with no bindings shows neutral sample keys and empty legend", () => {
+  const model = keyboardModel([]);
+  assert.equal(model.count, 0);
+  assert.equal(model.badgeText, "Nenhum botão ativo");
+  assert.deepEqual(
+    model.preview.keys.map((key) => key.label),
+    ["Esc", "F1", "Q", "W", "E", "R"],
+  );
+  assert.ok(model.preview.keys.every((key) => !key.active));
+  assert.equal(model.preview.more, 0);
+  assert.deepEqual(model.preview.legend, {
+    kind: "empty",
+    text: "Nenhuma tecla com macro ainda",
+  });
+});
+
+test("keyboard preview with one binding highlights it first and skips it in the samples", () => {
+  const model = keyboardModel([keyboardBinding("KeyE")], {
+    macroNames: { m1: "Abrir jogo" },
+  });
+  assert.equal(model.count, 1);
+  assert.equal(model.badgeText, "1 botão ativo");
+  assert.equal(model.preview.keys.length, 6);
+  assert.deepEqual(
+    model.preview.keys.map((key) => [key.label, key.active]),
+    [
+      ["E", true],
+      ["Esc", false],
+      ["F1", false],
+      ["Q", false],
+      ["W", false],
+      ["R", false],
+    ],
+  );
+  assert.equal(model.preview.legend.kind, "single");
+  assert.equal(model.preview.legend.keyLabel, "E");
+  assert.equal(model.preview.legend.macroName, "Abrir jogo");
+});
+
+test("keyboard preview with one non-sample binding shows it first plus five neutral keys", () => {
+  const model = keyboardModel([keyboardBinding("PrintScreen")], {
+    macroNames: { m1: "Print" },
+  });
+  assert.equal(model.preview.keys.length, 6);
+  assert.equal(model.preview.keys[0].label, "PrtSc");
+  assert.equal(model.preview.keys[0].active, true);
+  assert.deepEqual(
+    model.preview.keys.slice(1).map((key) => [key.label, key.active]),
+    [
+      ["Esc", false],
+      ["F1", false],
+      ["Q", false],
+      ["W", false],
+      ["E", false],
+    ],
+  );
+});
+
+test("keyboard preview with 2 and 6 bindings shows only the bound keys in reading order", () => {
+  const bindings = [
+    keyboardBinding("KeyR", "m4"),
+    keyboardBinding("KeyQ", "m1"),
+    keyboardBinding("Escape", "m2"),
+    keyboardBinding("KeyE", "m3"),
+  ];
+  const four = keyboardModel(bindings, { macroNames: { m1: "a", m2: "b", m3: "c", m4: "d" } });
+  assert.equal(four.count, 4);
+  assert.equal(four.badgeText, "4 botões ativos");
+  assert.deepEqual(
+    four.preview.keys.map((key) => key.label),
+    ["Esc", "Q", "E", "R"],
+  );
+  assert.ok(four.preview.keys.every((key) => key.active));
+  assert.equal(four.preview.more, 0);
+  assert.equal(four.preview.legend.text, "4 teclas com macro");
+
+  const sixBindings = [
+    keyboardBinding("KeyR", "m1"),
+    keyboardBinding("Escape", "m1"),
+    keyboardBinding("KeyT", "m1"),
+    keyboardBinding("KeyQ", "m1"),
+    keyboardBinding("KeyW", "m1"),
+    keyboardBinding("KeyE", "m1"),
+  ];
+  const six = keyboardModel(sixBindings, { macroNames: { m1: "x" } });
+  assert.equal(six.count, 6);
+  assert.deepEqual(
+    six.preview.keys.map((key) => key.label),
+    ["Esc", "Q", "W", "E", "R", "T"],
+  );
+  assert.equal(six.preview.more, 0);
+  assert.equal(six.preview.legend.text, "6 teclas com macro");
+});
+
+test("keyboard preview caps at six keys and adds a +N marker for 7 and 23 bindings", () => {
+  const order = HomeCards.keyboardReadingOrder("abnt2");
+  const seven = [...order.slice(0, 7)].reverse().map((id) => keyboardBinding(id, "m1"));
+  const modelSeven = keyboardModel(seven, { macroNames: { m1: "x" } });
+  assert.equal(modelSeven.count, 7);
+  assert.equal(modelSeven.preview.keys.length, 6);
+  assert.equal(modelSeven.preview.more, 1);
+  assert.equal(modelSeven.preview.legend.text, "7 teclas com macro");
+  assert.equal(modelSeven.preview.legend.moreLabel, "1 tecla com macro");
+
+  const twentyThree = [...order.slice(0, 23)].reverse().map((id) => keyboardBinding(id, "m1"));
+  const model23 = keyboardModel(twentyThree, { macroNames: { m1: "x" } });
+  assert.equal(model23.count, 23);
+  assert.equal(model23.badgeText, "23 botões ativos");
+  assert.equal(model23.preview.keys.length, 6);
+  assert.equal(model23.preview.more, 17);
+  assert.deepEqual(
+    model23.preview.keys.map((key) => key.id),
+    order.slice(0, 6),
+  );
+  assert.equal(model23.preview.legend.text, "23 teclas com macro");
+  assert.equal(model23.preview.legend.moreLabel, "17 teclas com macro");
+});
+
+test("keyboard key labels follow the profile layout", () => {
+  for (const [layout, expected] of [
+    ["abnt2", "Ç"],
+    ["usQwerty", ";"],
+    ["latinAmericanQwerty", "Ñ"],
+  ]) {
+    const model = keyboardModel([keyboardBinding("Semicolon")], {
+      macroNames: { m1: "x" },
+      keyboardLayout: layout,
+    });
+    assert.equal(model.preview.keys[0].label, expected, layout);
+    assert.equal(model.preview.legend.keyLabel, expected, layout);
+  }
+});
+
+test("keyboard binding on the navigation cluster sorts after the main block", () => {
+  const model = keyboardModel(
+    [keyboardBinding("Numpad0", "m1"), keyboardBinding("ArrowUp", "m1"), keyboardBinding("KeyA", "m1")],
+    { macroNames: { m1: "x" } },
+  );
+  assert.deepEqual(
+    model.preview.keys.map((key) => key.id),
+    ["KeyA", "ArrowUp", "Numpad0"],
+  );
+});
+
+test("deviceBindings ignores disabled, other profiles, other devices and missing macros", () => {
+  const bindings = [
+    keyboardBinding("KeyQ", "m1"),
+    { ...keyboardBinding("KeyW", "m1"), disabled: true },
+    { ...keyboardBinding("KeyE", "m1"), profileId: "outro" },
+    mouseBinding("M2", "m1"),
+    keyboardBinding("KeyR", "missing"),
+    keyboardBinding("KeyQ", "m2"),
+  ];
+  const list = HomeCards.deviceBindings({
+    bindings,
+    macros: [{ id: "m1", name: "Um" }, { id: "m2", name: "Dois" }],
+    profileId: "default",
+    device: "keyboard",
+  });
+  assert.deepEqual(
+    list.map((entry) => [entry.buttonId, entry.macroName]),
+    [["KeyQ", "Um"], ["KeyR", ""]],
+  );
+});
+
+test("mouse preview for 0, 1, 2, 3 and 4 bindings", () => {
+  const zero = mouseModel([]);
+  assert.equal(zero.count, 0);
+  assert.equal(zero.badgeText, "Nenhum botão ativo");
+  assert.deepEqual(zero.preview.highlighted, {
+    M2: false,
+    M3: false,
+    M4: false,
+    M5: false,
+  });
+  assert.deepEqual(zero.preview.lines, [
+    { kind: "empty", text: "Nenhum botão com macro ainda" },
+  ]);
+
+  const one = mouseModel([mouseBinding("M5", "m1")], {
+    macroNames: { m1: "auto-run" },
+  });
+  assert.equal(one.count, 1);
+  assert.equal(one.badgeText, "1 botão ativo");
+  assert.deepEqual(one.preview.highlighted, {
+    M2: false,
+    M3: false,
+    M4: false,
+    M5: true,
+  });
+  assert.equal(one.preview.lines.length, 1);
+  assert.equal(one.preview.lines[0].kind, "single");
+  assert.equal(one.preview.lines[0].button, "M5");
+  assert.equal(one.preview.lines[0].macroName, "auto-run");
+
+  const two = mouseModel(
+    [mouseBinding("M5", "m1"), mouseBinding("M2", "m2")],
+    { macroNames: { m1: "a", m2: "b" } },
+  );
+  assert.deepEqual(two.preview.lines[0], {
+    kind: "multiButtons",
+    buttons: ["M2", "M5"],
+  });
+  assert.equal(two.preview.lines[1].kind, "count");
+  assert.equal(two.preview.lines[1].text, "2 de 4 botões (M1 é protegido)");
+
+  const three = mouseModel(
+    [mouseBinding("M4"), mouseBinding("M3"), mouseBinding("M2")],
+    { macroNames: { m1: "a" } },
+  );
+  assert.deepEqual(three.preview.lines[0].buttons, ["M2", "M3", "M4"]);
+  assert.equal(three.preview.lines[1].text, "3 de 4 botões (M1 é protegido)");
+
+  const four = mouseModel(
+    [mouseBinding("M5"), mouseBinding("M4"), mouseBinding("M3"), mouseBinding("M2")],
+    { macroNames: { m1: "a" } },
+  );
+  assert.equal(four.count, 4);
+  assert.equal(four.badgeText, "4 botões ativos");
+  assert.deepEqual(four.preview.highlighted, {
+    M2: true,
+    M3: true,
+    M4: true,
+    M5: true,
+  });
+  assert.deepEqual(four.preview.lines[0].buttons, ["M2", "M3", "M4", "M5"]);
+  assert.equal(four.preview.lines[1].text, "4 de 4 botões (M1 é protegido)");
+});
+
+test("M1 is never highlighted in the mouse preview", () => {
+  const model = mouseModel([mouseBinding("M1", "m1")], {
+    macroNames: { m1: "x" },
+  });
+  assert.equal(model.preview.highlighted.M1, undefined);
+  assert.ok(Object.values(model.preview.highlighted).every((value) => value === false));
+});
+
+test("badges use the right singular and plural in all three languages", () => {
+  const expected = {
+    "pt-BR": ["Nenhum botão ativo", "1 botão ativo", "5 botões ativos"],
+    es: ["Ningún botón activo", "1 botón activo", "5 botones activos"],
+    en: ["No active buttons", "1 active button", "5 active buttons"],
+  };
+  for (const language of LANGUAGES) {
+    for (const [index, count] of [0, 1, 5].entries()) {
+      assert.equal(
+        HomeCards.badgeTextFor(count, translator(language)),
+        expected[language][index],
+        `${language}:${count}`,
+      );
+    }
+  }
+});
+
+test("card titles, subtitles, descriptions and count texts match the contract", () => {
+  const expected = {
+    "pt-BR": {
+      title: "Qual dispositivo você quer configurar?",
+      subtitle: "As macros ficam no perfil e valem para o teclado e para o mouse.",
+      keyboardDescription:
+        "Mapeie teclas com macros gravadas, abertura de aplicativos e comandos do sistema.",
+      mouseDescription:
+        "Mapeie os botões M2 a M5 do mouse com macros, aplicativos e comandos.",
+      noKeys: "Nenhuma tecla com macro ainda",
+      oneKey: "1 tecla com macro",
+      manyKeys: "6 teclas com macro",
+      noButtons: "Nenhum botão com macro ainda",
+      buttonsOf: "3 de 4 botões (M1 é protegido)",
+    },
+    es: {
+      title: "¿Qué dispositivo quieres configurar?",
+      subtitle: "Las macros se guardan en el perfil y valen para el teclado y el mouse.",
+      keyboardDescription:
+        "Asigna teclas a macros grabadas, apertura de aplicaciones y comandos del sistema.",
+      mouseDescription:
+        "Asigna los botones M2 a M5 del mouse a macros, aplicaciones y comandos.",
+      noKeys: "Ninguna tecla con macro todavía",
+      oneKey: "1 tecla con macro",
+      manyKeys: "6 teclas con macro",
+      noButtons: "Ningún botón con macro todavía",
+      buttonsOf: "3 de 4 botones (M1 está protegido)",
+    },
+    en: {
+      title: "Which device do you want to set up?",
+      subtitle: "Macros live in the profile and work for both keyboard and mouse.",
+      keyboardDescription: "Map keys to recorded macros, app launching and system commands.",
+      mouseDescription: "Map mouse buttons M2 to M5 to macros, apps and commands.",
+      noKeys: "No keys with a macro yet",
+      oneKey: "1 key with a macro",
+      manyKeys: "6 keys with a macro",
+      noButtons: "No buttons with a macro yet",
+      buttonsOf: "3 of 4 buttons (M1 is protected)",
+    },
+  };
+  for (const language of LANGUAGES) {
+    const t = translator(language);
+    const want = expected[language];
+    assert.equal(t("home.title"), want.title, `${language}:title`);
+    assert.equal(t("home.subtitle"), want.subtitle, `${language}:subtitle`);
+    assert.equal(
+      t("home.keyboardDescription"),
+      want.keyboardDescription,
+      `${language}:keyboardDescription`,
+    );
+    assert.equal(t("home.mouseDescription"), want.mouseDescription, `${language}:mouseDescription`);
+    assert.equal(
+      HomeCards.buildKeyboardPreview([], "abnt2", t).legend.text,
+      want.noKeys,
+      `${language}:noKeys`,
+    );
+    assert.equal(t("home.keyboard.keysWithMacro.one"), want.oneKey, `${language}:oneKey`);
+    assert.equal(
+      t("home.keyboard.keysWithMacro.many", { count: 6 }),
+      want.manyKeys,
+      `${language}:manyKeys`,
+    );
+    assert.equal(
+      HomeCards.buildMousePreview([], t).lines[0].text,
+      want.noButtons,
+      `${language}:noButtons`,
+    );
+    assert.equal(
+      t("home.mouse.buttonsOf", { count: 3 }),
+      want.buttonsOf,
+      `${language}:buttonsOf`,
+    );
+  }
+});
+
+test("long macro names are truncated with an ellipsis while the full name stays available", () => {
+  assert.equal(HomeCards.truncateName("curto", 10), "curto");
+  assert.equal(HomeCards.truncateName("1234567890ABCDEFGHIJ", 10), "123456789…");
+  assert.equal(HomeCards.truncateName("1234567890ABCDEFGHIJ", 10).length, 10);
+  const longName = "Nome de macro realmente muito comprido para caber";
+  assert.ok(longName.length > HomeCards.NAME_MAX);
+  const keyboard = keyboardModel([keyboardBinding("KeyQ")], {
+    macroNames: { m1: longName },
+  });
+  assert.equal(keyboard.preview.legend.macroFullName, longName);
+  assert.equal(keyboard.preview.legend.macroName.length, HomeCards.NAME_MAX);
+  assert.ok(keyboard.preview.legend.macroName.endsWith("…"));
+
+  const mouse = mouseModel([mouseBinding("M2")], { macroNames: { m1: longName } });
+  assert.equal(mouse.preview.lines[0].macroFullName, longName);
+  assert.ok(mouse.preview.lines[0].macroName.endsWith("…"));
+  assert.equal(mouse.preview.lines[0].macroName.length, HomeCards.NAME_MAX);
+});
+
+test("card aria labels include the device state and action", () => {
+  const both = HomeCards.buildCardModels({
+    bindings: [
+      keyboardBinding("KeyQ", "m1"),
+      keyboardBinding("KeyW", "m1"),
+      keyboardBinding("KeyE", "m1"),
+      mouseBinding("M2", "m1"),
+    ],
+    macros: [{ id: "m1", name: "x" }],
+    profileId: "default",
+    keyboardLayout: "abnt2",
+    t: translator("pt-BR"),
+  });
+  assert.equal(both.keyboard.ariaLabel, "Teclado: 3 botões ativos. Configurar Teclado");
+  assert.equal(both.mouse.ariaLabel, "Mouse: 1 botão ativo. Configurar Mouse");
+});
+
+test("profiles tip is visible only with the single Default profile, not dismissed and with a version", () => {
+  const onlyDefault = [{ id: "default", name: "Default", isDefault: true }];
+  assert.equal(
+    HomeCards.shouldShowProfilesTip({
+      profiles: onlyDefault,
+      appVersion: "1.0.8",
+      dismissed: false,
+    }),
+    true,
+  );
+  assert.equal(
+    HomeCards.shouldShowProfilesTip({
+      profiles: onlyDefault,
+      appVersion: "1.0.8",
+      dismissed: true,
+    }),
+    false,
+  );
+  assert.equal(
+    HomeCards.shouldShowProfilesTip({
+      profiles: onlyDefault,
+      appVersion: "",
+      dismissed: false,
+    }),
+    false,
+  );
+  assert.equal(
+    HomeCards.shouldShowProfilesTip({
+      profiles: [...onlyDefault, { id: "jogos", name: "Jogos", isDefault: false }],
+      appVersion: "1.0.8",
+      dismissed: false,
+    }),
+    false,
+  );
+  assert.equal(
+    HomeCards.shouldShowProfilesTip({
+      profiles: [{ id: "jogos", name: "Jogos", isDefault: false }],
+      appVersion: "1.0.8",
+      dismissed: false,
+    }),
+    false,
+  );
+  assert.equal(
+    HomeCards.shouldShowProfilesTip({
+      profiles: [],
+      appVersion: "1.0.8",
+      dismissed: false,
+    }),
+    false,
+  );
+});
+
+test("profiles tip follows the per-version dismissal keys", () => {
+  const storage = {
+    value: "1.0.7",
+    getItem() {
+      return this.value;
+    },
+    setItem(_key, value) {
+      this.value = value;
+    },
+  };
+  const profiles = [{ id: "default", name: "Default", isDefault: true }];
+  const dismissedOld = Notices.isNoticeDismissed("profilesTip", "1.0.8", storage);
+  assert.equal(
+    HomeCards.shouldShowProfilesTip({
+      profiles,
+      appVersion: "1.0.8",
+      dismissed: dismissedOld,
+    }),
+    true,
+  );
+  const dismissedCurrent = Notices.isNoticeDismissed("profilesTip", "1.0.7", storage);
+  assert.equal(
+    HomeCards.shouldShowProfilesTip({
+      profiles,
+      appVersion: "1.0.7",
+      dismissed: dismissedCurrent,
+    }),
+    false,
+  );
+});
+
+test("home text colors meet 4.5:1 in all 15 themes, including hover and highlight", () => {
+  const ORDERED_THEMES = [
+    "default", "rubro", "brasa", "madrugada", "oceano", "night", "floresta",
+    "deserto", "celta", "doce", "pastel", "rosa", "pessego", "pistache", "flashbang",
+  ];
+  const css = fs.readFileSync(path.join(root, "frontend", "themes.css"), "utf8");
+  const styles = fs.readFileSync(path.join(root, "frontend", "styles.css"), "utf8");
+  const baseBlock = styles.match(/:root\s*\{([\s\S]*?)\n\}/)[1];
+  const parseHex = (value) => {
+    const match = String(value).trim().match(/^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/);
+    if (!match) return null;
+    let hex = match[1];
+    if (hex.length === 3) hex = hex.split("").map((char) => char + char).join("");
+    return [0, 2, 4].map((index) => parseInt(hex.slice(index, index + 2), 16));
+  };
+  const luminance = (rgb) => {
+    const linear = (value) => {
+      const channel = value / 255;
+      return channel <= 0.03928 ? channel / 12.92 : Math.pow((channel + 0.055) / 1.055, 2.4);
+    };
+    return 0.2126 * linear(rgb[0]) + 0.7152 * linear(rgb[1]) + 0.0722 * linear(rgb[2]);
+  };
+  const contrast = (a, b) => {
+    const first = luminance(a);
+    const second = luminance(b);
+    return (Math.max(first, second) + 0.05) / (Math.min(first, second) + 0.05);
+  };
+  const mix = (a, b, percentA) => a.map((value, index) => value * percentA + b[index] * (1 - percentA));
+  const varsFor = (id) => {
+    const block = css.match(new RegExp(`\\[data-theme="${id}"\\]\\s*\\{([\\s\\S]*?)\\}`));
+    assert.ok(block, `theme block missing: ${id}`);
+    const vars = {};
+    for (const line of `${baseBlock}\n${block[1]}`.split(";")) {
+      const match = line.match(/(--[\w-]+)\s*:\s*([^;]+)/);
+      if (match) vars[match[1]] = match[2].trim();
+    }
+    return vars;
+  };
+  for (const id of ORDERED_THEMES) {
+    const vars = varsFor(id);
+    const color = (name) => {
+      const parsed = parseHex(vars[name]);
+      assert.ok(parsed, `[${id}] ${name} must be a solid hex color for this check`);
+      return parsed;
+    };
+    const primary = color("--primary");
+    const onPrimary = color("--on-primary");
+    const onSurface = color("--on-surface");
+    const onSurfaceVariant = color("--on-surface-variant");
+    const card = color("--surface-container");
+    const preview = color("--surface-lowest");
+    const hover = mix(primary, card, 0.08);
+    const accent = mix(primary, onSurface, 0.6);
+    const secondaryOnHover = mix(onSurfaceVariant, onSurface, 0.5);
+    const neutralBadge = mix(onSurfaceVariant, onSurface, 0.65);
+
+    const checks = [
+      ["on-primary on primary (active key)", onPrimary, primary],
+      ["accent text on card", accent, card],
+      ["accent text on preview", accent, preview],
+      ["accent text on hovered card", accent, hover],
+      ["neutral badge on card", neutralBadge, card],
+      ["neutral badge on hovered card", neutralBadge, hover],
+      ["description on card", onSurfaceVariant, card],
+      ["description on hovered card", secondaryOnHover, hover],
+      ["primary text on card", onSurface, card],
+      ["primary text on hovered card", onSurface, hover],
+    ];
+    for (const [label, foreground, background] of checks) {
+      const ratio = contrast(foreground, background);
+      assert.ok(
+        ratio >= 4.5,
+        `[${id}] ${label} is ${ratio.toFixed(2)}:1 (needs 4.5:1)`,
+      );
+    }
+  }
+});
+
+test("the home CSS uses only theme variables and has no fixed colors", () => {
+  const css = fs.readFileSync(path.join(root, "frontend", "styles.css"), "utf8");
+  const start = css.indexOf("/* ---------------- Home ---------------- */");
+  const end = css.indexOf("/* ---------------- Device screen ---------------- */");
+  assert.ok(start >= 0 && end > start, "home CSS block must exist");
+  const block = css.slice(start, end);
+  assert.equal(/#[0-9a-fA-F]{3,8}\b/.test(block), false, "home CSS must not use hex colors");
+  assert.equal(/\brgba?\(/.test(block), false, "home CSS must not use rgb()/rgba() colors");
+  assert.equal(/\bhsla?\(/.test(block), false, "home CSS must not use hsl()/hsla() colors");
+  assert.equal(/transition\s*:\s*all\b/.test(block), false, "no transition: all");
+  assert.ok(block.includes("@media (max-width: 860px)"), "narrow breakpoint must be 860px");
+  assert.ok(
+    block.includes("prefers-reduced-motion: reduce"),
+    "home transitions must respect reduced motion",
+  );
+});
