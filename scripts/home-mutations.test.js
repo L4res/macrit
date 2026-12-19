@@ -86,17 +86,23 @@ function sceneFor(scenario) {
     profiles: [
       { id: "default", name: "Default", isDefault: true, keyboardSize: "100", keyboardLayout: "abnt2" },
       { id: "jogos", name: "Jogos", isDefault: false, keyboardSize: "100", keyboardLayout: "abnt2" },
+      { id: "todos", name: "Todos", isDefault: false, keyboardSize: "100", keyboardLayout: "abnt2" },
     ],
     activeProfileId: "default",
     macros: [
       { id: "m1", profileId: "default", name: "Abrir jogo", macroType: "once", actions: [] },
       { id: "j1", profileId: "jogos", name: "Abrir jogo", macroType: "once", actions: [] },
       { id: "j2", profileId: "jogos", name: "auto-run", macroType: "once", actions: [] },
+      { id: "j3", profileId: "todos", name: "Tudo", macroType: "once", actions: [] },
     ],
     bindings: [
       { profileId: "default", device: "keyboard", buttonId: "KeyQ", macroId: "m1", disabled: false },
       { profileId: "jogos", device: "keyboard", buttonId: "KeyQ", macroId: "j1", disabled: false },
       { profileId: "jogos", device: "mouse", buttonId: "M5", macroId: "j2", disabled: false },
+      { profileId: "todos", device: "mouse", buttonId: "M2", macroId: "j3", disabled: false },
+      { profileId: "todos", device: "mouse", buttonId: "M3", macroId: "j3", disabled: false },
+      { profileId: "todos", device: "mouse", buttonId: "M4", macroId: "j3", disabled: false },
+      { profileId: "todos", device: "mouse", buttonId: "M5", macroId: "j3", disabled: false },
     ],
   };
 }
@@ -445,6 +451,45 @@ const PAGE_HELPERS = `(() => {
         .map((line) => line.textContent)
         .join(" | ");
     },
+    mouseGeometry() {
+      const svg = q(".home-mouse-svg");
+      if (!svg) return null;
+      const rect = svg.getBoundingClientRect();
+      const stripe = preview("mouse").getBoundingClientRect();
+      const text = q(".home-mouse-text").getBoundingClientRect();
+      const boxOf = (el) => {
+        const box = el.getBBox();
+        return { x: box.x, y: box.y, width: box.width, height: box.height };
+      };
+      const body = svg.querySelector(".home-mouse-body");
+      const buttons = {};
+      for (const el of svg.querySelectorAll("[data-home-mouse-button]")) {
+        const style = getComputedStyle(el);
+        buttons[el.getAttribute("data-home-mouse-button")] = {
+          ...boxOf(el),
+          active: el.classList.contains("is-active"),
+          fill: style.fill,
+          stroke: style.stroke,
+        };
+      }
+      const divider = svg.querySelector(".home-mouse-divider");
+      return {
+        width: rect.width,
+        height: rect.height,
+        top: rect.top,
+        bottom: rect.bottom,
+        left: rect.left,
+        right: rect.right,
+        preview: { top: stripe.top, bottom: stripe.bottom, left: stripe.left, right: stripe.right },
+        textLeft: text.left,
+        viewBox: svg.getAttribute("viewBox"),
+        overflow: svg.getAttribute("overflow"),
+        shapeRendering: svg.getAttribute("shape-rendering"),
+        body: boxOf(body),
+        divider: { d: divider.getAttribute("d"), strokeWidth: getComputedStyle(divider).strokeWidth },
+        buttons,
+      };
+    },
   };
 })()`;
 
@@ -664,6 +709,81 @@ test(
       assert.equal(multiBefore.keyboardKeys, "*Q,Esc,F1,W,E,R");
       assert.equal(multiBefore.keyboardLegend, "Q · Abrir jogo");
       assert.equal(multiBefore.mouseLines, "Nenhum botão com macro ainda");
+
+      // Mini mouse: geometria renderizada, alinhamento e estados 0/4 ativos.
+      const emptyMouse = await evaluate(cdp, `window.__T.mouseGeometry()`);
+      assert.equal(emptyMouse.viewBox, "0 0 64 96");
+      assert.equal(emptyMouse.overflow, "visible");
+      assert.equal(emptyMouse.shapeRendering, "geometricPrecision");
+      assert.equal(emptyMouse.width, 40);
+      assert.equal(emptyMouse.height, 60);
+      assert.ok(emptyMouse.top >= emptyMouse.preview.top + 1, "mouse must not be clipped at the top");
+      assert.ok(emptyMouse.bottom <= emptyMouse.preview.bottom - 1, "mouse must not be clipped at the bottom");
+      assert.ok(Math.abs(emptyMouse.textLeft - emptyMouse.right - 14) <= 0.5, "14px between drawing and text");
+      assert.equal(
+        Math.abs((emptyMouse.preview.top + emptyMouse.preview.bottom) / 2 - (emptyMouse.top + emptyMouse.bottom) / 2) <= 1,
+        true,
+        "drawing must be vertically centered in the stripe",
+      );
+      assert.ok(emptyMouse.buttons.M3.x + emptyMouse.buttons.M3.width / 2 === 32, "wheel centered at x=32");
+      assert.equal(emptyMouse.buttons.M4.x, emptyMouse.buttons.M5.x);
+      assert.equal(emptyMouse.buttons.M4.width, emptyMouse.buttons.M5.width);
+      assert.equal(emptyMouse.buttons.M4.y - (emptyMouse.buttons.M5.y + emptyMouse.buttons.M5.height), 4);
+      assert.ok(Object.values(emptyMouse.buttons).every((button) => !button.active));
+      assert.equal(new Set(Object.values(emptyMouse.buttons).map((button) => button.fill)).size, 1);
+
+      await evaluate(cdp, `document.getElementById("profile-menu-btn").click()`);
+      await measure(
+        cdp,
+        "select Todos",
+        `document.querySelector('[data-profile-id="todos"]').click();`,
+        140,
+      );
+      const allMouse = await evaluate(cdp, `window.__T.mouseGeometry()`);
+      assert.equal(allMouse.width, 40);
+      assert.equal(allMouse.height, 60);
+      assert.deepEqual(allMouse.body, emptyMouse.body, "body geometry must not change with state");
+      assert.deepEqual(allMouse.divider, emptyMouse.divider, "divider geometry must not change with state");
+      assert.deepEqual(
+        Object.fromEntries(Object.entries(allMouse.buttons).map(([id, button]) => [id, {
+          x: button.x, y: button.y, width: button.width, height: button.height, active: button.active,
+        }])),
+        Object.fromEntries(Object.entries(emptyMouse.buttons).map(([id, button]) => [id, {
+          x: button.x, y: button.y, width: button.width, height: button.height, active: true,
+        }])),
+        "only fills may change when all four buttons are active",
+      );
+      assert.equal(new Set(Object.values(allMouse.buttons).map((button) => button.fill)).size, 1);
+      assert.notEqual(allMouse.buttons.M3.fill, emptyMouse.buttons.M3.fill);
+
+      // Escalas do Windows: o SVG mantém o tamanho CSS e a proporção.
+      for (const scale of [1.25, 1.5]) {
+        await cdp.send("Emulation.setDeviceMetricsOverride", {
+          width: 1280,
+          height: 800,
+          deviceScaleFactor: scale,
+          mobile: false,
+        });
+        await delay(120);
+        const scaled = await evaluate(cdp, `window.__T.mouseGeometry()`);
+        assert.equal(scaled.width, 40, `scale ${scale}: width`);
+        assert.equal(scaled.height, 60, `scale ${scale}: height`);
+        assert.deepEqual(scaled.body, allMouse.body, `scale ${scale}: geometry`);
+      }
+      await cdp.send("Emulation.setDeviceMetricsOverride", {
+        width: 1280,
+        height: 800,
+        deviceScaleFactor: 1,
+        mobile: false,
+      });
+      await delay(120);
+      await evaluate(cdp, `document.getElementById("profile-menu-btn").click()`);
+      await measure(
+        cdp,
+        "back to Default",
+        `document.querySelector('[data-profile-id="default"]').click();`,
+        140,
+      );
 
       await evaluate(cdp, `document.getElementById("profile-menu-btn").click()`);
       const switchToJogos = await measure(

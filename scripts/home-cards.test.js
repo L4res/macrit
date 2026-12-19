@@ -617,3 +617,127 @@ test("the home CSS uses only theme variables and has no fixed colors", () => {
     "home transitions must respect reduced motion",
   );
 });
+
+function svgElements(markup) {
+  const elements = [];
+  const pattern = /<(svg|rect|path)\b([^>]*?)\/?>/g;
+  let match;
+  while ((match = pattern.exec(markup))) {
+    const attrs = {};
+    const attrPattern = /([\w:-]+)="([^"]*)"/g;
+    let attr;
+    while ((attr = attrPattern.exec(match[2]))) attrs[attr[1]] = attr[2];
+    elements.push({ tag: match[1], attrs });
+  }
+  return elements;
+}
+
+const MOUSE_GEOMETRY_ATTRS = [
+  "viewBox",
+  "width",
+  "height",
+  "preserveAspectRatio",
+  "overflow",
+  "shape-rendering",
+  "x",
+  "y",
+  "rx",
+  "d",
+];
+
+function geometrySignature(markup) {
+  return svgElements(markup).map(({ tag, attrs }) => [
+    tag,
+    String(attrs.class || "").replace(/\s+is-active\b/, ""),
+    ...MOUSE_GEOMETRY_ATTRS.filter((name) => name in attrs).map((name) => attrs[name]),
+  ]);
+}
+
+test("mini mouse SVG keeps identical geometry for 0, 1, 2, 3 and 4 active buttons", () => {
+  const states = [
+    {},
+    { M5: true },
+    { M2: true, M4: true },
+    { M2: true, M3: true, M5: true },
+    { M2: true, M3: true, M4: true, M5: true },
+  ];
+  const signatures = states.map((highlighted) =>
+    geometrySignature(HomeCards.mousePreviewSvgMarkup(highlighted)),
+  );
+  for (let index = 1; index < signatures.length; index += 1) {
+    assert.deepEqual(signatures[index], signatures[0], `state ${index} changed geometry`);
+  }
+
+  const [first] = svgElements(HomeCards.mousePreviewSvgMarkup({}));
+  assert.equal(first.tag, "svg");
+  assert.equal(first.attrs.viewBox, "0 0 64 96");
+  assert.equal(first.attrs.width, "40");
+  assert.equal(first.attrs.height, "60");
+  assert.equal(first.attrs.preserveAspectRatio, "xMidYMid meet");
+  assert.equal(first.attrs.overflow, "visible");
+  assert.equal(first.attrs["shape-rendering"], "geometricPrecision");
+
+  const elementsOf = (highlighted) =>
+    Object.fromEntries(
+      svgElements(HomeCards.mousePreviewSvgMarkup(highlighted))
+        .filter(({ attrs }) => attrs["data-home-mouse-button"])
+        .map(({ tag, attrs }) => [attrs["data-home-mouse-button"], { tag, attrs }]),
+    );
+  const buttons = elementsOf({ M2: true, M3: true, M4: true, M5: true });
+  const wheel = buttons.M3.attrs;
+  const m4 = buttons.M4.attrs;
+  const m5 = buttons.M5.attrs;
+  const body = svgElements(HomeCards.mousePreviewSvgMarkup({})).find(({ attrs }) =>
+    (attrs.class || "").includes("home-mouse-body"),
+  ).attrs;
+
+  assert.equal(Number(wheel.x) + Number(wheel.width) / 2, 32, "wheel must be centered on x=32");
+  assert.equal(Number(body.x) + Number(body.width) / 2, 32, "body must be centered on x=32");
+  assert.equal(m4.x, m5.x, "M4 and M5 must share x");
+  assert.equal(m4.width, m5.width, "M4 and M5 must share width");
+  assert.equal(m4.height, m5.height);
+  assert.equal(Number(m4.y) - (Number(m5.y) + Number(m5.height)), 4, "4 units between M5 and M4");
+  for (const side of [m4, m5]) {
+    assert.ok(Number(side.x) < Number(body.x), "side button must cross the left body edge");
+    assert.ok(Number(side.x) + Number(side.width) > Number(body.x), "side button must stay inside the body");
+  }
+  assert.ok(Number(m5.y) > Number(body.y) + Number(body.height) / 2, "M5 is below the midline");
+
+  // Nenhuma forma sai do viewBox (nada é cortado).
+  const shapes = svgElements(HomeCards.mousePreviewSvgMarkup({ M2: true, M3: true, M4: true, M5: true }))
+    .filter(({ tag }) => tag !== "svg");
+  for (const { tag, attrs } of shapes) {
+    assert.ok(attrs["vector-effect"] === "non-scaling-stroke" || attrs.class === "home-mouse-divider");
+    if (tag === "rect") {
+      const x = Number(attrs.x);
+      const y = Number(attrs.y);
+      const w = Number(attrs.width);
+      const h = Number(attrs.height);
+      assert.ok(x >= 0 && y >= 0 && x + w <= 64 && y + h <= 96, `rect out of viewBox: ${JSON.stringify(attrs)}`);
+    } else {
+      const numbers = attrs.d.replace(/[A-Za-z]/g, " ").trim().split(/\s+/).map(Number);
+      assert.ok(numbers.length > 0);
+    }
+  }
+  const divider = shapes.find(({ attrs }) => attrs.class === "home-mouse-divider");
+  assert.equal(divider.attrs.d, "M14 44H50M32 4V44");
+
+  // Só as classes is-active mudam entre os estados.
+  for (const count of [0, 1, 2, 3, 4]) {
+    const activeIds = HomeCards.MOUSE_BUTTONS.slice(0, count);
+    const highlighted = Object.fromEntries(activeIds.map((id) => [id, true]));
+    const current = elementsOf(highlighted);
+    for (const id of HomeCards.MOUSE_BUTTONS) {
+      assert.equal(
+        current[id].attrs.class.includes("is-active"),
+        highlighted[id] === true,
+        `state ${count}: ${id}`,
+      );
+    }
+  }
+  assert.equal(
+    elementsOf({ M1: true }).M2.attrs.class.includes("is-active"),
+    false,
+    "M1 must never activate another button",
+  );
+});

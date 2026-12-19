@@ -1468,17 +1468,7 @@
 
   function homeMousePreviewMarkup(preview) {
     const highlighted = preview.highlighted || {};
-    const regionClass = (id) =>
-      `home-mouse-region${highlighted[id] ? " is-active" : ""}`;
-    const svg = `<svg class="home-mouse-svg" width="40" height="56" viewBox="0 0 60 84" aria-hidden="true" focusable="false">
-      <path class="${regionClass("M1")}" d="M28 4A20 20 0 0 0 8 24V38H28Z"/>
-      <path class="${regionClass("M2")}" d="M32 4A20 20 0 0 1 52 24V38H32Z"/>
-      <rect class="${regionClass("M3")}" x="29" y="12" width="6" height="12" rx="3"/>
-      <rect class="${regionClass("M5")}" x="6" y="42" width="6" height="11" rx="3"/>
-      <rect class="${regionClass("M4")}" x="6" y="56" width="6" height="11" rx="3"/>
-      <path class="home-mouse-body" d="M30 3C16 3 6 16 6 32v26c0 13 11 23 24 23s24-10 24-23V32C54 16 44 3 30 3Z"/>
-      <path class="home-mouse-lines" d="M30 4V38M8 38H52"/>
-    </svg>`;
+    const svg = HomeCards.mousePreviewSvgMarkup(highlighted);
     const lines = preview.lines
       .map((line) => {
         if (line.kind === "single") {

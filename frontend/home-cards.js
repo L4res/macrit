@@ -23,6 +23,42 @@
   const KEYBOARD_PREVIEW_LIMIT = 6;
   const NAME_MAX = 32;
 
+  // Geometria única do mini mouse da tela inicial. O viewBox 64x96 é
+  // renderizado em 40x60 px (escala 0,625); corpo, roda e botões laterais
+  // compartilham o eixo x = 32. Só os preenchimentos mudam entre os estados.
+  const MOUSE_PREVIEW = Object.freeze({
+    viewBox: "0 0 64 96",
+    width: 40,
+    height: 60,
+    body: Object.freeze({ x: 14, y: 4, width: 36, height: 88, rx: 18 }),
+    divider: "M14 44H50M32 4V44",
+    m2: "M32 4A18 18 0 0 1 50 22V44H32Z",
+    wheel: Object.freeze({ x: 29, y: 14, width: 6, height: 13, rx: 3 }),
+    sideM5: Object.freeze({ x: 9, y: 52, width: 6, height: 13, rx: 2.5 }),
+    sideM4: Object.freeze({ x: 9, y: 69, width: 6, height: 13, rx: 2.5 }),
+  });
+
+  function rectAttrs(rect) {
+    return `x="${rect.x}" y="${rect.y}" width="${rect.width}" height="${rect.height}" rx="${rect.rx}"`;
+  }
+
+  // Markup do mini mouse. A mesma geometria é usada em todos os estados;
+  // apenas a classe is-active (cor de destaque) muda conforme os vínculos.
+  function mousePreviewSvgMarkup(highlighted) {
+    const active = (id) => (highlighted && highlighted[id] ? " is-active" : "");
+    const stroke = 'vector-effect="non-scaling-stroke"';
+    const button = (id) =>
+      `class="home-mouse-button${active(id)}" data-home-mouse-button="${id}"`;
+    return `<svg class="home-mouse-svg" width="${MOUSE_PREVIEW.width}" height="${MOUSE_PREVIEW.height}" viewBox="${MOUSE_PREVIEW.viewBox}" preserveAspectRatio="xMidYMid meet" overflow="visible" shape-rendering="geometricPrecision" aria-hidden="true" focusable="false">
+      <rect class="home-mouse-body" ${rectAttrs(MOUSE_PREVIEW.body)} ${stroke}/>
+      <path ${button("M2")} d="${MOUSE_PREVIEW.m2}" ${stroke}/>
+      <path class="home-mouse-divider" d="${MOUSE_PREVIEW.divider}" ${stroke}/>
+      <rect ${button("M3")} ${rectAttrs(MOUSE_PREVIEW.wheel)} ${stroke}/>
+      <rect ${button("M5")} ${rectAttrs(MOUSE_PREVIEW.sideM5)} ${stroke}/>
+      <rect ${button("M4")} ${rectAttrs(MOUSE_PREVIEW.sideM4)} ${stroke}/>
+    </svg>`;
+  }
+
   function macroMapOf(macros) {
     const map = new Map();
     (macros || []).forEach((macro) => {
@@ -279,8 +315,10 @@
   return {
     SAMPLE_KEYS,
     MOUSE_BUTTONS,
+    MOUSE_PREVIEW,
     KEYBOARD_PREVIEW_LIMIT,
     NAME_MAX,
+    mousePreviewSvgMarkup,
     deviceBindings,
     keyboardReadingOrder,
     truncateName,
