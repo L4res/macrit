@@ -241,6 +241,25 @@ test("required text and emphasis pairs meet WCAG AA contrast (4.5:1)", () => {
   }
 });
 
+test("mouse callout lines and button outlines meet 3:1 in all 15 themes", () => {
+  const blocks = themeBlocks();
+  const pairs = [
+    ["--outline-text", "--surface-lowest"],
+    ["--primary", "--surface-lowest"],
+    ["--outline-text", "--svg-body"],
+  ];
+  for (const id of ORDERED_THEMES) {
+    const vars = resolvedThemeVars(blocks, id);
+    for (const [fg, bg] of pairs) {
+      const value = contrast(vars[fg], vars[bg]);
+      assert.ok(
+        value >= 3,
+        `[${id}] ${fg} on ${bg} is ${value.toFixed(2)}:1 (needs 3:1)`,
+      );
+    }
+  }
+});
+
 test("madrugada stays dark and meets contrast on background, panels, cards and highlight", () => {
   const blocks = themeBlocks();
   const vars = resolvedThemeVars(blocks, "madrugada");

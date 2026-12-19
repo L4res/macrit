@@ -12,6 +12,7 @@
   const Notices = window.MacritNotices || {};
   const PanelResize = window.MacritPanelResize || null;
   const DeviceIncremental = window.MacritDeviceIncremental;
+  const MouseLayout = window.MacritMouseLayout;
   const DEFAULT_LANGUAGE = "pt-BR";
   const LANGUAGE_STORAGE_KEY = "macrit.language";
   const SUPPORTED_LANGUAGES = [
@@ -193,6 +194,7 @@
   let activeResizerCleanup = null;
   let deviceView = null;
   let canvasSwapToken = 0;
+  let mouseStageObserver = null;
   const keyElementSignatures = new WeakMap();
   const macroItemSignatures = new WeakMap();
 
@@ -315,6 +317,10 @@
     if (activeResizerCleanup) {
       activeResizerCleanup();
       activeResizerCleanup = null;
+    }
+    if (mouseStageObserver) {
+      mouseStageObserver.disconnect();
+      mouseStageObserver = null;
     }
     deviceView = null;
   }
@@ -939,6 +945,8 @@
   /* Dialogs                                                            */
   /* ------------------------------------------------------------------ */
 
+  let dialogReturnFocus = null;
+
   function openDialog({ title, subtitle = "", body = "", footer = "", wide = false, dialogClass = "", keepMenus = false }) {
     modalRoot.dataset.keepMenus = keepMenus ? "true" : "false";
     modalRoot.innerHTML = `<div class="modal-backdrop" data-backdrop>
@@ -970,6 +978,11 @@
     S.updateDialogOpen = false;
     modalRoot.innerHTML = "";
     delete modalRoot.dataset.keepMenus;
+    const target = dialogReturnFocus;
+    dialogReturnFocus = null;
+    if (target && target.isConnected && typeof target.focus === "function") {
+      target.focus({ preventScroll: true });
+    }
   }
 
   function errorBox(el, message) {
@@ -1608,6 +1621,27 @@
       </div>`;
   }
 
+  async function unbindMacroBindings(macroId) {
+    const bindings = S.bindings.filter(
+      (binding) =>
+        binding.profileId === S.activeProfileId && binding.macroId === macroId,
+    );
+    if (!bindings.length) return;
+    try {
+      for (const binding of bindings) {
+        await api("reset_binding", {
+          device: binding.device,
+          buttonId: binding.buttonId,
+        });
+      }
+      await loadState();
+      toast(t("macro.unboundToast"));
+      refreshDeviceView();
+    } catch {
+      /* toast já exibido */
+    }
+  }
+
   function bindMacroItemActions(item) {
     const unbind = item.querySelector("[data-unbind-macro]");
     if (unbind && !unbind.dataset.boundAction) {
@@ -1615,25 +1649,7 @@
       unbind.addEventListener("click", async (event) => {
         event.stopPropagation();
         event.preventDefault();
-        const macroId = unbind.dataset.unbindMacro;
-        const bindings = S.bindings.filter(
-          (binding) =>
-            binding.profileId === S.activeProfileId && binding.macroId === macroId,
-        );
-        if (!bindings.length) return;
-        try {
-          for (const binding of bindings) {
-            await api("reset_binding", {
-              device: binding.device,
-              buttonId: binding.buttonId,
-            });
-          }
-          await loadState();
-          toast(t("macro.unboundToast"));
-          refreshDeviceView();
-        } catch {
-          /* toast já exibido */
-        }
+        await unbindMacroBindings(unbind.dataset.unbindMacro);
       });
     }
     const del = item.querySelector("[data-delete-macro]");
@@ -1890,11 +1906,57 @@
     let dragging = false;
     let ghost = null;
     let hovered = null;
+    let dropKey = null;
     let stopWatchingAbort = null;
+
+    const mouseStageRoot = () => document.querySelector(".mouse-stage");
+    const setMouseDragUi = (key, forbidden, x, y) => {
+      const stage = mouseStageRoot();
+      if (!stage) return;
+      stage.classList.toggle("mouse-drop-mode", dragging);
+      stage.querySelectorAll("[data-mouse-group]").forEach((node) => {
+        const nodeKey = node.dataset.mouseGroup;
+        const isValid = nodeKey !== "M1";
+        node.classList.toggle("drop-ready", dragging && isValid);
+        node.classList.toggle("drop-over", dragging && Boolean(key) && nodeKey === key);
+        node.classList.toggle("drop-blocked", dragging && forbidden && nodeKey === "M1");
+      });
+      const hint = stage.querySelector(".mouse-drop-hint");
+      if (hint) {
+        if (dragging && (key || forbidden)) {
+          hint.hidden = false;
+          hint.textContent = forbidden
+            ? t("mouse.dropM1Protected")
+            : t("mouse.dropHint", { label: mouseKeyLabel(key), id: key });
+          hint.style.left = `${x + 16}px`;
+          hint.style.top = `${y + 16}px`;
+        } else {
+          hint.hidden = true;
+          hint.textContent = "";
+        }
+      }
+      document.body.style.cursor = dragging && forbidden ? "not-allowed" : "";
+    };
+    const clearMouseDragUi = () => {
+      const stage = mouseStageRoot();
+      if (stage) {
+        stage.classList.remove("mouse-drop-mode");
+        stage.querySelectorAll("[data-mouse-group]").forEach((node) => {
+          node.classList.remove("drop-ready", "drop-over", "drop-blocked", "dragover");
+        });
+        const hint = stage.querySelector(".mouse-drop-hint");
+        if (hint) {
+          hint.hidden = true;
+          hint.textContent = "";
+        }
+      }
+      document.body.style.cursor = "";
+    };
 
     const clearHover = () => {
       if (hovered) hovered.classList.remove("dragover");
       hovered = null;
+      dropKey = null;
     };
 
     const finish = () => {
@@ -1904,6 +1966,7 @@
       if (stopWatchingAbort) stopWatchingAbort();
       stopWatchingAbort = null;
       clearHover();
+      clearMouseDragUi();
       if (ghost) ghost.remove();
       ghost = null;
       item.classList.remove("dragging");
@@ -1929,26 +1992,33 @@
       }
       const under = document.elementFromPoint(moveEvent.clientX, moveEvent.clientY);
       const target = under ? under.closest("[data-device-key]") : null;
+      const key = target ? target.dataset.deviceKey : null;
+      const isMouse = S.device === "mouse";
+      const forbidden = isMouse && key === "M1";
       const valid =
-        target && !(S.device === "mouse" && target.dataset.deviceKey === "M1");
+        target && !(isMouse && (key === "M1" || !["M2", "M3", "M4", "M5"].includes(key)));
       const next = valid ? target : null;
-      if (next !== hovered) {
+      if (next !== hovered || key !== dropKey) {
         clearHover();
         hovered = next;
+        dropKey = valid ? key : null;
         if (hovered) hovered.classList.add("dragover");
+      }
+      if (isMouse) {
+        setMouseDragUi(dropKey, forbidden, moveEvent.clientX, moveEvent.clientY);
       }
     };
 
     const onUp = async (upEvent) => {
-      const dropped = hovered;
+      const droppedKey = dropKey;
       const wasDragging = dragging;
       finish();
       if (!wasDragging) return;
       // Evita que o clique disparado logo após soltar abra o editor da macro.
       S.suppressMacroClickUntil = Date.now() + 250;
-      if (dropped) {
+      if (droppedKey) {
         upEvent.preventDefault();
-        await bindMacroToKey(macroId, dropped.dataset.deviceKey);
+        await bindMacroToKey(macroId, droppedKey);
       }
     };
 
@@ -2134,86 +2204,138 @@
     document.addEventListener("pointercancel", onUp);
   }
 
-  function calloutClass(state, key) {
+  function calloutClass(state) {
     if (state.kind === "macro") return "bound";
     if (state.kind === "disabled") return "disabled";
     return "";
   }
 
-  function calloutMarkup(key, baseLabel, extraClass = "") {
-    const state = bindingState("mouse", key);
-    const info =
-      state.kind === "macro"
-        ? state.macro.name
-        : state.kind === "disabled"
-          ? t("macro.infoDisabled")
-          : t("macro.infoNone");
-    return `<button type="button" class="callout ${extraClass} ${calloutClass(state, key)}" data-device-key="${key}" data-callout-key="${key}" aria-label="${esc(baseLabel)} (${key}) — ${esc(info)}">
-      <span class="callout-label"><strong>${esc(baseLabel)} (${key})</strong><small>${esc(info)}</small></span>
-      <span class="callout-line"></span>
-      <span class="callout-dot"></span>
-    </button>`;
+  function mouseSideFill(state) {
+    return state.kind === "macro"
+      ? "var(--svg-side-active)"
+      : state.kind === "disabled"
+        ? "var(--svg-side-disabled)"
+        : "var(--svg-side-default)";
   }
 
-  function topCalloutMarkup(key, baseLabel) {
-    const state = bindingState("mouse", key);
-    const info =
-      state.kind === "macro"
-        ? state.macro.name
-        : state.kind === "disabled"
-          ? t("macro.infoDisabled")
-          : t("macro.infoNone");
-    const cls = calloutClass(state, key);
-    return `<div class="mouse-top-callout ${cls}" data-callout-wrap-key="${key}">
-      <button type="button" class="callout ${cls}" data-device-key="${key}" data-callout-key="${key}" aria-label="${esc(baseLabel)} (${key}) — ${esc(info)}">
-        <span class="callout-label"><strong>${esc(baseLabel)} (${key})</strong><small>${esc(info)}</small></span>
-      </button>
-      <span class="callout-line" aria-hidden="true"></span>
-      <span class="callout-dot" aria-hidden="true"></span>
-    </div>`;
+  function mouseSideStroke(state) {
+    return state.kind === "macro"
+      ? "var(--svg-side-active-stroke)"
+      : state.kind === "disabled"
+        ? "var(--svg-side-disabled-stroke)"
+        : "var(--outline-text)";
+  }
+
+  function mouseChipMarkup(key, name) {
+    const unbindLabel = esc(t("macro.unbind"));
+    return `<span class="callout-chip" title="${esc(name)}"><span class="callout-chip-name">${esc(name)}</span><button type="button" class="callout-chip-unbind" data-unbind-mouse="${key}" title="${unbindLabel}" aria-label="${unbindLabel}">${iconSvg("link_off")}</button></span>`;
+  }
+
+  function mouseCalloutInfo(key, state) {
+    if (key === "M1") {
+      return {
+        title: t("mouse.m1LegendTitle"),
+        subtitle: `<span class="callout-plain">${esc(t("mouse.m1LegendSubtitle"))}</span>`,
+        aria: t("mouse.m1Aria"),
+        cls: "locked",
+      };
+    }
+    const label = mouseKeyLabel(key);
+    const title = `${label} (${key})`;
+    if (state.kind === "macro") {
+      return {
+        title,
+        subtitle: mouseChipMarkup(key, state.macro.name),
+        aria: t("mouse.ariaMacro", { label, id: key, macro: state.macro.name }),
+        cls: "bound",
+      };
+    }
+    if (state.kind === "disabled") {
+      return {
+        title,
+        subtitle: `<span class="callout-plain">${esc(t("macro.infoDisabled"))}</span>`,
+        aria: t("mouse.ariaDisabled", { label, id: key }),
+        cls: "disabled",
+      };
+    }
+    return {
+      title,
+      subtitle: `<span class="callout-plain">${esc(t("macro.infoNone"))}</span>`,
+      aria: t("mouse.ariaNone", { label, id: key }),
+      cls: "",
+    };
+  }
+
+  function pixelStyle(rect) {
+    return `left:${rect.x}px;top:${rect.y}px;width:${rect.width}px;height:${rect.height}px`;
+  }
+
+  function mouseLineStyle(button) {
+    const { line, axis } = button;
+    const thickness = MouseLayout.CONSTANTS.lineThickness;
+    if (axis === "horizontal") {
+      return `left:${Math.min(line.x1, line.x2)}px;top:${line.y1 - thickness / 2}px;width:${Math.abs(line.x2 - line.x1)}px;height:${thickness}px`;
+    }
+    return `left:${line.x1 - thickness / 2}px;top:${Math.min(line.y1, line.y2)}px;width:${thickness}px;height:${Math.abs(line.y2 - line.y1)}px`;
+  }
+
+  function mouseCalloutMarkup(button, state) {
+    const info = mouseCalloutInfo(button.id, state);
+    const ariaDisabled = button.locked ? ' aria-disabled="true"' : "";
+    return `<div class="callout side-${button.side} ${info.cls}" role="button" tabindex="0" data-device-key="${button.id}" data-callout-key="${button.id}" data-mouse-group="${button.id}" aria-label="${esc(info.aria)}"${ariaDisabled} style="${pixelStyle(button.box)}">` +
+      `<span class="callout-label"><strong>${esc(info.title)}</strong><small class="callout-sub">${info.subtitle}</small></span>` +
+      `</div>`;
+  }
+
+  function mouseGroupMarkup(button) {
+    const state =
+      button.id === "M1" ? { kind: "default" } : bindingState("mouse", button.id);
+    const cls = button.locked ? "locked" : calloutClass(state);
+    const r = button.anchorRadius;
+    const dot = button.locked
+      ? ""
+      : `<span class="mouse-dot" aria-hidden="true" data-mouse-group="${button.id}" style="left:${button.anchor.x - r}px;top:${button.anchor.y - r}px;width:${r * 2}px;height:${r * 2}px"></span>`;
+    const hit = button.locked
+      ? ""
+      : `<span class="mouse-hit" aria-hidden="true" data-device-key="${button.id}" data-mouse-group="${button.id}" style="${pixelStyle(button.hitBox)}"></span>`;
+    const lock = button.locked
+      ? `<span class="m1-lock" data-device-key="M1" data-mouse-group="M1" data-mouse-hit="M1" aria-hidden="true" data-tooltip="${esc(t("mouse.m1CannotModifyTitle"))}" style="left:${button.anchor.x - r}px;top:${button.anchor.y - r}px;width:${r * 2}px;height:${r * 2}px">${icon("lock")}</span>`
+      : "";
+    return `<div class="mouse-callout-group ${cls}" data-mouse-group="${button.id}" data-callout-wrap-key="${button.id}">` +
+      `<span class="mouse-line" aria-hidden="true" data-mouse-group="${button.id}" style="${mouseLineStyle(button)}"></span>` +
+      `${dot}${hit}${mouseCalloutMarkup(button, state)}${lock}` +
+      `</div>`;
   }
 
   function mouseViewMarkup() {
-    const m4 = bindingState("mouse", "M4");
-    const m5 = bindingState("mouse", "M5");
-    const sideFill = (state) =>
-      state.kind === "macro"
-        ? "var(--svg-side-active)"
-        : state.kind === "disabled"
-          ? "var(--svg-side-disabled)"
-          : "var(--svg-side-default)";
-    const sideStroke = (state) =>
-      state.kind === "macro"
-        ? "var(--svg-side-active-stroke)"
-        : state.kind === "disabled"
-          ? "var(--svg-side-disabled-stroke)"
-          : "var(--svg-side-border)";
+    const M = MouseLayout.MOUSE;
+    const btn = MouseLayout.BY_ID;
+    const stateFor = (key) =>
+      key === "M1" ? { kind: "default" } : bindingState("mouse", key);
+    const stateClass = (key) => {
+      const state = stateFor(key);
+      return key === "M1" ? "m1" : calloutClass(state);
+    };
+    const shapeStroke = "var(--outline-text)";
+    const m4 = stateFor("M4");
+    const m5 = stateFor("M5");
     return `<div class="mouse-stage">
-      <svg viewBox="0 0 220 340" class="mouse-svg" aria-label="${esc(t("mouse.diagramAria"))}">
-        <line x1="110" y1="0" x2="110" y2="25" stroke="var(--svg-line)" stroke-width="3"/>
-        <rect x="35" y="25" width="150" height="290" rx="68" fill="var(--svg-body)" stroke="var(--svg-body-stroke)" stroke-width="2"/>
-        <path d="M 35 145 L 35 92 Q 35 42 73 31 L 110 25 L 110 145 Z" fill="var(--svg-m1)" stroke="var(--svg-stroke)" stroke-width="1.5" style="cursor:not-allowed">
-          <title>${esc(t("mouse.m1CannotModifyTitle"))}</title>
-        </path>
-        <path d="M 110 25 L 147 31 Q 185 42 185 92 L 185 145 L 110 145 Z" fill="var(--svg-m2)" stroke="var(--svg-stroke)" stroke-width="1.5" style="cursor:pointer" data-device-key="M2"/>
-        <rect x="98" y="65" width="24" height="48" rx="6" fill="var(--svg-wheel)" stroke="var(--svg-wheel-stroke)" stroke-width="2" style="cursor:pointer" data-device-key="M3"/>
-        <circle cx="110" cy="130" r="7" fill="var(--svg-wheel)" stroke="var(--svg-wheel-stroke)" stroke-width="2"/>
-        <rect x="27" y="135" width="8" height="36" rx="2" fill="${sideFill(m5)}" stroke="${sideStroke(m5)}" stroke-width="1.5" data-mouse-shape="M5"/>
-        <rect x="27" y="182" width="8" height="36" rx="2" fill="${sideFill(m4)}" stroke="${sideStroke(m4)}" stroke-width="1.5" data-mouse-shape="M4"/>
-        <rect x="20" y="128" width="18" height="50" fill="transparent" style="cursor:pointer" data-device-key="M5"/>
-        <rect x="20" y="175" width="18" height="50" fill="transparent" style="cursor:pointer" data-device-key="M4"/>
-      </svg>
-      <button type="button" class="m1-lock" data-tooltip="${esc(t("mouse.m1CannotModifyTitle"))}" aria-label="${esc(t("mouse.m1LockedAria"))}" tabindex="-1">
-        ${icon("lock")}
-      </button>
-      ${topCalloutMarkup("M3", mouseKeyLabel("M3"))}
-      ${calloutMarkup("M2", mouseKeyLabel("M2"), "callout-m2")}
-      ${calloutMarkup("M5", mouseKeyLabel("M5"), "callout-m5")}
-      ${calloutMarkup("M4", mouseKeyLabel("M4"), "callout-m4")}
-      <div class="mouse-legend">
-        <span>${t("mouse.legendM1")}</span>
-        <span>${t("mouse.legendSides")}</span>
+      <div class="mouse-diagram">
+        <svg viewBox="0 0 ${MouseLayout.VIEW.width} ${MouseLayout.VIEW.height}" class="mouse-svg" role="img" aria-label="${esc(t("mouse.diagramAria"))}">
+          <rect x="${M.body.x}" y="${M.body.y}" width="${M.body.width}" height="${M.body.height}" rx="${M.body.rx}" fill="var(--svg-body)" stroke="var(--svg-body-stroke)" stroke-width="2"/>
+          <path class="mouse-shape mouse-m1 ${stateClass("M1")}" data-mouse-group="M1" data-device-key="M1" d="${M.m1Path}" fill="var(--svg-m1)" stroke="${shapeStroke}" stroke-width="2" style="cursor:not-allowed">
+            <title>${esc(t("mouse.m1CannotModifyTitle"))}</title>
+          </path>
+          <path class="mouse-shape mouse-m2 ${stateClass("M2")}" data-mouse-group="M2" data-device-key="M2" d="${M.m2Path}" fill="var(--svg-m2)" stroke="${shapeStroke}" stroke-width="2" style="cursor:pointer"/>
+          <rect class="mouse-shape mouse-m3 ${stateClass("M3")}" data-mouse-group="M3" data-device-key="M3" x="${M.wheel.x}" y="${M.wheel.y}" width="${M.wheel.width}" height="${M.wheel.height}" rx="${M.wheel.rx}" fill="var(--svg-wheel)" stroke="${shapeStroke}" stroke-width="2" style="cursor:pointer"/>
+          <rect class="mouse-shape mouse-m5 ${stateClass("M5")}" data-mouse-shape="M5" data-mouse-group="M5" data-device-key="M5" x="${M.sideM5.x}" y="${M.sideM5.y}" width="${M.sideM5.width}" height="${M.sideM5.height}" rx="${M.sideM5.rx}" fill="${mouseSideFill(m5)}" stroke="${mouseSideStroke(m5)}" stroke-width="2" style="cursor:pointer"/>
+          <rect class="mouse-shape mouse-m4 ${stateClass("M4")}" data-mouse-shape="M4" data-mouse-group="M4" data-device-key="M4" x="${M.sideM4.x}" y="${M.sideM4.y}" width="${M.sideM4.width}" height="${M.sideM4.height}" rx="${M.sideM4.rx}" fill="${mouseSideFill(m4)}" stroke="${mouseSideStroke(m4)}" stroke-width="2" style="cursor:pointer"/>
+        </svg>
+        <div class="mouse-overlay">
+          ${MouseLayout.BUTTONS.map((button) => mouseGroupMarkup(button)).join("")}
+        </div>
       </div>
+      <div class="mouse-drop-hint" hidden></div>
     </div>`;
   }
 
@@ -2295,7 +2417,58 @@
     </div>`;
   }
 
+  function setMouseActiveKey(stage, key) {
+    if (!stage) return;
+    const current = stage.dataset.activeMouseKey || "";
+    if (current === (key || "")) return;
+    if (key) stage.dataset.activeMouseKey = key;
+    else delete stage.dataset.activeMouseKey;
+    stage.querySelectorAll("[data-mouse-group]").forEach((node) => {
+      node.classList.toggle("is-active", node.dataset.mouseGroup === key);
+    });
+  }
+
+  function bindMouseInteractions(root) {
+    root.querySelectorAll(".mouse-stage [data-mouse-group]").forEach((node) => {
+      if (node.dataset.mouseHoverBound) return;
+      node.dataset.mouseHoverBound = "1";
+      const key = node.dataset.mouseGroup;
+      const stage = () => node.closest(".mouse-stage");
+      node.addEventListener("pointerenter", () => setMouseActiveKey(stage(), key));
+      node.addEventListener("pointerleave", (event) => {
+        const to = event.relatedTarget;
+        if (to && to.closest && to.closest(`[data-mouse-group="${key}"]`)) return;
+        setMouseActiveKey(stage(), null);
+      });
+    });
+    root.querySelectorAll(".mouse-stage .callout").forEach((callout) => {
+      const key = callout.dataset.mouseGroup;
+      const stage = () => callout.closest(".mouse-stage");
+      callout.addEventListener("focus", () => setMouseActiveKey(stage(), key));
+      callout.addEventListener("blur", (event) => {
+        const to = event.relatedTarget;
+        if (to && to.closest && to.closest(`[data-mouse-group="${key}"]`)) return;
+        setMouseActiveKey(stage(), null);
+      });
+    });
+  }
+
   function bindDeviceKeys(root = document) {
+    bindMouseInteractions(root);
+    if (!root.dataset || !root.dataset.mouseUnbindBound) {
+      if (root.dataset) root.dataset.mouseUnbindBound = "1";
+      root.addEventListener("click", async (event) => {
+        const unbindButton =
+          event.target && event.target.closest
+            ? event.target.closest("[data-unbind-mouse]")
+            : null;
+        if (!unbindButton) return;
+        event.preventDefault();
+        event.stopPropagation();
+        const state = bindingState("mouse", unbindButton.dataset.unbindMouse);
+        if (state.kind === "macro") await unbindMacroBindings(state.macro.id);
+      });
+    }
     root.querySelectorAll("[data-device-key]").forEach((el) => {
       el.addEventListener("dragover", (event) => {
         if (S.device === "mouse" && el.dataset.deviceKey === "M1") return;
@@ -2311,7 +2484,43 @@
         if (!macroId) return;
         await bindMacroToKey(macroId, el.dataset.deviceKey);
       });
-      el.addEventListener("click", () => openButtonDialog(el.dataset.deviceKey));
+      el.addEventListener("click", (event) => {
+        if (event.target && event.target.closest && event.target.closest("[data-unbind-mouse]")) {
+          return;
+        }
+        const key = el.dataset.deviceKey;
+        if (S.device === "mouse") {
+          const callout = root.querySelector
+            ? root.querySelector(`.callout[data-callout-key="${key}"]`)
+            : null;
+          if (el.classList.contains("callout") && el.dataset.calloutKey === key) {
+            if (key === "M1") {
+              toast(t("device.m1CannotMacro"), "error");
+              return;
+            }
+            openButtonDialog(key);
+            return;
+          }
+          if (callout) callout.focus({ preventScroll: true });
+          if (key === "M1") {
+            toast(t("device.m1CannotMacro"), "error");
+            return;
+          }
+          openButtonDialog(key);
+          return;
+        }
+        openButtonDialog(key);
+      });
+      if (el.classList.contains("callout")) {
+        el.addEventListener("keydown", (event) => {
+          if (event.target && event.target.closest && event.target.closest("[data-unbind-mouse]")) {
+            return;
+          }
+          if (event.key !== "Enter" && event.key !== " ") return;
+          event.preventDefault();
+          el.click();
+        });
+      }
     });
   }
 
@@ -2343,6 +2552,11 @@
           ? t("macro.infoDisabled")
           : t("button.default");
     const isM1 = S.device === "mouse" && buttonId === "M1";
+    const active = document.activeElement;
+    dialogReturnFocus =
+      active && active.closest && active.closest(`.callout[data-callout-key="${buttonId}"]`)
+        ? active.closest(`.callout[data-callout-key="${buttonId}"]`)
+        : document.querySelector(`.callout[data-callout-key="${buttonId}"]`);
     const modal = openDialog({
       title: `${buttonId} — ${label}`,
       subtitle: t("button.current", { current }),
@@ -2682,10 +2896,36 @@
       </div>
     </div>
     <div class="canvas-hint">${esc(canvasHintText(device))}</div>
-    <div class="canvas-body">
+    <div class="canvas-body ${device === "mouse" ? "mouse-body" : ""}">
       ${device === "mouse" ? mouseViewMarkup() : keyboardViewMarkup()}
     </div>
     <div class="canvas-foot">${device === "keyboard" ? keyboardOptionsMarkup() : ""}</div>`;
+  }
+
+  function fitMouseStage(view) {
+    const stage = view?.querySelector(".mouse-stage");
+    const diagram = stage?.querySelector(".mouse-diagram");
+    if (!stage || !diagram) return;
+    const width = stage.clientWidth;
+    const height = stage.clientHeight;
+    if (!width || !height) return;
+    const scale = MouseLayout.fitScale(width, height);
+    const value = `scale(${scale})`;
+    if (diagram.style.transform !== value) diagram.style.transform = value;
+  }
+
+  function setupMouseStage(view) {
+    if (mouseStageObserver) {
+      mouseStageObserver.disconnect();
+      mouseStageObserver = null;
+    }
+    const stage = view?.querySelector(".mouse-stage");
+    if (!stage) return;
+    fitMouseStage(view);
+    if (typeof ResizeObserver !== "undefined") {
+      mouseStageObserver = new ResizeObserver(() => fitMouseStage(view));
+      mouseStageObserver.observe(stage);
+    }
   }
 
   function activeCanvasView() {
@@ -2752,41 +2992,32 @@
 
   function updateMouseCalloutElement(view, key) {
     const state = bindingState("mouse", key);
-    const baseLabel = mouseKeyLabel(key);
-    const info =
-      state.kind === "macro"
-        ? state.macro.name
-        : state.kind === "disabled"
-          ? t("macro.infoDisabled")
-          : t("macro.infoNone");
-    const cls = calloutClass(state, key);
-    view.querySelectorAll(`.callout[data-callout-key="${key}"]`).forEach((button) => {
-      button.classList.toggle("bound", cls === "bound");
-      button.classList.toggle("disabled", cls === "disabled");
-      setTextIfChanged(button.querySelector("small"), info);
-      setAttrIfChanged(button, "aria-label", `${baseLabel} (${key}) — ${info}`);
+    const info = mouseCalloutInfo(key, state);
+    const cls = info.cls;
+    view.querySelectorAll(`.callout[data-callout-key="${key}"]`).forEach((element) => {
+      element.classList.toggle("bound", cls === "bound");
+      element.classList.toggle("disabled", cls === "disabled");
+      const small = element.querySelector("small");
+      if (small && small.innerHTML !== info.subtitle) small.innerHTML = info.subtitle;
+      setAttrIfChanged(element, "aria-label", info.aria);
     });
-    const wrapper = view.querySelector(`[data-callout-wrap-key="${key}"]`);
-    if (wrapper) {
-      const wrapperClass = `mouse-top-callout ${cls}`;
-      if (wrapper.className !== wrapperClass) wrapper.className = wrapperClass;
+    view.querySelectorAll(`.mouse-callout-group[data-callout-wrap-key="${key}"]`).forEach((wrapper) => {
+      wrapper.classList.toggle("bound", cls === "bound");
+      wrapper.classList.toggle("disabled", cls === "disabled");
+    });
+    if (key === "M4" || key === "M5") {
+      const fill = mouseSideFill(state);
+      const stroke = mouseSideStroke(state);
+      view.querySelectorAll(`[data-mouse-shape="${key}"]`).forEach((shape) => {
+        setAttrIfChanged(shape, "fill", fill);
+        setAttrIfChanged(shape, "stroke", stroke);
+      });
+    } else if (key !== "M1") {
+      view.querySelectorAll(`.mouse-shape[data-mouse-group="${key}"]`).forEach((shape) => {
+        shape.classList.toggle("bound", cls === "bound");
+        shape.classList.toggle("disabled", cls === "disabled");
+      });
     }
-    const sideFill =
-      cls === "bound"
-        ? "var(--svg-side-active)"
-        : cls === "disabled"
-          ? "var(--svg-side-disabled)"
-          : "var(--svg-side-default)";
-    const sideStroke =
-      cls === "bound"
-        ? "var(--svg-side-active-stroke)"
-        : cls === "disabled"
-          ? "var(--svg-side-disabled-stroke)"
-          : "var(--svg-side-border)";
-    view.querySelectorAll(`[data-mouse-shape="${key}"]`).forEach((shape) => {
-      setAttrIfChanged(shape, "fill", sideFill);
-      setAttrIfChanged(shape, "stroke", sideStroke);
-    });
   }
 
   function syncCanvasBindings(view, device) {
@@ -2918,6 +3149,7 @@
     newView.innerHTML = canvasViewMarkup(device);
     bindCanvasControls(newView, device);
     bindDeviceKeys(newView);
+    setupMouseStage(newView);
     if (device === "keyboard") {
       const { size, layout } = keyboardSettings();
       deviceView.keyboardKey = `${size}:${layout}`;
@@ -3099,6 +3331,7 @@
     const view = activeCanvasView();
     bindCanvasControls(view, device);
     bindDeviceKeys(view);
+    setupMouseStage(view);
     bindDeviceResizer();
     bindNoticeDismiss();
     syncPauseIndicators();

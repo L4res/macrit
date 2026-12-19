@@ -1932,171 +1932,301 @@ body.step-dragging {
 
 /* Mouse diagram */
 
+.mouse-body {
+  min-height: 0;
+  overflow: hidden;
+  padding: 8px 0;
+}
+
 .mouse-stage {
   position: relative;
   width: 100%;
-  max-width: 800px;
-  height: 540px;
+  height: 100%;
+  flex: 1 1 auto;
+  min-height: 0;
   display: flex;
   align-items: center;
   justify-content: center;
+  overflow: hidden;
+}
+
+.mouse-diagram {
+  position: relative;
+  width: 660px;
+  height: 418px;
+  flex: 0 0 auto;
+  transform-origin: center center;
 }
 
 .mouse-svg {
-  width: 200px;
-  height: 340px;
+  position: absolute;
+  inset: 0;
+  width: 660px;
+  height: 418px;
+  display: block;
   filter: var(--shadow-mouse);
+}
+
+.mouse-svg .mouse-shape {
+  transition: stroke 120ms ease-out, stroke-width 120ms ease-out, fill 120ms ease-out;
+}
+
+.mouse-svg .mouse-shape.mouse-m2.bound,
+.mouse-svg .mouse-shape.mouse-m3.bound {
+  stroke: var(--primary);
+}
+
+.mouse-svg .mouse-shape.is-active {
+  stroke: var(--primary);
+  stroke-width: 2.5;
+}
+
+.mouse-overlay {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.mouse-callout-group {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.mouse-line {
+  position: absolute;
+  background: var(--outline-text);
+  border-radius: 1px;
+  pointer-events: none;
+  transition: background-color 120ms ease-out;
+}
+
+.mouse-dot {
+  position: absolute;
+  box-sizing: border-box;
+  border-radius: 50%;
+  border: 1.5px solid var(--outline-text);
+  background: var(--surface-lowest);
+  pointer-events: none;
+  transition: background-color 120ms ease-out, border-color 120ms ease-out;
+}
+
+.mouse-callout-group.bound .mouse-line {
+  background: var(--primary);
+}
+
+.mouse-callout-group.bound .mouse-dot {
+  background: var(--primary);
+  border-color: var(--primary);
+}
+
+.mouse-callout-group.disabled .mouse-line {
+  background: var(--outline-text);
+}
+
+.mouse-callout-group.disabled .mouse-dot {
+  background: transparent;
+  border-color: var(--error);
+}
+
+.mouse-hit {
+  position: absolute;
+  pointer-events: auto;
+  cursor: pointer;
+  background: transparent;
 }
 
 .callout {
   position: absolute;
+  box-sizing: border-box;
   display: flex;
-  align-items: center;
-  gap: 8px;
+  flex-direction: column;
+  justify-content: center;
+  align-items: flex-start;
+  gap: 2px;
   border: 0;
   background: transparent;
   color: var(--on-surface);
-  padding: 5px 6px;
+  padding: 6px 10px;
   border-radius: var(--radius);
   transition: background-color 120ms ease-out;
+  cursor: pointer;
+  font: inherit;
+  text-align: left;
+  pointer-events: auto;
 }
 
-.callout:hover {
+.callout.side-left {
+  align-items: flex-end;
+  text-align: right;
+}
+
+.callout.side-right {
+  align-items: flex-start;
+  text-align: left;
+}
+
+.callout.side-top {
+  align-items: center;
+  text-align: center;
+}
+
+.callout.locked {
+  cursor: not-allowed;
+}
+
+.callout:hover,
+.callout.is-active {
   background: var(--surface-hover);
+}
+
+.callout:focus {
+  outline: none;
+}
+
+.callout:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+
+.mouse-callout-group.is-active .mouse-line {
+  background: var(--primary);
+}
+
+.mouse-callout-group.is-active .mouse-dot {
+  border-color: var(--primary);
+  background: var(--primary);
+}
+
+.mouse-callout-group.disabled.is-active .mouse-dot {
+  background: transparent;
+  border-color: var(--error);
 }
 
 .callout-label {
   display: flex;
   flex-direction: column;
-  align-items: flex-start;
-  gap: 1px;
+  align-items: inherit;
+  gap: 2px;
+  width: 100%;
+  min-width: 0;
   white-space: nowrap;
 }
 
 .callout-label strong {
   font-size: 12.5px;
+  line-height: 17px;
+  height: 17px;
   font-weight: 600;
-}
-
-.callout-label small {
-  font-family: var(--font-mono);
-  font-size: 9.5px;
-  color: var(--on-surface-variant);
-  max-width: 190px;
+  max-width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
-.callout-line {
-  height: 1px;
-  width: 92px;
-  background: var(--outline);
-  flex: 0 0 auto;
-}
-
-.callout-dot {
-  width: 12px;
-  height: 12px;
-  border-radius: 50%;
-  border: 2px solid var(--surface-lowest);
-  background: var(--on-surface);
-  flex: 0 0 auto;
-}
-
-.callout.bound .callout-line,
-.callout.bound .callout-dot {
-  background: var(--primary);
-}
-.callout.bound .callout-dot {
-  border-color: var(--surface-lowest);
-}
 .callout.bound .callout-label strong {
   color: var(--primary);
 }
-.callout.disabled .callout-line,
-.callout.disabled .callout-dot {
-  background: var(--outline);
-}
+
 .callout.disabled .callout-label strong {
   color: var(--on-surface-variant);
   text-decoration: line-through;
 }
-.callout.disabled .callout-dot {
-  background: transparent;
-  border-color: var(--error);
-}
-.callout.dragover {
-  background: var(--accent-soft);
-  outline: 1px dashed var(--primary);
+
+.callout-sub {
+  display: block;
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  line-height: 15px;
+  height: 15px;
+  max-width: 100%;
+  min-width: 0;
+  color: var(--on-surface-variant);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
-.mouse-top-callout {
-  position: absolute;
-  top: 24px;
-  left: 50%;
-  transform: translateX(-50%);
-  display: flex;
-  flex-direction: column;
+.callout-label small {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  text-align: inherit;
+}
+
+.callout-plain {
+  display: block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.callout-chip {
+  position: relative;
+  display: inline-flex;
   align-items: center;
-  gap: 4px;
-  pointer-events: none;
+  max-width: 100%;
+  min-width: 0;
+  height: 15px;
+  box-sizing: border-box;
+  padding: 0 17px 0 5px;
+  border-radius: 3px;
+  background: var(--primary);
+  color: var(--on-primary);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  line-height: 15px;
+  vertical-align: top;
 }
 
-.mouse-top-callout .callout {
-  position: static;
+.callout-chip-name {
+  display: block;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.callout-chip-unbind {
+  position: absolute;
+  top: 0;
+  right: 0;
+  width: 16px;
+  height: 15px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 0;
+  border-left: 1px solid var(--primary-hover);
+  border-radius: 0 3px 3px 0;
+  background: var(--primary);
+  color: var(--on-primary);
+  cursor: pointer;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 100ms ease-out, background-color 100ms ease-out;
+}
+
+.callout-chip-unbind .icon-svg {
+  width: 11px;
+  height: 11px;
+}
+
+.callout-chip:hover .callout-chip-unbind,
+.callout-chip:focus-within .callout-chip-unbind {
+  opacity: 1;
   pointer-events: auto;
 }
 
-.mouse-top-callout .callout-line {
-  width: 1px;
-  height: 111px;
-  pointer-events: none;
-}
-
-.mouse-top-callout .callout-dot {
-  pointer-events: none;
-}
-
-.mouse-top-callout.bound .callout-line,
-.mouse-top-callout.bound .callout-dot {
-  background: var(--primary);
-}
-
-.mouse-top-callout.bound .callout-dot {
-  border-color: var(--surface-lowest);
-}
-
-.mouse-top-callout.disabled .callout-line,
-.mouse-top-callout.disabled .callout-dot {
-  background: var(--outline);
-}
-
-.mouse-top-callout.disabled .callout-dot {
-  background: transparent;
-  border-color: var(--error);
-}
-.callout-m2 {
-  top: 163px;
-  left: calc(50% + 24px);
-  flex-direction: row-reverse;
-}
-.callout-m5 {
-  top: 231px;
-  right: calc(50% + 62px);
-}
-.callout-m4 {
-  top: 278px;
-  right: calc(50% + 62px);
+.callout-chip-unbind:hover,
+.callout-chip-unbind:focus-visible {
+  background: var(--primary-hover);
+  outline: none;
 }
 
 .m1-lock {
   position: absolute;
-  /* Centro visível do M1 (sem a roda do botão do meio e sem a divisória
-     horizontal do corpo) no palco: 65,6 / 196,5 px. Círculo de 30 px. */
-  left: calc(50% - 49.4px);
-  top: 181.5px;
-  width: 30px;
-  height: 30px;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -2106,11 +2236,13 @@ body.step-dragging {
   background: var(--lock-bg);
   color: var(--lock-color);
   cursor: not-allowed;
+  pointer-events: auto;
   z-index: 2;
+  box-sizing: border-box;
 }
 
 .m1-lock .material-symbols-outlined {
-  font-size: 17px;
+  font-size: 20px;
   /* O corpo (moldura) pesa mais que a haste (arco): o centroide por área do
      glifo fica ~0,5 px abaixo do centro da caixa. Sobe só o ícone para o
      conjunto parecer centrado, sem mudar o tamanho do cadeado. */
@@ -2142,25 +2274,71 @@ body.step-dragging {
   transform: translate(-50%, 0);
 }
 
-.mouse-legend {
-  position: absolute;
-  right: 0;
-  bottom: 0;
-  border: 1px solid var(--outline-variant);
-  background: var(--surface-container);
-  border-radius: var(--radius);
-  padding: 8px 10px;
-  font-family: var(--font-mono);
-  font-size: 9.5px;
-  color: var(--on-surface-variant);
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
+.m1-lock.is-active {
+  border-color: var(--primary);
+  color: var(--primary);
 }
 
-.mouse-legend b {
-  color: var(--primary);
-  font-weight: 500;
+/* Drag a macro over the mouse: valid areas (M2..M5) get a soft outline, the
+   hovered one is reinforced, and M1 is blocked with a short message. */
+.mouse-drop-mode .mouse-callout-group.drop-ready .callout {
+  outline: 1px dashed var(--accent-border-soft, var(--primary));
+  outline-offset: 2px;
+}
+
+.mouse-drop-mode .mouse-shape.drop-ready {
+  stroke: var(--accent-border-soft, var(--primary));
+  stroke-width: 2;
+  stroke-dasharray: 4 2;
+}
+
+.mouse-drop-mode .mouse-callout-group.drop-over .callout {
+  outline: 2px solid var(--primary);
+  background: var(--accent-soft);
+}
+
+.mouse-drop-mode .mouse-shape.drop-over {
+  stroke: var(--primary);
+  stroke-width: 2.5;
+  stroke-dasharray: none;
+}
+
+.mouse-drop-mode .mouse-callout-group.drop-over .mouse-line,
+.mouse-drop-mode .mouse-callout-group.drop-over .mouse-dot {
+  background: var(--primary);
+  border-color: var(--primary);
+}
+
+.mouse-drop-mode .mouse-callout-group.drop-blocked .callout,
+.mouse-drop-mode .mouse-shape.drop-blocked,
+.mouse-drop-mode .m1-lock.drop-blocked {
+  cursor: not-allowed;
+}
+
+.mouse-drop-mode .mouse-shape.drop-blocked {
+  stroke: var(--error);
+  stroke-width: 2;
+  stroke-dasharray: 3 2;
+}
+
+.mouse-drop-hint {
+  position: fixed;
+  z-index: 1200;
+  padding: 5px 8px;
+  border: 1px solid var(--outline);
+  border-radius: var(--radius);
+  background: var(--surface-lowest);
+  color: var(--on-surface);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  line-height: 1.3;
+  white-space: nowrap;
+  pointer-events: none;
+  box-shadow: var(--shadow-menu);
+}
+
+.mouse-drop-hint[hidden] {
+  display: none;
 }
 
 /* Keyboard */
@@ -3287,22 +3465,6 @@ body.step-dragging {
 
 .hidden {
   display: none !important;
-}
-
-@media (max-width: 1100px) {
-  .callout-line {
-    width: 48px;
-  }
-  .mouse-top-callout .callout-line {
-    width: 1px;
-  }
-  .callout-m2 {
-    left: calc(50% + 30px);
-  }
-  .callout-m5,
-  .callout-m4 {
-    right: calc(50% + 54px);
-  }
 }
 
 @media (max-width: 900px) {

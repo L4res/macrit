@@ -1148,9 +1148,203 @@ test(
       assert.equal(afterResetM4.bound, false);
       assert.equal(afterResetM4.disabled, false);
       assert.equal(afterResetM4.fill, "var(--svg-side-default)");
-      assert.equal(afterResetM4.stroke, "var(--svg-side-border)");
+      assert.equal(afterResetM4.stroke, "var(--outline-text)");
       assert.equal(afterResetM4.badge, false);
       assert.equal(afterResetM4.hint.includes("VÍNCULO"), false);
+
+      // Mouse chip bind/unbind keeps the SVG and measures: bind M2, check the
+      // chip, unbind using the chip's own button and check the SVG node stays.
+      const bindM2 = await measure(
+        cdp,
+        "(m5) bind mouse M2 via drop",
+        `
+          window.__mouseSvg = document.querySelector('.mouse-stage svg');
+          const el = document.querySelector('.callout[data-callout-key="M2"]');
+          const event = new Event("drop", { bubbles: true, cancelable: true });
+          event.dataTransfer = { getData: () => "m3" };
+          el.dispatchEvent(event);
+          await __T.wait(70);
+        `,
+      );
+      summary.push(bindM2);
+      assertContainers(bindM2, { body: true, map: true });
+      const chipState = await evaluate(
+        cdp,
+        `(() => {
+          const callout = document.querySelector('.callout[data-callout-key="M2"]');
+          return {
+            sameSvg: document.querySelector('.mouse-stage svg') === window.__mouseSvg,
+            bound: callout.classList.contains("bound"),
+            chip: callout.querySelector(".callout-chip-name")?.textContent || "",
+            chipTitle: callout.querySelector(".callout-chip")?.getAttribute("title") || "",
+            unbindButton: Boolean(callout.querySelector("[data-unbind-mouse]")),
+          };
+        })()`,
+      );
+      assert.deepEqual(chipState, {
+        sameSvg: true,
+        bound: true,
+        chip: "Macro 03",
+        chipTitle: "Macro 03",
+        unbindButton: true,
+      });
+
+      const unbindChip = await measure(
+        cdp,
+        "(m6) unbind mouse M2 via chip",
+        `
+          document.querySelector('.callout[data-callout-key="M2"] [data-unbind-mouse]').click();
+          await __T.wait(70);
+        `,
+      );
+      summary.push(unbindChip);
+      assertContainers(unbindChip, { body: true, map: true });
+      const mouseGeometry = await evaluate(
+        cdp,
+        `(() => {
+          const center = (el) => {
+            const r = el.getBoundingClientRect();
+            return { x: r.x + r.width / 2, y: r.y + r.height / 2, r };
+          };
+          const distance = (a, b) => Math.max(
+            a.left - b.right, b.left - a.right, a.top - b.bottom, b.top - a.bottom, 0,
+          );
+          const overlaps = (a, b) => a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
+          const out = {
+            sameSvg: document.querySelector('.mouse-stage svg') === window.__mouseSvg,
+            m2BoundAfterUnbind: document.querySelector('.callout[data-callout-key="M2"]').classList.contains("bound"),
+            stage: document.querySelector(".mouse-stage").getBoundingClientRect(),
+            diagram: document.querySelector(".mouse-diagram").getBoundingClientRect(),
+            canvasScrollFits: (() => {
+              const canvas = document.querySelector(".device-canvas");
+              return canvas.scrollHeight <= canvas.clientHeight + 1;
+            })(),
+            buttons: {},
+          };
+          for (const key of ["M1", "M2", "M3", "M4", "M5"]) {
+            const box = document.querySelector('.callout[data-callout-key="' + key + '"]');
+            const line = document.querySelector('.mouse-line[data-mouse-group="' + key + '"]');
+            const dot = document.querySelector('.mouse-dot[data-mouse-group="' + key + '"]');
+            const lock = document.querySelector('.m1-lock');
+            const shape = document.querySelector('[data-mouse-group="' + key + '"].mouse-shape');
+            const marker = key === "M1" ? lock : dot;
+            const boxRect = box.getBoundingClientRect();
+            const lineRect = line.getBoundingClientRect();
+            const markerRect = marker.getBoundingClientRect();
+            const shapeRect = shape.getBoundingClientRect();
+            const bc = center(box);
+            const lc = center(line);
+            const mc = center(marker);
+            const sc = center(shape);
+            out.buttons[key] = {
+              boxCenter: { x: bc.x, y: bc.y },
+              lineCenter: { x: lc.x, y: lc.y },
+              markerCenter: { x: mc.x, y: mc.y },
+              shapeCenter: { x: sc.x, y: sc.y },
+              boxDotGap: distance(boxRect, markerRect),
+              lineOutsideBox: !(lineRect.left < boxRect.right - 0.5 && lineRect.right > boxRect.left + 0.5 && lineRect.top < boxRect.bottom - 0.5 && lineRect.bottom > boxRect.top + 0.5),
+              boxBoxOverlapShape: overlaps(boxRect, shapeRect),
+            };
+          }
+          out.m5m4Gap = distance(
+            document.querySelector('.callout[data-callout-key="M5"]').getBoundingClientRect(),
+            document.querySelector('.callout[data-callout-key="M4"]').getBoundingClientRect(),
+          );
+          const d = out.diagram;
+          out.boxesInsideDiagram = ["M1", "M2", "M3", "M4", "M5"].every((key) => {
+            const r = document.querySelector('.callout[data-callout-key="' + key + '"]').getBoundingClientRect();
+            return r.left >= d.left - 0.5 && r.top >= d.top - 0.5 && r.right <= d.right + 0.5 && r.bottom <= d.bottom + 0.5;
+          });
+          return out;
+        })()`,
+      );
+      assert.equal(mouseGeometry.sameSvg, true);
+      assert.equal(mouseGeometry.m2BoundAfterUnbind, false);
+      assert.equal(mouseGeometry.boxesInsideDiagram, true);
+      assert.equal(mouseGeometry.canvasScrollFits, true, "mouse canvas should not scroll vertically");
+      for (const key of ["M1", "M2", "M3", "M4", "M5"]) {
+        const b = mouseGeometry.buttons[key];
+        const horizontal = key !== "M3";
+        const axis = (center) => (horizontal ? center.y : center.x);
+        assert.ok(
+          Math.abs(axis(b.boxCenter) - axis(b.lineCenter)) <= 0.5,
+          `${key}: line axis vs box centre off by ${Math.abs(axis(b.boxCenter) - axis(b.lineCenter))}`,
+        );
+        assert.ok(
+          Math.abs(axis(b.boxCenter) - axis(b.markerCenter)) <= 0.5,
+          `${key}: marker axis vs box centre off by ${Math.abs(axis(b.boxCenter) - axis(b.markerCenter))}`,
+        );
+        assert.ok(
+          Math.abs(axis(b.markerCenter) - axis(b.shapeCenter)) <= 0.5,
+          `${key}: marker axis vs physical button off by ${Math.abs(axis(b.markerCenter) - axis(b.shapeCenter))}`,
+        );
+        assert.ok(b.boxDotGap >= 9.5, `${key}: box/dot gap ${b.boxDotGap}`);
+        assert.ok(b.boxBoxOverlapShape === false, `${key}: box overlaps physical button ${JSON.stringify(b)}`);
+      }
+      assert.ok(mouseGeometry.m5m4Gap >= 11.9, `M5/M4 box gap ${mouseGeometry.m5m4Gap}`);
+
+      // Keyboard access (B6): logical Tab order, full aria-labels, M1 is
+      // announced as protected and only shows the blocking toast, Enter opens
+      // the dialog for other buttons and Escape closes it returning focus.
+      const mouseA11y = await evaluate(
+        cdp,
+        `(async () => {
+          const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+          const callouts = [...document.querySelectorAll(".mouse-stage .callout[data-callout-key]")];
+          const order = callouts.map((el) => el.dataset.calloutKey);
+          const focusables = callouts.filter((el) => el.tabIndex >= 0 && !el.disabled);
+          const labels = Object.fromEntries(callouts.map((el) => [el.dataset.calloutKey, el.getAttribute("aria-label")]));
+          const ariaDisabledM1 = callouts[0].getAttribute("aria-disabled");
+          const m1 = document.querySelector('.callout[data-callout-key="M1"]');
+          m1.focus();
+          m1.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+          await wait(20);
+          const m1Result = {
+            modalOpen: Boolean(document.querySelector("#modal-root .modal")),
+            toast: (document.querySelector("#toast-root")?.textContent || "").trim(),
+            focusClass: document.activeElement === m1 ? "callout" : document.activeElement?.className || "",
+          };
+          const m2 = document.querySelector('.callout[data-callout-key="M2"]');
+          m2.focus();
+          m2.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+          await wait(30);
+          const dialogOpen = Boolean(document.querySelector("#modal-root .modal"));
+          const dialogTitle = document.querySelector("#modal-root .modal h2")?.textContent || "";
+          document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+          await wait(30);
+          return {
+            order,
+            focusableCount: focusables.length,
+            labels,
+            ariaDisabledM1,
+            m1Result,
+            dialogOpen,
+            dialogTitle,
+            dialogClosed: !document.querySelector("#modal-root .modal"),
+            focusReturned: document.activeElement === m2,
+            m1Cursor: getComputedStyle(m1).cursor,
+            m2Cursor: getComputedStyle(m2).cursor,
+          };
+        })()`,
+      );
+      assert.deepEqual(mouseA11y.order, ["M1", "M2", "M3", "M4", "M5"]);
+      assert.equal(mouseA11y.focusableCount, 5);
+      assert.deepEqual(mouseA11y.labels, {
+        M1: "Clique principal (M1): protegido, não recebe macros",
+        M2: "Clique secundário (M2): sem macro. Enter para configurar",
+        M3: "Clique do meio (M3): sem macro. Enter para configurar",
+        M4: "Retroceder (M4): sem macro. Enter para configurar",
+        M5: "Avançar (M5): desativado. Enter para configurar",
+      });
+      assert.equal(mouseA11y.ariaDisabledM1, "true");
+      assert.equal(mouseA11y.m1Result.modalOpen, false);
+      assert.ok(mouseA11y.m1Result.toast.length > 0, "M1 Enter should show the blocking toast");
+      assert.equal(mouseA11y.dialogOpen, true, "Enter on M2 should open the button dialog");
+      assert.ok(mouseA11y.dialogTitle.includes("M2"), "dialog title should identify M2");
+      assert.equal(mouseA11y.dialogClosed, true, "Escape should close the dialog");
+      assert.equal(mouseA11y.focusReturned, true, "focus should return to the callout");
+      assert.equal(mouseA11y.m1Cursor, "not-allowed");
+      assert.equal(mouseA11y.m2Cursor, "pointer");
 
       // Print the per-action mutation report so failures are easy to diagnose.
       const report = summary
