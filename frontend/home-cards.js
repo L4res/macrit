@@ -6,14 +6,18 @@
     typeof module === "object" && module.exports
       ? require("./keyboard-layout.js")
       : root.MacritKeyboardLayout;
-  const api = factory(keyboardLayout);
+  const mouseLayout =
+    typeof module === "object" && module.exports
+      ? require("./mouse-layout.js")
+      : root.MacritMouseLayout;
+  const api = factory(keyboardLayout, mouseLayout);
   if (typeof module === "object" && module.exports) {
     module.exports = api;
   }
   if (root) {
     root.MacritHomeCards = api;
   }
-})(typeof globalThis !== "undefined" ? globalThis : this, function (KeyboardLayout) {
+})(typeof globalThis !== "undefined" ? globalThis : this, function (KeyboardLayout, MouseLayout) {
   // Teclas neutras da pré-visualização quando ainda não há vínculo (ou quando
   // há só um vínculo e ele precisa de companhia). A ordem é a de exibição.
   const SAMPLE_KEYS = Object.freeze(["Escape", "F1", "KeyQ", "KeyW", "KeyE", "KeyR"]);
@@ -23,19 +27,46 @@
   const KEYBOARD_PREVIEW_LIMIT = 6;
   const NAME_MAX = 32;
 
-  // Geometria única do mini mouse da tela inicial. O viewBox 64x96 é
-  // renderizado em 40x60 px (escala 0,625); corpo, roda e botões laterais
-  // compartilham o eixo x = 32. Só os preenchimentos mudam entre os estados.
+  // Razões medidas no mouse grande da aba Mouse (frontend/mouse-layout.js).
+  // Elas são copiadas para o mini em vez de alterar o desenho grande, que
+  // continua sendo a fonte da verdade visual. Só o mini usa estes valores.
+  const MOUSE_RATIOS = Object.freeze((() => {
+    const source = MouseLayout.MOUSE;
+    const body = source.body;
+    const m5 = source.sideM5;
+    const m4 = source.sideM4;
+    return {
+      bodyWidthOverHeight: body.width / body.height,
+      dividerFromTop: (source.splitY - body.y) / body.height,
+      wheelWidth: source.wheel.width / body.width,
+      wheelHeight: source.wheel.height / body.height,
+      wheelTop: (source.wheel.y - body.y) / body.height,
+      sideM5Center: (m5.y + m5.height / 2 - body.y) / body.height,
+      sideM4Center: (m4.y + m4.height / 2 - body.y) / body.height,
+      sideHeight: m5.height / body.height,
+      sideGap: (m4.y - (m5.y + m5.height)) / body.height,
+      sideWidth: m5.width / body.width,
+      sideCenterOffset: (body.x - (m5.x + m5.width / 2)) / body.width,
+      cornerRadius: body.rx / body.width,
+    };
+  })());
+
+  // Geometria única do mini mouse da tela inicial. O viewBox 64x100 é
+  // renderizado em 41x64 px; corpo, roda e botões laterais compartilham o
+  // eixo x = 32. As coordenadas arredondam as razões do mouse grande para
+  // unidades inteiras, o que mantém o traço nítido em 100%, 125% e 150%.
+  // Só os preenchimentos mudam entre os estados com 0 a 4 botões ativos.
   const MOUSE_PREVIEW = Object.freeze({
-    viewBox: "0 0 64 96",
-    width: 40,
-    height: 60,
-    body: Object.freeze({ x: 14, y: 4, width: 36, height: 88, rx: 18 }),
-    divider: "M14 44H50M32 4V44",
-    m2: "M32 4A18 18 0 0 1 50 22V44H32Z",
-    wheel: Object.freeze({ x: 29, y: 14, width: 6, height: 13, rx: 3 }),
-    sideM5: Object.freeze({ x: 9, y: 52, width: 6, height: 13, rx: 2.5 }),
-    sideM4: Object.freeze({ x: 9, y: 69, width: 6, height: 13, rx: 2.5 }),
+    viewBox: "0 0 64 100",
+    width: 41,
+    height: 64,
+    body: Object.freeze({ x: 8, y: 3, width: 48, height: 94, rx: 24 }),
+    dividerY: 42,
+    divider: "M8 42H56M32 3V42",
+    m2: "M32 3A24 24 0 0 1 56 27V42H32Z",
+    wheel: Object.freeze({ x: 27, y: 16, width: 10, height: 18, rx: 5 }),
+    sideM5: Object.freeze({ x: 5, y: 36, width: 6, height: 12, rx: 2.5 }),
+    sideM4: Object.freeze({ x: 5, y: 54, width: 6, height: 12, rx: 2.5 }),
   });
 
   function rectAttrs(rect) {
@@ -315,6 +346,7 @@
   return {
     SAMPLE_KEYS,
     MOUSE_BUTTONS,
+    MOUSE_RATIOS,
     MOUSE_PREVIEW,
     KEYBOARD_PREVIEW_LIMIT,
     NAME_MAX,

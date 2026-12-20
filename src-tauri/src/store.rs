@@ -97,7 +97,7 @@ fn write_temp_file(parent: &Path, contents: &str) -> Result<PathBuf, String> {
     Ok(tmp)
 }
 
-fn write_contents_to_path(path: &Path, contents: &str) -> Result<(), String> {
+pub fn write_contents_to_path(path: &Path, contents: &str) -> Result<(), String> {
     let parent = path
         .parent()
         .ok_or_else(|| storage_error("storagePath", "caminho sem pasta"))?;
@@ -176,7 +176,7 @@ fn avoid_reserved(stem: &str) -> String {
 /// Windows-safe file name stem derived only from the display name. The display
 /// name inside the JSON is never modified. IDs keep identifying profiles; the
 /// file name is just a human-friendly label.
-fn sanitize_profile_file_stem(name: &str) -> String {
+pub fn sanitize_profile_file_stem(name: &str) -> String {
     let mut mapped = String::with_capacity(name.len());
     for character in name.chars() {
         if character.is_control()

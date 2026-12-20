@@ -13,6 +13,7 @@ const net = require("node:net");
 const os = require("node:os");
 const path = require("node:path");
 const { spawn } = require("node:child_process");
+const MouseLayout = require("../frontend/mouse-layout.js");
 
 const FRONTEND = path.join(__dirname, "..", "frontend");
 const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -712,11 +713,12 @@ test(
 
       // Mini mouse: geometria renderizada, alinhamento e estados 0/4 ativos.
       const emptyMouse = await evaluate(cdp, `window.__T.mouseGeometry()`);
-      assert.equal(emptyMouse.viewBox, "0 0 64 96");
+      assert.equal(emptyMouse.viewBox, "0 0 64 100");
       assert.equal(emptyMouse.overflow, "visible");
       assert.equal(emptyMouse.shapeRendering, "geometricPrecision");
-      assert.equal(emptyMouse.width, 40);
-      assert.equal(emptyMouse.height, 60);
+      assert.equal(emptyMouse.divider.strokeWidth, "1.5px");
+      assert.equal(emptyMouse.width, 41);
+      assert.equal(emptyMouse.height, 64);
       assert.ok(emptyMouse.top >= emptyMouse.preview.top + 1, "mouse must not be clipped at the top");
       assert.ok(emptyMouse.bottom <= emptyMouse.preview.bottom - 1, "mouse must not be clipped at the bottom");
       assert.ok(Math.abs(emptyMouse.textLeft - emptyMouse.right - 14) <= 0.5, "14px between drawing and text");
@@ -725,10 +727,24 @@ test(
         true,
         "drawing must be vertically centered in the stripe",
       );
+      const bigMouse = MouseLayout.MOUSE;
+      assert.ok(
+        Math.abs(
+          emptyMouse.body.width / emptyMouse.body.height -
+            bigMouse.body.width / bigMouse.body.height,
+        ) <= 0.03,
+        "mini body ratio must match the large mouse",
+      );
+      const miniCenter = (button) =>
+        (button.y + button.height / 2 - emptyMouse.body.y) / emptyMouse.body.height;
+      const bigCenter = (side) =>
+        (side.y + side.height / 2 - bigMouse.body.y) / bigMouse.body.height;
+      assert.ok(Math.abs(miniCenter(emptyMouse.buttons.M5) - bigCenter(bigMouse.sideM5)) <= 0.02);
+      assert.ok(Math.abs(miniCenter(emptyMouse.buttons.M4) - bigCenter(bigMouse.sideM4)) <= 0.02);
       assert.ok(emptyMouse.buttons.M3.x + emptyMouse.buttons.M3.width / 2 === 32, "wheel centered at x=32");
       assert.equal(emptyMouse.buttons.M4.x, emptyMouse.buttons.M5.x);
       assert.equal(emptyMouse.buttons.M4.width, emptyMouse.buttons.M5.width);
-      assert.equal(emptyMouse.buttons.M4.y - (emptyMouse.buttons.M5.y + emptyMouse.buttons.M5.height), 4);
+      assert.equal(emptyMouse.buttons.M4.y - (emptyMouse.buttons.M5.y + emptyMouse.buttons.M5.height), 6);
       assert.ok(Object.values(emptyMouse.buttons).every((button) => !button.active));
       assert.equal(new Set(Object.values(emptyMouse.buttons).map((button) => button.fill)).size, 1);
 
@@ -740,8 +756,8 @@ test(
         140,
       );
       const allMouse = await evaluate(cdp, `window.__T.mouseGeometry()`);
-      assert.equal(allMouse.width, 40);
-      assert.equal(allMouse.height, 60);
+      assert.equal(allMouse.width, 41);
+      assert.equal(allMouse.height, 64);
       assert.deepEqual(allMouse.body, emptyMouse.body, "body geometry must not change with state");
       assert.deepEqual(allMouse.divider, emptyMouse.divider, "divider geometry must not change with state");
       assert.deepEqual(
@@ -766,8 +782,8 @@ test(
         });
         await delay(120);
         const scaled = await evaluate(cdp, `window.__T.mouseGeometry()`);
-        assert.equal(scaled.width, 40, `scale ${scale}: width`);
-        assert.equal(scaled.height, 60, `scale ${scale}: height`);
+        assert.equal(scaled.width, 41, `scale ${scale}: width`);
+        assert.equal(scaled.height, 64, `scale ${scale}: height`);
         assert.deepEqual(scaled.body, allMouse.body, `scale ${scale}: geometry`);
       }
       await cdp.send("Emulation.setDeviceMetricsOverride", {

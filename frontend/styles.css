@@ -1250,24 +1250,24 @@ button:disabled {
 }
 
 .home-mouse-svg {
-  flex: 0 0 auto;
+  flex: none;
   display: block;
-  width: 40px;
-  height: 60px;
+  width: 41px;
+  height: 64px;
   overflow: visible;
 }
 
 .home-mouse-body {
   fill: var(--svg-body);
   stroke: var(--svg-body-stroke);
-  stroke-width: 2;
+  stroke-width: 1.5;
   stroke-linejoin: round;
 }
 
 .home-mouse-divider {
   fill: none;
   stroke: var(--svg-body-stroke);
-  stroke-width: 2;
+  stroke-width: 1.5;
   stroke-linecap: butt;
 }
 

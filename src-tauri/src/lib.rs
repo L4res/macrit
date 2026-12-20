@@ -1,5 +1,6 @@
 mod autostart;
 mod engine;
+mod export;
 mod import;
 mod keys;
 mod model;
@@ -8,6 +9,7 @@ mod tray;
 mod updater;
 
 use engine::Engine;
+use crate::export::export_profile;
 use model::{
     normalize_keyboard_layout, normalize_keyboard_size, normalize_language, Action, AppData,
     validate_actions_for_type, Binding, Device, Macro, MacroType, Profile, PublicState,
@@ -789,6 +791,7 @@ pub fn run() {
             pick_executable,
             pick_import_profile,
             confirm_import_profile,
+            export_profile,
             open_data_folder,
             set_settings,
             set_ui_language,

@@ -14,6 +14,7 @@
   const DeviceIncremental = window.MacritDeviceIncremental;
   const MouseLayout = window.MacritMouseLayout;
   const HomeCards = window.MacritHomeCards;
+  const ExportProfile = window.MacritExportProfile || {};
   const DEFAULT_LANGUAGE = "pt-BR";
   const LANGUAGE_STORAGE_KEY = "macrit.language";
   const SUPPORTED_LANGUAGES = [
@@ -193,6 +194,7 @@
   let leftPanelWidth = leftPanelPreferred;
   let leftPanelSaveTimer = null;
   let activeResizerCleanup = null;
+  let exportInProgress = false;
   let deviceView = null;
   let canvasSwapToken = 0;
   let mouseStageObserver = null;
@@ -340,6 +342,7 @@
 
   const SVG_ICON_PATHS = {
     close: '<path d="M6 6l12 12M18 6L6 18"/>',
+    import_export: '<path d="M8 6v16M16 6v16M4 12h16M12 4l-4 4 4 4M20 12l-4 4 4 4"/>',
     delete:
       '<path d="M5 7h14"/><path d="M9 7V5a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/><path d="M7 7l1 12a1 1 0 0 0 1 1h6a1 1 0 0 0 1-1l1-12"/><path d="M10 11v6M14 11v6"/>',
     edit: '<path d="M4 20l1-5L16 4l4 4L9 19l-5 1z"/><path d="M14 6l4 4"/>',
@@ -1316,6 +1319,192 @@
   }
 
   /* ------------------------------------------------------------------ */
+  /* Exportar perfil                                                    */
+  /* ------------------------------------------------------------------ */
+
+  function focusProfileButton() {
+    const button = document.getElementById("profile-menu-btn");
+    if (button) button.focus({ preventScroll: true });
+  }
+
+  async function exportProfile() {
+    if (exportInProgress) return;
+    const profile = activeProfile();
+    if (!profile) return;
+    const isDefault = profile.isDefault || profile.id === "default";
+
+    let exportedName = null;
+    if (isDefault) {
+      exportedName = await openDefaultExportNameDialog();
+      if (exportedName === null) {
+        focusProfileButton();
+        return;
+      }
+    }
+
+    const launchPaths = ExportProfile.profileLaunchPaths(S.macros, profile.id);
+    if (launchPaths.length > 0) {
+      const proceed = await openExportPrivacyDialog(launchPaths);
+      if (!proceed) {
+        focusProfileButton();
+        return;
+      }
+    }
+
+    exportInProgress = true;
+    try {
+      const outcome = await api("export_profile", {
+        profileId: profile.id,
+        exportedName: isDefault ? exportedName : null,
+      });
+      if (outcome && !outcome.canceled && outcome.fileName) {
+        toast(t("export.exportedToast", { file: outcome.fileName }));
+      }
+      focusProfileButton();
+      refreshAfterStateChange();
+    } catch {
+      /* toast já exibido */
+      focusProfileButton();
+    } finally {
+      exportInProgress = false;
+    }
+  }
+
+  function openDefaultExportNameDialog() {
+    return new Promise((resolve) => {
+      let settled = false;
+      const settle = (value) => {
+        if (settled) return;
+        settled = true;
+        resolve(value);
+      };
+      const modal = openDialog({
+        title: t("export.defaultTitle"),
+        body: `<div class="field">
+            <p style="margin:0;font-size:13px;line-height:1.6;color:var(--on-surface-variant)">${esc(
+              t("export.defaultText"),
+            )}</p>
+          </div>
+          <div class="field">
+            <label class="field-label" for="export-default-name">${esc(t("export.nameLabel"))}</label>
+            <input id="export-default-name" class="input" maxlength="40" value="${esc(
+              t("export.namePlaceholder"),
+            )}" autocomplete="off" />
+            <div class="modal-error" role="alert"></div>
+          </div>`,
+        footer: `<button type="button" class="btn btn-secondary" data-close-dialog>${esc(t("common.cancel"))}</button>
+          <button type="button" class="btn btn-primary" id="export-default-continue" disabled>${esc(t("export.continue"))}</button>`,
+      });
+      const input = modal.querySelector("#export-default-name");
+      const submitButton = modal.querySelector("#export-default-continue");
+      const errorBoxEl = modal.querySelector(".modal-error");
+      const validate = () => {
+        const name = input.value.trim();
+        const empty = !name;
+        const taken = !empty && ExportProfile.nameIsReservedDefault(name, I18N);
+        submitButton.disabled = empty || taken;
+        errorBoxEl.textContent = empty
+          ? t("profileDialog.nameRequired")
+          : taken
+            ? t("export.sameAsDefault")
+            : "";
+        errorBoxEl.classList.toggle("show", !empty && taken);
+      };
+      input.addEventListener("input", validate);
+      input.addEventListener("keydown", (event) => {
+        if (event.key === "Enter") {
+          event.preventDefault();
+          submit();
+        }
+      });
+      const submit = () => {
+        settle(input.value.trim());
+        closeDialog();
+      };
+      // Qualquer forma de fechar (X, clique fora, Esc global) cancela a exportação.
+      const observer = new MutationObserver(() => {
+        if (!modal.isConnected && !settled) {
+          settled = true;
+          resolve(null);
+        }
+      });
+      observer.observe(modalRoot, { childList: true });
+      modal.querySelectorAll("[data-close-dialog]").forEach((button) => {
+        button.addEventListener("click", () => {
+          settle(null);
+          closeDialog();
+        });
+      });
+      submitButton.addEventListener("click", submit);
+      setTimeout(() => {
+        input.focus();
+        input.select();
+      }, 30);
+    });
+  }
+
+  function openExportPrivacyDialog(paths) {
+    return new Promise((resolve) => {
+      let settled = false;
+      const settle = (value) => {
+        if (settled) return;
+        settled = true;
+        resolve(value);
+      };
+      const profile = activeProfile();
+      const affectedMacros = new Set();
+      for (const macro of S.macros) {
+        if (profile && macro.profile_id !== profile.id) continue;
+        if (macro.actions.some((action) => action.kind === "launch")) {
+          affectedMacros.add(macro.id);
+        }
+      }
+      const count = affectedMacros.size;
+      const shown = paths.slice(0, 3);
+      const modal = openDialog({
+        title: t("export.privacyTitle"),
+        subtitle: t("export.privacyIntro"),
+        body: `<div class="field">
+            <p style="margin:0;font-size:13px">${t(
+              count === 1 ? "export.privacyCount.one" : "export.privacyCount.many",
+              { count },
+            )}</p>
+            <ul class="import-sensitive-list">
+              ${shown
+                .map(
+                  (path) =>
+                    `<li><span title="${esc(path)}">${esc(
+                      ExportProfile.truncateMiddle(path, 60),
+                    )}</span></li>`,
+                )
+                .join("")}
+            </ul>
+          </div>`,
+        footer: `<button type="button" class="btn btn-secondary" data-close-dialog>${esc(t("common.cancel"))}</button>
+          <button type="button" class="btn btn-primary" id="export-privacy-continue">${esc(t("export.exportAnyway"))}</button>`,
+      });
+      const observer = new MutationObserver(() => {
+        if (!modal.isConnected && !settled) {
+          settled = true;
+          resolve(false);
+        }
+      });
+      observer.observe(modalRoot, { childList: true });
+      modal.querySelector("#export-privacy-continue").addEventListener("click", () => {
+        settle(true);
+        closeDialog();
+      });
+      modal.querySelectorAll("[data-close-dialog]").forEach((button) => {
+        button.addEventListener("click", () => closeDialog());
+      });
+      setTimeout(() => {
+        const cancelButton = modal.querySelector(".modal-footer [data-close-dialog]");
+        if (cancelButton) cancelButton.focus();
+      }, 30);
+    });
+  }
+
+  /* ------------------------------------------------------------------ */
   /* Home                                                               */
   /* ------------------------------------------------------------------ */
 
@@ -1365,6 +1554,11 @@
       </button>
       <button type="button" class="menu-item" style="color:var(--primary)" data-import-profile>
         ${icon("upload_file")}<span style="font-weight:600">${esc(t("device.importProfile"))}</span>
+      </button>
+      <button type="button" class="menu-item" style="color:var(--primary)" data-export-profile
+        title="${esc(t("device.exportProfileTooltip", { name: activeProfile()?.name || "Default" }))}"
+        aria-label="${esc(t("device.exportProfileTooltip", { name: activeProfile()?.name || "Default" }))}">
+        ${icon("import_export")}<span style="font-weight:600">${esc(t("device.exportProfile"))}</span>
       </button>`;
   }
 
@@ -1376,6 +1570,12 @@
       el.addEventListener("click", () => {
         menu.hidden = true;
         openImportProfileDialog();
+      }),
+    );
+    menu.querySelectorAll("[data-export-profile]").forEach((el) =>
+      el.addEventListener("click", () => {
+        menu.hidden = true;
+        exportProfile();
       }),
     );
     menu.querySelectorAll("[data-profile-id]").forEach((el) =>

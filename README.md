@@ -41,11 +41,22 @@ O Macrit permite criar macros, que são sequências de ações executadas com um
 
 O tamanho e o layout do teclado podem ser trocados depois, no rodapé da tela do teclado, e valem só para aquele perfil.
 
+### Exportar um perfil
+
+Use esta opção para enviar uma cópia do seu perfil para outra pessoa ou outro computador.
+
+1. No menu **Selecionar perfil**, no topo da tela inicial, clique em **Exportar perfil**.
+2. O seletor de arquivos abre na Área de Trabalho (ou em Downloads, se não houver Área de Trabalho). Escolha a pasta e salve. O Macrit só gera arquivos `.json`.
+3. Se você estiver exportando o perfil Default, o Macrit pede um nome diferente para a cópia (por exemplo, "Cópia do Default"). O seu Default continua intacto; apenas a cópia exportada recebe o novo nome e um novo identificador, nunca o ID reservado `default`.
+4. Envie o arquivo `.json` para quem quiser. A pessoa importa pelo menu **Selecionar perfil > Importar perfil**.
+
+> Só envie e só importe perfis de pessoas de confiança: um perfil pode ter macros que abrem programas (guardando o caminho deles) ou executam ações do sistema. Ao exportar um perfil com caminhos de programas, o Macrit mostra um aviso antes de salvar; ao importar, confira as ações sensíveis no resumo.
+
 ### Importar um perfil
 
 Use esta opção para trazer um perfil de outra pessoa ou de outro computador.
 
-1. Pegue o arquivo `.json` do perfil. Os perfis ficam na pasta `%APPDATA%\Macrit\profiles` do computador de quem os criou; para compartilhar um perfil, basta copiar o arquivo dele dessa pasta.
+1. Peça para quem criou o perfil usar **Exportar perfil** (no menu **Selecionar perfil**) e enviar o arquivo `.json` para você.
 2. No menu **Selecionar perfil**, clique em **Importar perfil**. O seletor de arquivos abre na pasta Downloads (ou na Área de Trabalho, se não houver Downloads) e só aceita arquivos `.json`.
 3. Escolha o arquivo. O Macrit valida o conteúdo e mostra um resumo antes de adicionar. Se o arquivo for inválido, aparece uma mensagem explicando o problema e nada é importado.
 4. Confirme. O perfil entra na lista como um perfil novo, sem ser ativado e sem executar nenhuma macro. Escolha-o no menu quando quiser usá-lo.

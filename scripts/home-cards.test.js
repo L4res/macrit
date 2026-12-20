@@ -6,6 +6,7 @@ const vm = require("node:vm");
 
 const HomeCards = require("../frontend/home-cards.js");
 const KeyboardLayout = require("../frontend/keyboard-layout.js");
+const MouseLayout = require("../frontend/mouse-layout.js");
 const Notices = require("../frontend/notices.js");
 
 const root = path.join(__dirname, "..");
@@ -670,12 +671,16 @@ test("mini mouse SVG keeps identical geometry for 0, 1, 2, 3 and 4 active button
 
   const [first] = svgElements(HomeCards.mousePreviewSvgMarkup({}));
   assert.equal(first.tag, "svg");
-  assert.equal(first.attrs.viewBox, "0 0 64 96");
-  assert.equal(first.attrs.width, "40");
-  assert.equal(first.attrs.height, "60");
+  assert.equal(first.attrs.viewBox, "0 0 64 100");
+  assert.equal(first.attrs.width, "41");
+  assert.equal(first.attrs.height, "64");
   assert.equal(first.attrs.preserveAspectRatio, "xMidYMid meet");
   assert.equal(first.attrs.overflow, "visible");
   assert.equal(first.attrs["shape-rendering"], "geometricPrecision");
+  assert.equal(
+    (HomeCards.mousePreviewSvgMarkup({}).match(/vector-effect="non-scaling-stroke"/g) || []).length,
+    6,
+  );
 
   const elementsOf = (highlighted) =>
     Object.fromEntries(
@@ -691,17 +696,67 @@ test("mini mouse SVG keeps identical geometry for 0, 1, 2, 3 and 4 active button
     (attrs.class || "").includes("home-mouse-body"),
   ).attrs;
 
+  assert.deepEqual(
+    {
+      x: Number(body.x),
+      y: Number(body.y),
+      width: Number(body.width),
+      height: Number(body.height),
+      rx: Number(body.rx),
+    },
+    { x: 8, y: 3, width: 48, height: 94, rx: 24 },
+  );
+  assert.deepEqual(
+    {
+      x: Number(wheel.x),
+      y: Number(wheel.y),
+      width: Number(wheel.width),
+      height: Number(wheel.height),
+      rx: Number(wheel.rx),
+    },
+    { x: 27, y: 16, width: 10, height: 18, rx: 5 },
+  );
+  assert.deepEqual(
+    { x: Number(m5.x), y: Number(m5.y), width: Number(m5.width), height: Number(m5.height) },
+    { x: 5, y: 36, width: 6, height: 12 },
+  );
+  assert.deepEqual(
+    { x: Number(m4.x), y: Number(m4.y), width: Number(m4.width), height: Number(m4.height) },
+    { x: 5, y: 54, width: 6, height: 12 },
+  );
+
+  const big = MouseLayout.MOUSE;
+  const near = (actual, expected, tolerance, label) =>
+    assert.ok(
+      Math.abs(actual - expected) <= tolerance,
+      `${label}: ${actual} differs from ${expected} by more than ${tolerance}`,
+    );
+  const bodyRatio = Number(body.width) / Number(body.height);
+  near(bodyRatio, big.body.width / big.body.height, 0.03, "body width/height");
+  near(bodyRatio, HomeCards.MOUSE_RATIOS.bodyWidthOverHeight, 0.03, "MOUSE_RATIOS body");
+  const miniTop = (button) =>
+    (Number(button.y) + Number(button.height) / 2 - Number(body.y)) / Number(body.height);
+  const bigTop = (side) => (side.y + side.height / 2 - big.body.y) / big.body.height;
+  near(miniTop(m5), bigTop(big.sideM5), 0.02, "M5 vertical centre");
+  near(miniTop(m4), bigTop(big.sideM4), 0.02, "M4 vertical centre");
+  near(miniTop(m5), HomeCards.MOUSE_RATIOS.sideM5Center, 0.02, "MOUSE_RATIOS M5");
+  near(miniTop(m4), HomeCards.MOUSE_RATIOS.sideM4Center, 0.02, "MOUSE_RATIOS M4");
+
   assert.equal(Number(wheel.x) + Number(wheel.width) / 2, 32, "wheel must be centered on x=32");
   assert.equal(Number(body.x) + Number(body.width) / 2, 32, "body must be centered on x=32");
   assert.equal(m4.x, m5.x, "M4 and M5 must share x");
   assert.equal(m4.width, m5.width, "M4 and M5 must share width");
   assert.equal(m4.height, m5.height);
-  assert.equal(Number(m4.y) - (Number(m5.y) + Number(m5.height)), 4, "4 units between M5 and M4");
+  assert.equal(Number(m4.y) - (Number(m5.y) + Number(m5.height)), 6, "6 units between M5 and M4");
   for (const side of [m4, m5]) {
     assert.ok(Number(side.x) < Number(body.x), "side button must cross the left body edge");
     assert.ok(Number(side.x) + Number(side.width) > Number(body.x), "side button must stay inside the body");
   }
-  assert.ok(Number(m5.y) > Number(body.y) + Number(body.height) / 2, "M5 is below the midline");
+  assert.equal(
+    (Number(m5.y) + Number(m5.height) / 2 - Number(body.y)) / Number(body.height),
+    (42 - 3) / 94,
+    "M5 centre sits on the divider",
+  );
 
   // Nenhuma forma sai do viewBox (nada é cortado).
   const shapes = svgElements(HomeCards.mousePreviewSvgMarkup({ M2: true, M3: true, M4: true, M5: true }))
@@ -713,14 +768,18 @@ test("mini mouse SVG keeps identical geometry for 0, 1, 2, 3 and 4 active button
       const y = Number(attrs.y);
       const w = Number(attrs.width);
       const h = Number(attrs.height);
-      assert.ok(x >= 0 && y >= 0 && x + w <= 64 && y + h <= 96, `rect out of viewBox: ${JSON.stringify(attrs)}`);
+      assert.ok(x >= 0 && y >= 0 && x + w <= 64 && y + h <= 100, `rect out of viewBox: ${JSON.stringify(attrs)}`);
     } else {
       const numbers = attrs.d.replace(/[A-Za-z]/g, " ").trim().split(/\s+/).map(Number);
       assert.ok(numbers.length > 0);
     }
   }
   const divider = shapes.find(({ attrs }) => attrs.class === "home-mouse-divider");
-  assert.equal(divider.attrs.d, "M14 44H50M32 4V44");
+  assert.equal(divider.attrs.d, "M8 42H56M32 3V42");
+  assert.equal(
+    buttons.M2.attrs.d,
+    "M32 3A24 24 0 0 1 56 27V42H32Z",
+  );
 
   // Só as classes is-active mudam entre os estados.
   for (const count of [0, 1, 2, 3, 4]) {
