@@ -147,6 +147,17 @@
     return KeyboardLayout.keyLabel(id, layout, translate);
   }
 
+  // Tamanho de fonte do nome da tecla na pré-visualização do card Teclado.
+  // Teclas curtas mantêm a fonte padrão; rótulos maiores reduzem a fonte em
+  // degraus até 8 px. A largura da tecla cresce apenas quando necessário.
+  function keyFontSize(label) {
+    const length = Array.from(String(label ?? "")).length;
+    if (length <= 3) return 11;
+    if (length === 4) return 10;
+    if (length === 5) return 9;
+    return 8;
+  }
+
   function truncateName(value, max = NAME_MAX) {
     const text = String(value ?? "");
     const limit = Math.max(1, max);
@@ -354,6 +365,7 @@
     deviceBindings,
     keyboardReadingOrder,
     truncateName,
+    keyFontSize,
     badgeKey,
     badgeTextFor,
     buildKeyboardPreview,

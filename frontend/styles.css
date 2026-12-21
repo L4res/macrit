@@ -1197,12 +1197,18 @@ button:disabled {
   overflow: hidden;
 }
 
+.home-keys.is-tight {
+  gap: 4px;
+}
+
 .home-key {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   flex: 0 0 auto;
-  width: 32px;
+  width: auto;
+  min-width: 32px;
+  max-width: 56px;
   height: 28px;
   padding: 0 2px;
   border: 1px solid var(--outline-variant);
@@ -1212,8 +1218,6 @@ button:disabled {
   font-family: var(--font-mono);
   font-size: 11px;
   line-height: 1;
-  overflow: hidden;
-  text-overflow: ellipsis;
   white-space: nowrap;
 }
 

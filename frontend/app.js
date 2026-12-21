@@ -1648,14 +1648,19 @@
     const keys = preview.keys
       .map((key) => {
         const classes = `home-key${key.active ? " is-active" : ""}`;
-        const title = key.active ? ` title="${esc(key.label)}"` : "";
-        return `<span class="${classes}"${title}>${esc(key.label)}</span>`;
+        const fontSize = HomeCards.keyFontSize(key.label);
+        return `<span class="${classes}" style="font-size:${fontSize}px" title="${esc(key.label)}">${esc(key.label)}</span>`;
       })
       .join("");
     const more =
       preview.more > 0
         ? `<span class="home-key home-key-more" title="${esc(preview.legend.moreLabel || "")}">+${preview.more}</span>`
         : "";
+    const tight =
+      preview.keys.length >= 6 &&
+      (preview.more > 0 ||
+        preview.keys.some((key) => Array.from(String(key.label ?? "")).length >= 4));
+    const keysClass = `home-keys${tight ? " is-tight" : ""}`;
     let legend = "";
     if (preview.legend.kind === "single") {
       const full = `${preview.legend.keyLabel} · ${preview.legend.macroFullName}`;
@@ -1663,7 +1668,7 @@
     } else {
       legend = `<span class="home-preview-legend">${esc(preview.legend.text)}</span>`;
     }
-    return `<div class="home-keys">${keys}${more}</div>${legend}`;
+    return `<div class="${keysClass}">${keys}${more}</div>${legend}`;
   }
 
   function homeMousePreviewMarkup(preview) {

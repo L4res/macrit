@@ -524,6 +524,51 @@ test("profiles tip follows the per-version dismissal keys", () => {
   );
 });
 
+test("home key font size steps down by label length and never goes below 8px", () => {
+  assert.equal(HomeCards.keyFontSize(""), 11);
+  assert.equal(HomeCards.keyFontSize("Q"), 11);
+  assert.equal(HomeCards.keyFontSize("Esc"), 11);
+  assert.equal(HomeCards.keyFontSize("Ctrl"), 10);
+  assert.equal(HomeCards.keyFontSize("PrtSc"), 9);
+  assert.equal(HomeCards.keyFontSize("Alt Gr"), 8);
+  assert.equal(HomeCards.keyFontSize("Backspace"), 8);
+  assert.equal(HomeCards.keyFontSize("Bloq Despl"), 8);
+  assert.equal(HomeCards.keyFontSize("Impr Pant"), 8);
+
+  // Todos os rótulos reais dos três layouts cabem em até 56 px com a fonte
+  // escolhida, sem corte: largura mono estimada (0,6em) + padding 4 + borda 2.
+  const labels = new Set();
+  for (const layout of ["abnt2", "usQwerty", "latinAmericanQwerty"]) {
+    for (const language of LANGUAGES) {
+      const t = translator(language);
+      const rows = KeyboardLayout.keyRowsForLayout(layout);
+      for (const row of rows) {
+        for (const [id] of row) labels.add(KeyboardLayout.keyLabel(id, layout, t));
+      }
+      for (const [id] of [...KeyboardLayout.NAV_KEYS, ...KeyboardLayout.NUMPAD_KEYS]) {
+        labels.add(KeyboardLayout.keyLabel(id, layout, t));
+      }
+      labels.add(KeyboardLayout.keyLabel("Space", layout, t));
+    }
+  }
+  for (const label of labels) {
+    const fontSize = HomeCards.keyFontSize(label);
+    assert.ok(fontSize >= 8, `${label}: font size below 8px`);
+    const estimatedWidth = Array.from(label).length * fontSize * 0.6 + 6;
+    assert.ok(
+      estimatedWidth <= 56,
+      `${label}: estimated width ${estimatedWidth.toFixed(1)}px exceeds 56px`,
+    );
+  }
+});
+
+test("home card previews use the full key label from the layout as title", () => {
+  const fs = require("node:fs");
+  const source = fs.readFileSync(path.join(root, "frontend", "app.js"), "utf8");
+  assert.ok(source.includes('title="${esc(key.label)}"'));
+  assert.ok(source.includes("HomeCards.keyFontSize(key.label)"));
+});
+
 test("home text colors meet 4.5:1 in all 15 themes, including hover and highlight", () => {
   const ORDERED_THEMES = [
     "default", "rubro", "brasa", "madrugada", "oceano", "night", "floresta",
