@@ -25,10 +25,11 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 use windows::Win32::UI::WindowsAndMessaging::{
     CallNextHookEx, DispatchMessageW, GetAncestor, GetForegroundWindow, GetMessageW,
     GetWindowThreadProcessId, PostThreadMessageW, SetWindowsHookExW, TranslateMessage,
-    UnhookWindowsHookEx, WindowFromPoint, GA_ROOT, KBDLLHOOKSTRUCT, LLKHF_INJECTED, LLMHF_INJECTED,
-    MSG, MSLLHOOKSTRUCT, WH_KEYBOARD_LL, WH_MOUSE_LL, WM_APP, WM_HOTKEY, WM_KEYDOWN, WM_KEYUP,
-    WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEWHEEL, WM_RBUTTONDOWN,
-    WM_RBUTTONUP, WM_SYSKEYDOWN, WM_SYSKEYUP, WM_XBUTTONDOWN, WM_XBUTTONUP,
+    UnhookWindowsHookEx, WindowFromPoint, GA_ROOT, KBDLLHOOKSTRUCT, LLKHF_EXTENDED, LLKHF_INJECTED,
+    LLMHF_INJECTED, MSG, MSLLHOOKSTRUCT, WH_KEYBOARD_LL, WH_MOUSE_LL, WM_APP, WM_HOTKEY,
+    WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP,
+    WM_MOUSEWHEEL, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SYSKEYDOWN, WM_SYSKEYUP, WM_XBUTTONDOWN,
+    WM_XBUTTONUP,
 };
 
 static ENGINE: OnceLock<Arc<EngineShared>> = OnceLock::new();
@@ -67,6 +68,37 @@ fn is_alt_key(vk: u16) -> bool {
 
 fn is_print_screen(vk: u16) -> bool {
     vk == VK_SNAPSHOT.0
+}
+
+/// Identidade física de uma tecla: espaço "keyboard", baseado no scan code e
+/// na flag estendida. Nunca colide com a identidade de um botão do mouse.
+fn keyboard_physical_id(scan: u16, extended: bool) -> String {
+    format!("keyboard:{scan}:{extended}")
+}
+
+/// Identidade física de um botão do mouse: espaço "mouse", distinto do espaço
+/// das teclas.
+fn mouse_physical_id(button: &str) -> String {
+    format!("mouse:{button}")
+}
+
+/// Saída de injeção de teclado/mouse. Em produção usa `SendInput`; nos testes
+/// é substituída por um gravador para verificar exatamente o que é enviado.
+trait InputSink: Send + Sync {
+    fn key(&self, id: &str, down: bool);
+    fn mouse(&self, button: &str, down: bool);
+}
+
+struct SystemInput;
+
+impl InputSink for SystemInput {
+    fn key(&self, id: &str, down: bool) {
+        send_key(id, down);
+    }
+
+    fn mouse(&self, button: &str, down: bool) {
+        send_mouse(button, down);
+    }
 }
 
 /// Estado próprio dos modificadores durante a gravação. As decisões não
@@ -379,9 +411,14 @@ impl CancelToken {
 /// crie execuções acumuladas.
 struct Execution {
     macro_id: String,
-    slot: String,
     macro_type: MacroType,
     cancel: Arc<CancelToken>,
+    /// Identidade física da tecla/botão que iniciou a execução. Para o teclado
+    /// é `keyboard:<scan code>:<estendida>`; para o mouse, `mouse:<botão>`.
+    /// É usada para corresponder o soltar ao pressionar de forma robusta, mesmo
+    /// quando o código virtual do soltar difere do do pressionar (por exemplo,
+    /// alguns teclados numéricos).
+    physical: String,
 }
 
 pub struct EngineShared {
@@ -406,7 +443,16 @@ pub struct EngineShared {
     // Eventos injetados recentemente pelo sistema, usados para não gravar o
     // mesmo evento quando o webview também o reporta como fallback.
     injected_keys: Mutex<Vec<(u16, bool, Instant)>>,
-    app: tauri::AppHandle,
+    // Injeção de teclado/mouse. Em produção é `SendInput`; nos testes um
+    // gravador de eventos.
+    input: Arc<dyn InputSink>,
+    // O `AppHandle` só é usado para emitir o evento de pausa ao frontend. Em
+    // testes pode ser `None`; a lógica do gatilho não depende dele.
+    app: Option<tauri::AppHandle>,
+    // Autorreferência usada para clonar o `EngineShared` na thread de execução
+    // sem depender do `ENGINE` estático, permitindo testar o gatilho
+    // isoladamente.
+    self_shared: OnceLock<Arc<EngineShared>>,
 }
 
 #[derive(Clone)]
@@ -433,8 +479,11 @@ impl Engine {
             app_hwnd: AtomicIsize::new(app_hwnd),
             hook_thread_id: AtomicU32::new(0),
             injected_keys: Mutex::new(Vec::new()),
-            app,
+            input: Arc::new(SystemInput),
+            app: Some(app),
+            self_shared: OnceLock::new(),
         });
+        let _ = shared.self_shared.set(shared.clone());
         let _ = ENGINE.set(shared.clone());
         Self { shared }
     }
@@ -590,7 +639,9 @@ impl EngineShared {
         if paused {
             self.stop_all();
         }
-        let _ = self.app.emit("engine-paused", paused);
+        if let Some(app) = &self.app {
+            let _ = app.emit("engine-paused", paused);
+        }
     }
 
     fn toggle_paused(&self) {
@@ -827,7 +878,7 @@ impl EngineShared {
         recording
     }
 
-    fn handle_keyboard(&self, vk: u16, down: bool) -> bool {
+    fn handle_keyboard(&self, vk: u16, scan: u16, extended: bool, down: bool) -> bool {
         // O estado dos modificadores é atualizado antes de qualquer decisão.
         // Isso cobre Ctrl/Shift da esquerda e da direita, mesmo que
         // GetAsyncKeyState esteja atrasado dentro do hook.
@@ -903,15 +954,17 @@ impl EngineShared {
             return false;
         }
         let id = keys::id_from_vk(vk);
-        let slot = format!("{}:{}", Device::Keyboard.as_str(), id);
-        if !down {
-            // Garante a limpeza do estado mesmo com o Macrit em primeiro plano.
-            self.pressed.lock().unwrap().remove(&slot);
-        }
-        if self.app_is_foreground() {
+        // A identidade física do teclado é baseada no scan code + flag
+        // estendida, não no código virtual. O scan code é garantidamente o
+        // mesmo no pressionar e no soltar de uma mesma tecla física, então o
+        // estado "pressionada" nunca fica preso mesmo quando o código virtual
+        // do soltar difere do do pressionar (por exemplo, alguns teclados
+        // numéricos).
+        let physical = keyboard_physical_id(scan, extended);
+        if self.app_is_foreground() && down {
             return false;
         }
-        self.trigger(Device::Keyboard, &id, down)
+        self.trigger(Device::Keyboard, &id, down, physical)
     }
 
     fn track_hotkey_modifier(&self, vk: u16, down: bool) {
@@ -1017,53 +1070,94 @@ impl EngineShared {
             // execute the navigation action during recording.
             return button == "M4";
         }
-        let slot = format!("{}:{}", Device::Mouse.as_str(), button);
-        if !down {
-            self.pressed.lock().unwrap().remove(&slot);
-        }
+        let physical = mouse_physical_id(button);
         // Outside recording, clicks on the Macrit window itself are UI
         // interactions (editing the macro, opening menus, etc.), so they are
-        // never treated as macro triggers.
-        if over_app || self.app_is_foreground() {
+        // never treated as macro triggers. O soltar segue sempre para o trigger,
+        // para limpar estado e encerrar macros Repetir mesmo sobre a janela.
+        if (over_app || self.app_is_foreground()) && down {
             return false;
         }
-        self.trigger(Device::Mouse, button, down)
+        self.trigger(Device::Mouse, button, down, physical)
     }
 
-    fn trigger(&self, device: Device, button_id: &str, down: bool) -> bool {
+    fn trigger(&self, device: Device, button_id: &str, down: bool, physical: String) -> bool {
         if self.paused.load(Ordering::Relaxed) {
             return false;
         }
 
-        // Resolve apenas o vínculo e o ID da macro. O clone da macro (que pode
-        // ter centenas de etapas) fica para a thread de execução, nunca para o
-        // callback do hook — inclusive no caminho de parada.
-        let macro_id = {
+        if !down {
+            // Soltar: libera o estado "pressionada" da tecla/botão físico. A
+            // identidade física (scan code + estendida para o teclado) é a
+            // mesma do pressionar, então o estado nunca fica preso mesmo quando
+            // o código virtual do soltar difere do do pressionar (por exemplo,
+            // alguns teclados numéricos). Isso acontece antes de conferir o
+            // vínculo, para que alterar ou desativar a macro enquanto a tecla
+            // está pressionada não deixe o estado preso.
+            let was_pressed = self.pressed.lock().unwrap().remove(&physical);
+
+            // Repetir / Enquanto Pressionado para quando a mesma tecla física
+            // que iniciou a macro é solta. A comparação usa a identidade física,
+            // não o código virtual.
+            let target = self
+                .running
+                .lock()
+                .unwrap()
+                .values()
+                .find(|e| e.physical == physical && e.macro_type == MacroType::WhilePressed)
+                .cloned();
+            let cancelled_held = if let Some(execution) = target {
+                execution.cancel.cancel();
+                self.remove_execution(&execution);
+                true
+            } else {
+                false
+            };
+
+            // Só consome o soltar se o Macrit tratou o pressionar
+            // correspondente (a identidade física está em `pressed` porque o
+            // pressionar foi consumido, inclusive vínculo desativado) ou se
+            // havia uma macro Repetir ativa nessa identidade. Sem isso, o
+            // soltar precisa seguir para o sistema; consumi-lo deixaria M1 ou
+            // qualquer tecla presos no Windows.
+            return was_pressed || cancelled_held;
+        }
+
+        // Resolve o vínculo no perfil ativo. O clone da macro (que pode ter
+        // centenas de etapas) fica para a thread de execução, nunca para o
+        // callback do hook.
+        let binding = {
             let data = self.data.lock().unwrap();
-            let binding: Option<Binding> = data
-                .bindings
+            data.bindings
                 .iter()
                 .find(|b| {
                     b.profile_id == data.active_profile_id
                         && b.device == device
                         && b.button_id == button_id
                 })
-                .cloned();
-            let Some(binding) = binding else {
-                return false;
-            };
-            if binding.disabled {
-                return true;
-            }
-            let Some(macro_id) = binding.macro_id else {
-                return false;
-            };
-            macro_id
+                .cloned()
+        };
+        let Some(binding) = binding else {
+            return false;
+        };
+        if binding.disabled {
+            // Marca que o pressionar foi consumido para que o soltar
+            // correspondente também seja consumido.
+            self.pressed.lock().unwrap().insert(physical);
+            return true;
+        }
+        let Some(macro_id) = binding.macro_id else {
+            return false;
         };
 
-        let slot = format!("{}:{}", device.as_str(), button_id);
-        if !down {
-            self.pressed.lock().unwrap().remove(&slot);
+        // Pressionar: se a tecla física já está marcada como pressionada, é
+        // autorrepeat (ou um soltar perdido) e o evento é ignorado. Somente o
+        // primeiro pressionar de cada tecla física segue adiante, para todos os
+        // tipos de macro. Isso evita que o autorrepeat seja contado como um
+        // novo toque no Alternar e que o Repetir seja reiniciado enquanto a
+        // tecla continua pressionada.
+        if !self.pressed.lock().unwrap().insert(physical.clone()) {
+            return true;
         }
 
         // Uma única execução por macro: qualquer acionamento da mesma macro
@@ -1082,30 +1176,14 @@ impl EngineShared {
         if let Some(execution) = existing {
             match execution.macro_type {
                 MacroType::Once => {}
-                MacroType::WhilePressed => {
-                    if !down && execution.slot == slot {
-                        execution.cancel.cancel();
-                        self.remove_execution(&execution);
-                    }
-                }
+                MacroType::WhilePressed => {} // mesma macro já em execução; não reinicia
                 MacroType::Toggle => {
-                    if down {
-                        execution.cancel.cancel();
-                        self.remove_execution(&execution);
-                    }
+                    // Alternar só reage ao primeiro pressionar físico de cada
+                    // toque; o autorrepeat já foi filtrado acima.
+                    execution.cancel.cancel();
+                    self.remove_execution(&execution);
                 }
             }
-            return true;
-        }
-
-        if !down {
-            return true;
-        }
-
-        // Only the first key-down should act. Windows keeps sending repeated
-        // key-down messages while a key is held, which would otherwise fire
-        // "Once" macros again and rapidly flip "Toggle" macros on and off.
-        if !self.pressed.lock().unwrap().insert(slot.clone()) {
             return true;
         }
 
@@ -1117,16 +1195,16 @@ impl EngineShared {
                 .map(|m| m.macro_type.clone())
         };
         let Some(macro_type) = macro_type else {
-            self.pressed.lock().unwrap().remove(&slot);
+            self.pressed.lock().unwrap().remove(&physical);
             return false;
         };
 
         let cancel = Arc::new(CancelToken::new());
         let execution = Arc::new(Execution {
             macro_id: macro_id.clone(),
-            slot,
             macro_type: macro_type.clone(),
             cancel: cancel.clone(),
+            physical: physical.clone(),
         });
         {
             let mut running = self.running.lock().unwrap();
@@ -1134,7 +1212,7 @@ impl EngineShared {
             // mesmo hook entrega dois eventos quase simultâneos.
             if running.contains_key(&macro_id) {
                 drop(running);
-                self.pressed.lock().unwrap().remove(&execution.slot);
+                self.pressed.lock().unwrap().remove(&physical);
                 return true;
             }
             running.insert(macro_id.clone(), execution.clone());
@@ -1159,7 +1237,10 @@ impl EngineShared {
     }
 
     fn clone_shared_for_thread(&self) -> Arc<EngineShared> {
-        ENGINE.get().expect("engine initialized").clone()
+        self.self_shared
+            .get()
+            .expect("autorreferência do engine inicializada")
+            .clone()
     }
 }
 
@@ -1220,7 +1301,7 @@ fn execute_macro(shared: Arc<EngineShared>, mac: Macro, cancel: Arc<CancelToken>
             }
             match action {
                 Action::Key { id, down, .. } => {
-                    send_key(id, *down);
+                    shared.input.key(id, *down);
                     if *down {
                         if !held_keys.contains(id) {
                             held_keys.push(id.clone());
@@ -1231,7 +1312,7 @@ fn execute_macro(shared: Arc<EngineShared>, mac: Macro, cancel: Arc<CancelToken>
                 }
                 Action::Mouse { button, down, .. } => {
                     if keys::is_mouse_button(button) {
-                        send_mouse(button, *down);
+                        shared.input.mouse(button, *down);
                         if *down {
                             if !held_mouse.contains(button) {
                                 held_mouse.push(button.clone());
@@ -1256,11 +1337,7 @@ fn execute_macro(shared: Arc<EngineShared>, mac: Macro, cancel: Arc<CancelToken>
                         log_message(
                             "[macrit] atraso infinito em macro que não é Alternar tratado como 50 ms",
                         );
-                        if wait_cancelable(
-                            NORMALIZED_INFINITE_DELAY_MS,
-                            &cancel,
-                            &shared.paused,
-                        ) {
+                        if wait_cancelable(NORMALIZED_INFINITE_DELAY_MS, &cancel, &shared.paused) {
                             break;
                         }
                     } else if wait_cancelable_forever(&cancel, &shared.paused) {
@@ -1297,7 +1374,12 @@ fn execute_macro(shared: Arc<EngineShared>, mac: Macro, cancel: Arc<CancelToken>
                         // A captura de tela é uma sequência de teclas
                         // cancelável: entra no controle de teclas presas para
                         // que uma parada no meio solte S, Shift e Win.
-                        if run_screenshot(&cancel, &shared.paused, &mut held_keys) {
+                        if run_screenshot(
+                            &cancel,
+                            &shared.paused,
+                            &mut held_keys,
+                            shared.input.as_ref(),
+                        ) {
                             break;
                         }
                     } else {
@@ -1310,10 +1392,10 @@ fn execute_macro(shared: Arc<EngineShared>, mac: Macro, cancel: Arc<CancelToken>
         // Solta tudo o que a macro deixou pressionado, inclusive quando a
         // parada aconteceu no meio de uma combinação de teclas.
         for id in held_keys.iter().rev() {
-            send_key(id, false);
+            shared.input.key(id, false);
         }
         for button in held_mouse.iter().rev() {
-            send_mouse(button, false);
+            shared.input.mouse(button, false);
         }
 
         if !looping || cancel.is_cancelled() || shared.paused.load(Ordering::Relaxed) {
@@ -1540,12 +1622,17 @@ const SCREENSHOT_SEQUENCE: [(&str, bool); 6] = [
 /// Injeta Win + Shift + S usando a mesma rotina de teclas do motor. Retorna
 /// `true` quando o cancelamento ou a pausa interrompeu a sequência; nesse
 /// caso `execute_macro` solta as teclas que continuarem em `held_keys`.
-fn run_screenshot(cancel: &CancelToken, paused: &AtomicBool, held_keys: &mut Vec<String>) -> bool {
+fn run_screenshot(
+    cancel: &CancelToken,
+    paused: &AtomicBool,
+    held_keys: &mut Vec<String>,
+    input: &dyn InputSink,
+) -> bool {
     for (id, down) in SCREENSHOT_SEQUENCE {
         if cancel.is_cancelled() || paused.load(Ordering::Relaxed) {
             return true;
         }
-        send_key(id, down);
+        input.key(id, down);
         if down {
             if !held_keys.iter().any(|held| held == id) {
                 held_keys.push(id.to_string());
@@ -1657,7 +1744,12 @@ unsafe extern "system" fn keyboard_proc(code: i32, wparam: WPARAM, lparam: LPARA
                     // o evento permite descartar a cópia que o webview pode
                     // reportar como fallback (por exemplo, o Ctrl fantasma).
                     engine.note_injected_key(info.vkCode as u16, down);
-                } else if engine.handle_keyboard(info.vkCode as u16, down) {
+                } else if engine.handle_keyboard(
+                    info.vkCode as u16,
+                    info.scanCode as u16,
+                    info.flags.contains(LLKHF_EXTENDED),
+                    down,
+                ) {
                     return LRESULT(1);
                 }
             }
@@ -1769,7 +1861,11 @@ mod tests {
             let latency = sent.elapsed();
             eprintln!(
                 "parada de {}: {latency:?}",
-                if infinite { "atraso infinito" } else { "atraso de 10 s" }
+                if infinite {
+                    "atraso infinito"
+                } else {
+                    "atraso de 10 s"
+                }
             );
 
             assert!(stopped);
@@ -1873,7 +1969,10 @@ mod tests {
         ));
         assert!(matches!(
             &rec.actions[1],
-            Action::Delay { ms: 50, unit: crate::model::DelayUnit::Ms }
+            Action::Delay {
+                ms: 50,
+                unit: crate::model::DelayUnit::Ms
+            }
         ));
         assert!(matches!(
             &rec.actions[2],
@@ -1942,10 +2041,7 @@ mod tests {
                 })
                 .unwrap_or_else(|| panic!("pressionar do Print em {name}"));
             assert!(
-                matches!(
-                    &rec.actions[print_press + 1],
-                    Action::Delay { ms: 50, .. }
-                ),
+                matches!(&rec.actions[print_press + 1], Action::Delay { ms: 50, .. }),
                 "atraso de 50 ms em {name}"
             );
             assert!(matches!(
@@ -2286,5 +2382,496 @@ mod tests {
                 ("MetaLeft", false),
             ]
         );
+    }
+
+    #[derive(Debug, Clone, PartialEq, Eq)]
+    enum InputEvent {
+        Key(String, bool),
+        Mouse(String, bool),
+    }
+
+    #[derive(Default)]
+    struct RecordingInput {
+        events: Mutex<Vec<InputEvent>>,
+    }
+
+    impl RecordingInput {
+        fn events(&self) -> Vec<InputEvent> {
+            self.events.lock().unwrap().clone()
+        }
+    }
+
+    impl InputSink for RecordingInput {
+        fn key(&self, id: &str, down: bool) {
+            self.events
+                .lock()
+                .unwrap()
+                .push(InputEvent::Key(id.to_string(), down));
+        }
+
+        fn mouse(&self, button: &str, down: bool) {
+            self.events
+                .lock()
+                .unwrap()
+                .push(InputEvent::Mouse(button.to_string(), down));
+        }
+    }
+
+    /// Motor isolado para testar o gatilho sem inicializar o runtime do Tauri.
+    fn test_shared() -> (Arc<EngineShared>, Arc<Mutex<AppData>>) {
+        let (shared, data, _) = test_shared_with_input();
+        (shared, data)
+    }
+
+    fn test_shared_with_input() -> (Arc<EngineShared>, Arc<Mutex<AppData>>, Arc<RecordingInput>) {
+        let data = Arc::new(Mutex::new(AppData::default()));
+        let input = Arc::new(RecordingInput::default());
+        let shared = Arc::new(EngineShared {
+            data: data.clone(),
+            recording: Mutex::new(RecordingState::new()),
+            running: Mutex::new(HashMap::new()),
+            running_changed: Condvar::new(),
+            pressed: Mutex::new(HashSet::new()),
+            paused: AtomicBool::new(false),
+            pause_hotkey_down: AtomicBool::new(false),
+            hotkey_ctrl_left: AtomicBool::new(false),
+            hotkey_ctrl_right: AtomicBool::new(false),
+            hotkey_shift_left: AtomicBool::new(false),
+            hotkey_shift_right: AtomicBool::new(false),
+            last_hotkey_toggle: Mutex::new(None),
+            hotkey_modifiers_until: Mutex::new(None),
+            app_hwnd: AtomicIsize::new(0),
+            hook_thread_id: AtomicU32::new(0),
+            injected_keys: Mutex::new(Vec::new()),
+            input: input.clone(),
+            app: None,
+            self_shared: OnceLock::new(),
+        });
+        let _ = shared.self_shared.set(shared.clone());
+        (shared, data, input)
+    }
+
+    fn bind_key(data: &Arc<Mutex<AppData>>, button_id: &str, macro_type: MacroType) -> String {
+        bind_key_actions(data, button_id, macro_type, vec![])
+    }
+
+    fn bind_key_actions(
+        data: &Arc<Mutex<AppData>>,
+        button_id: &str,
+        macro_type: MacroType,
+        actions: Vec<Action>,
+    ) -> String {
+        let macro_id = format!("macro-{button_id}");
+        let mac = Macro {
+            id: macro_id.clone(),
+            profile_id: "default".to_string(),
+            name: "m".into(),
+            macro_type,
+            actions,
+        };
+        data.lock().unwrap().macros.push(mac);
+        data.lock().unwrap().bindings.push(Binding {
+            profile_id: "default".to_string(),
+            device: Device::Keyboard,
+            button_id: button_id.to_string(),
+            macro_id: Some(macro_id.clone()),
+            disabled: false,
+        });
+        macro_id
+    }
+
+    fn bind_mouse_actions(
+        data: &Arc<Mutex<AppData>>,
+        button_id: &str,
+        macro_type: MacroType,
+        actions: Vec<Action>,
+    ) -> String {
+        let macro_id = format!("macro-mouse-{button_id}");
+        let mac = Macro {
+            id: macro_id.clone(),
+            profile_id: "default".to_string(),
+            name: "m".into(),
+            macro_type,
+            actions,
+        };
+        data.lock().unwrap().macros.push(mac);
+        data.lock().unwrap().bindings.push(Binding {
+            profile_id: "default".to_string(),
+            device: Device::Mouse,
+            button_id: button_id.to_string(),
+            macro_id: Some(macro_id.clone()),
+            disabled: false,
+        });
+        macro_id
+    }
+
+    fn press(shared: &Arc<EngineShared>, vk: u16, scan: u16, extended: bool) {
+        shared.handle_keyboard(vk, scan, extended, true);
+    }
+
+    fn release(shared: &Arc<EngineShared>, vk: u16, scan: u16, extended: bool) {
+        shared.handle_keyboard(vk, scan, extended, false);
+    }
+
+    fn phys(scan: u16, extended: bool) -> String {
+        format!("keyboard:{scan}:{extended}")
+    }
+
+    #[test]
+    fn numpad_keys_nao_ficam_presos_em_nenhum_tipo_de_macro() {
+        // (código virtual, scan code, estendida, id do botão). Pressionar e
+        // soltar usam a mesma identidade física, independentemente do NumLock.
+        let numlock_on: &[(u16, u16, bool, &str)] = &[
+            (0x60, 0x52, false, "Numpad0"),
+            (0x61, 0x4F, false, "Numpad1"),
+            (0x62, 0x50, false, "Numpad2"),
+            (0x63, 0x51, false, "Numpad3"),
+            (0x64, 0x4B, false, "Numpad4"),
+            (0x65, 0x4C, false, "Numpad5"),
+            (0x66, 0x4D, false, "Numpad6"),
+            (0x67, 0x47, false, "Numpad7"),
+            (0x68, 0x48, false, "Numpad8"),
+            (0x69, 0x49, false, "Numpad9"),
+        ];
+        // NumLock desligado: as mesmas teclas físicas reportam outro código
+        // virtual, mas o scan code e a flag estendida continuam iguais entre
+        // pressionar e soltar.
+        let numlock_off: &[(u16, u16, bool, &str)] = &[
+            (0x2D, 0x52, true, "Insert"),
+            (0x23, 0x4F, true, "End"),
+            (0x28, 0x50, true, "ArrowDown"),
+            (0x22, 0x51, true, "PageDown"),
+            (0x25, 0x4B, true, "ArrowLeft"),
+            (0x0C, 0x4C, true, "vk12"),
+            (0x27, 0x4D, true, "ArrowRight"),
+            (0x24, 0x47, true, "Home"),
+            (0x26, 0x48, true, "ArrowUp"),
+            (0x21, 0x49, true, "PageUp"),
+        ];
+        // Teclas do numpad que já funcionam (referência) e uma tecla comum.
+        let reference: &[(u16, u16, bool, &str)] = &[
+            (0x6B, 0x4E, false, "NumpadAdd"),
+            (0x6E, 0x53, false, "NumpadDecimal"),
+            (0x41, 0x1E, false, "KeyA"),
+        ];
+
+        for macro_type in [MacroType::Once, MacroType::WhilePressed, MacroType::Toggle] {
+            for (vk, scan, extended, id) in numlock_on
+                .iter()
+                .chain(numlock_off.iter())
+                .chain(reference.iter())
+            {
+                let (shared, data) = test_shared();
+                let macro_id = bind_key(&data, id, macro_type.clone());
+                let esperado = phys(*scan, *extended);
+
+                // Primeiro pressionar físico inicia a macro e marca a tecla.
+                press(&shared, *vk, *scan, *extended);
+                assert!(
+                    shared.pressed.lock().unwrap().contains(&esperado),
+                    "pressione {id} ({macro_type:?}) deve marcar a tecla"
+                );
+
+                // Autorrepeat não altera nada.
+                press(&shared, *vk, *scan, *extended);
+                assert!(
+                    shared.pressed.lock().unwrap().contains(&esperado),
+                    "autorepeat {id} ({macro_type:?}) não deve soltar a tecla"
+                );
+
+                if matches!(macro_type, MacroType::WhilePressed | MacroType::Toggle) {
+                    assert!(
+                        shared.running.lock().unwrap().contains_key(&macro_id),
+                        "{id} ({macro_type:?}) deve estar rodando após pressionar"
+                    );
+                }
+
+                // Soltar libera o estado "pressionada".
+                release(&shared, *vk, *scan, *extended);
+                assert!(
+                    !shared.pressed.lock().unwrap().contains(&esperado),
+                    "soltar {id} ({macro_type:?}) deve limpar a tecla"
+                );
+
+                match macro_type {
+                    MacroType::WhilePressed => {
+                        assert!(
+                            !shared.running.lock().unwrap().contains_key(&macro_id),
+                            "repetir {id} deve parar ao soltar"
+                        );
+                    }
+                    MacroType::Toggle => {
+                        // Alternar fica ligado após soltar e desliga no toque
+                        // físico seguinte, nunca no autorrepeat.
+                        assert!(
+                            shared.running.lock().unwrap().contains_key(&macro_id),
+                            "alternar {id} não deve parar apenas por soltar"
+                        );
+                        press(&shared, *vk, *scan, *extended);
+                        assert!(
+                            !shared.running.lock().unwrap().contains_key(&macro_id),
+                            "alternar {id} deve parar no segundo toque físico"
+                        );
+                        release(&shared, *vk, *scan, *extended);
+                        assert!(
+                            !shared.pressed.lock().unwrap().contains(&esperado),
+                            "soltar {id} após desligar deve limpar a tecla"
+                        );
+                    }
+                    MacroType::Once => {}
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn soltar_limpa_a_tecla_mesmo_com_codigo_virtual_diferente_do_pressionar() {
+        // Simula o cenário do bug: o código virtual do soltar difere do
+        // pressionar, mas o scan code + flag estendida são os mesmos.
+        for (vk_press, vk_release, scan, extended, id) in [
+            (0x60, 0x2D, 0x52, false, "Numpad0"),
+            (0x2D, 0x60, 0x52, true, "Insert"),
+            (0x69, 0x21, 0x49, false, "Numpad9"),
+            (0x21, 0x69, 0x49, true, "PageUp"),
+        ] {
+            for macro_type in [MacroType::WhilePressed, MacroType::Toggle] {
+                let (shared, data) = test_shared();
+                let macro_id = bind_key(&data, id, macro_type.clone());
+                let esperado = phys(scan, extended);
+
+                press(&shared, vk_press, scan, extended);
+                assert!(shared.pressed.lock().unwrap().contains(&esperado));
+                assert!(shared.running.lock().unwrap().contains_key(&macro_id));
+
+                release(&shared, vk_release, scan, extended);
+                assert!(
+                    !shared.pressed.lock().unwrap().contains(&esperado),
+                    "soltar com outro vk deve limpar {id} ({macro_type:?})"
+                );
+                if macro_type == MacroType::WhilePressed {
+                    assert!(
+                        !shared.running.lock().unwrap().contains_key(&macro_id),
+                        "repetir {id} deve parar ao soltar com outro vk"
+                    );
+                } else {
+                    assert!(shared.running.lock().unwrap().contains_key(&macro_id));
+                    press(&shared, vk_press, scan, extended);
+                    assert!(
+                        !shared.running.lock().unwrap().contains_key(&macro_id),
+                        "alternar {id} deve desligar no toque seguinte"
+                    );
+                    release(&shared, vk_release, scan, extended);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn pressed_esta_limpo_ao_pausar_com_ctrl_shift_m() {
+        let (shared, data) = test_shared();
+        let macro_id = bind_key(&data, "Numpad0", MacroType::WhilePressed);
+        press(&shared, 0x60, 0x52, false);
+        assert!(shared.pressed.lock().unwrap().contains(&phys(0x52, false)));
+
+        shared.set_paused(true);
+        assert!(shared.pressed.lock().unwrap().is_empty());
+        // A thread de execução é cancelada de forma assíncrona e só então
+        // remove sua entrada do registro.
+        shared.wait_until_idle(Duration::from_millis(500));
+        assert!(!shared.running.lock().unwrap().contains_key(&macro_id));
+    }
+
+    #[test]
+    fn pressed_esta_limpo_ao_parar_todas_as_macros() {
+        let (shared, data) = test_shared();
+        bind_key(&data, "Numpad0", MacroType::Toggle);
+        press(&shared, 0x60, 0x52, false);
+        assert!(shared.pressed.lock().unwrap().contains(&phys(0x52, false)));
+
+        shared.stop_all();
+        assert!(shared.pressed.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn soltar_sem_vinculo_nao_e_consumido_pelo_hook() {
+        // Regressão do M1 preso: sem vínculo, pressionar e soltar precisam
+        // chegar ao sistema. Consumir o soltar deixa o botão/tecla preso.
+        let (shared, _, input) = test_shared_with_input();
+        assert!(!shared.handle_mouse("M1", true, false));
+        assert!(!shared.handle_mouse("M1", false, false));
+        assert!(shared.pressed.lock().unwrap().is_empty());
+        assert!(shared.running.lock().unwrap().is_empty());
+
+        assert!(!shared.handle_keyboard(0x41, 0x1E, false, true));
+        assert!(!shared.handle_keyboard(0x41, 0x1E, false, false));
+        assert!(shared.pressed.lock().unwrap().is_empty());
+        assert!(input.events().is_empty());
+
+        // Com vínculo (mesmo desativado), o Macrit continua consumindo o par.
+        let (shared, data) = test_shared();
+        bind_key(&data, "KeyA", MacroType::Toggle);
+        data.lock().unwrap().bindings[0].disabled = true;
+        assert!(shared.handle_keyboard(0x41, 0x1E, false, true));
+        assert!(shared.handle_keyboard(0x41, 0x1E, false, false));
+        assert!(shared.pressed.lock().unwrap().is_empty());
+
+        // Clique na janela do Macrit: o pressionar não é tratado como macro,
+        // então o soltar correspondente também não pode ser consumido.
+        let (shared, data) = test_shared();
+        bind_mouse_actions(&data, "M1", MacroType::Toggle, vec![]);
+        assert!(!shared.handle_mouse("M1", true, true));
+        assert!(!shared.handle_mouse("M1", false, true));
+        assert!(shared.pressed.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn identidade_do_numpad_nunca_colide_com_botoes_do_mouse() {
+        let mouse_ids: HashSet<String> = ["M1", "M2", "M3", "M4", "M5"]
+            .into_iter()
+            .map(mouse_physical_id)
+            .collect();
+        let mut key_ids = HashSet::new();
+        for scan in [
+            0u16, 1, 0x47, 0x48, 0x49, 0x4B, 0x4C, 0x4D, 0x4F, 0x50, 0x51, 0x52,
+        ] {
+            for extended in [false, true] {
+                let id = keyboard_physical_id(scan, extended);
+                assert!(id.starts_with("keyboard:"));
+                assert!(!mouse_ids.contains(&id), "colisão com mouse: {id}");
+                assert!(key_ids.insert(id));
+            }
+        }
+        for id in &mouse_ids {
+            assert!(id.starts_with("mouse:"));
+            assert!(!key_ids.contains(id));
+        }
+        // Valores baixos de scan code (0 e 1, que lembram VK_LBUTTON) ficam no
+        // espaço de teclado, separados dos botões do mouse.
+        assert_ne!(keyboard_physical_id(0, false), mouse_physical_id("M1"));
+        assert_ne!(keyboard_physical_id(1, false), mouse_physical_id("M1"));
+    }
+
+    #[test]
+    fn inicializacao_e_numlock_nao_geram_eventos_de_mouse() {
+        for with_macros in [false, true] {
+            let (shared, data, input) = test_shared_with_input();
+            if with_macros {
+                // Mesmo com uma macro vinculada ao M1, iniciar/parar sem
+                // acionamento nenhum não pode injetar nada no mouse.
+                bind_mouse_actions(
+                    &data,
+                    "M1",
+                    MacroType::Toggle,
+                    vec![
+                        Action::Mouse {
+                            button: "M1".into(),
+                            label: "Clique primário".into(),
+                            down: true,
+                        },
+                        Action::DelayInfinite,
+                    ],
+                );
+                bind_key(&data, "Numpad0", MacroType::Toggle);
+            }
+            // Alterna o NumLock (pressionar/soltar), sem tocar nos dígitos.
+            for down in [true, false, true, false] {
+                shared.handle_keyboard(0x90, 0x45, false, down);
+            }
+            shared.stop_all();
+            shared.set_paused(true);
+            shared.set_paused(false);
+            shared.wait_until_idle(Duration::from_millis(200));
+
+            assert!(
+                input.events().is_empty(),
+                "inicialização com macros={with_macros} não deve injetar eventos: {:?}",
+                input.events()
+            );
+            assert!(shared.running.lock().unwrap().is_empty());
+            assert!(shared.pressed.lock().unwrap().is_empty());
+        }
+    }
+
+    #[test]
+    fn parar_macro_solta_somente_o_que_o_macrit_pressionou() {
+        // Macro que pressiona M1 e espera: ao parar, solta M1 uma única vez.
+        let (shared, data, input) = test_shared_with_input();
+        bind_mouse_actions(
+            &data,
+            "M1",
+            MacroType::Toggle,
+            vec![
+                Action::Mouse {
+                    button: "M1".into(),
+                    label: "Clique primário".into(),
+                    down: true,
+                },
+                Action::DelayInfinite,
+            ],
+        );
+        assert!(shared.handle_mouse("M1", true, false));
+        for _ in 0..200 {
+            if input
+                .events()
+                .contains(&InputEvent::Mouse("M1".into(), true))
+            {
+                break;
+            }
+            thread::sleep(Duration::from_millis(5));
+        }
+        shared.stop_all();
+        shared.wait_until_idle(Duration::from_millis(500));
+        assert_eq!(
+            input.events(),
+            vec![
+                InputEvent::Mouse("M1".into(), true),
+                InputEvent::Mouse("M1".into(), false),
+            ]
+        );
+
+        // Macro que nunca pressionou M1: parar não envia nada ao M1.
+        let (shared, data, input) = test_shared_with_input();
+        bind_mouse_actions(
+            &data,
+            "M2",
+            MacroType::Toggle,
+            vec![
+                Action::Key {
+                    id: "KeyA".into(),
+                    label: "A".into(),
+                    down: true,
+                },
+                Action::DelayInfinite,
+            ],
+        );
+        assert!(shared.handle_mouse("M2", true, false));
+        for _ in 0..200 {
+            if input
+                .events()
+                .contains(&InputEvent::Key("KeyA".into(), true))
+            {
+                break;
+            }
+            thread::sleep(Duration::from_millis(5));
+        }
+        shared.stop_all();
+        shared.wait_until_idle(Duration::from_millis(500));
+        assert!(!input
+            .events()
+            .iter()
+            .any(|event| matches!(event, InputEvent::Mouse(button, _) if button == "M1")));
+        assert_eq!(
+            input.events(),
+            vec![
+                InputEvent::Key("KeyA".into(), true),
+                InputEvent::Key("KeyA".into(), false),
+            ]
+        );
+
+        // Nada em execução: parar não solta M1 nem qualquer outra entrada.
+        let (shared, _data, input) = test_shared_with_input();
+        shared.stop_all();
+        shared.set_paused(true);
+        assert!(input.events().is_empty());
     }
 }
