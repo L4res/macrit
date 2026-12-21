@@ -990,6 +990,9 @@ button:disabled {
 }
 
 .home-main {
+  /* Raio dos cards da tela inicial. Fica escopado aqui para não afetar
+     outras telas, botões, modais ou menus. */
+  --home-card-radius: 6px;
   flex: 1 1 auto;
   min-height: 0;
   overflow-y: auto;
@@ -1074,7 +1077,7 @@ button:disabled {
   padding: 28px;
   background: var(--surface-container);
   border: 1px solid var(--outline-variant);
-  border-radius: 16px;
+  border-radius: var(--home-card-radius);
   text-align: left;
   color: var(--on-surface);
   font: inherit;
