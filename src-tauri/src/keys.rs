@@ -100,6 +100,38 @@ pub fn vk_from_id(id: &str) -> Option<u16> {
     Some(vk)
 }
 
+/// Identidade física das teclas do bloco numérico a partir do scan code e da
+/// flag estendida. O Windows troca o código virtual dessas teclas conforme o
+/// NumLock ou o Shift segurado (por exemplo, 5 vira Clear e 7 vira Home), mas
+/// o scan code + estendida continuam identificando a mesma tecla física.
+/// Retorna `None` para as demais teclas, que continuam usando o código virtual.
+pub fn id_from_numpad_scan(scan: u16, extended: bool) -> Option<&'static str> {
+    if extended {
+        return match scan {
+            0x35 => Some("NumpadDivide"),
+            0x1C => Some("Enter"),
+            _ => None,
+        };
+    }
+    match scan {
+        0x52 => Some("Numpad0"),
+        0x4F => Some("Numpad1"),
+        0x50 => Some("Numpad2"),
+        0x51 => Some("Numpad3"),
+        0x4B => Some("Numpad4"),
+        0x4C => Some("Numpad5"),
+        0x4D => Some("Numpad6"),
+        0x47 => Some("Numpad7"),
+        0x48 => Some("Numpad8"),
+        0x49 => Some("Numpad9"),
+        0x53 => Some("NumpadDecimal"),
+        0x4E => Some("NumpadAdd"),
+        0x4A => Some("NumpadSubtract"),
+        0x37 => Some("NumpadMultiply"),
+        _ => None,
+    }
+}
+
 pub fn id_from_vk(vk: u16) -> String {
     match vk {
         0x41..=0x5A => format!("Key{}", (b'A' + (vk - 0x41) as u8) as char),
@@ -261,6 +293,17 @@ mod tests {
         assert_eq!(vk_from_id("PrintScreen"), Some(0x2C));
         assert_eq!(id_from_vk(0x2C), "PrintScreen");
         assert_eq!(label_for_id("PrintScreen"), "Print");
+    }
+
+    #[test]
+    fn numpad_physical_scan_ids() {
+        assert_eq!(id_from_numpad_scan(0x4C, false), Some("Numpad5"));
+        assert_eq!(id_from_numpad_scan(0x47, false), Some("Numpad7"));
+        assert_eq!(id_from_numpad_scan(0x4B, false), Some("Numpad4"));
+        assert_eq!(id_from_numpad_scan(0x4B, true), None);
+        assert_eq!(id_from_numpad_scan(0x35, true), Some("NumpadDivide"));
+        assert_eq!(id_from_numpad_scan(0x35, false), None);
+        assert_eq!(id_from_numpad_scan(0x1E, false), None);
     }
 
     #[test]

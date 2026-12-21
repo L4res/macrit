@@ -70,6 +70,28 @@ fn is_print_screen(vk: u16) -> bool {
     vk == VK_SNAPSHOT.0
 }
 
+/// O driver de teclado do Windows gera eventos sintéticos de Shift (com o bit
+/// 0x200 no scan code: 0x22A à esquerda e 0x236 à direita) ao pressionar ou
+/// soltar uma tecla numérica com Shift segurado. Eles não são teclas físicas
+/// e não podem acionar macros, alterar o estado dos modificadores nem ser
+/// gravados.
+fn is_fake_shift_event(vk: u16, scan: u16) -> bool {
+    let is_shift = vk == VK_SHIFT.0 || vk == VK_LSHIFT.0 || vk == VK_RSHIFT.0;
+    is_shift && matches!(scan, 0x22A | 0x236)
+}
+
+/// Identidade da tecla para localizar o vínculo no perfil. Para o bloco
+/// numérico vem do scan code + flag estendida, então o mesmo toque físico
+/// inicia e para a macro mesmo quando o Windows traduz o código virtual
+/// (por exemplo, 5 -> Clear ou 7 -> Home com Shift segurado, ou conforme o
+/// NumLock). As demais teclas continuam usando o código virtual.
+fn keyboard_button_id(vk: u16, scan: u16, extended: bool) -> String {
+    match keys::id_from_numpad_scan(scan, extended) {
+        Some(id) => id.to_string(),
+        None => keys::id_from_vk(vk),
+    }
+}
+
 /// Identidade física de uma tecla: espaço "keyboard", baseado no scan code e
 /// na flag estendida. Nunca colide com a identidade de um botão do mouse.
 fn keyboard_physical_id(scan: u16, extended: bool) -> String {
@@ -879,6 +901,9 @@ impl EngineShared {
     }
 
     fn handle_keyboard(&self, vk: u16, scan: u16, extended: bool, down: bool) -> bool {
+        if is_fake_shift_event(vk, scan) {
+            return false;
+        }
         // O estado dos modificadores é atualizado antes de qualquer decisão.
         // Isso cobre Ctrl/Shift da esquerda e da direita, mesmo que
         // GetAsyncKeyState esteja atrasado dentro do hook.
@@ -953,7 +978,7 @@ impl EngineShared {
             self.record_key(vk, down);
             return false;
         }
-        let id = keys::id_from_vk(vk);
+        let id = keyboard_button_id(vk, scan, extended);
         // A identidade física do teclado é baseada no scan code + flag
         // estendida, não no código virtual. O scan code é garantidamente o
         // mesmo no pressionar e no soltar de uma mesma tecla física, então o
@@ -2873,5 +2898,192 @@ mod tests {
         shared.stop_all();
         shared.set_paused(true);
         assert!(input.events().is_empty());
+    }
+
+    #[test]
+    fn alternar_com_shift_segurado_para_em_cada_tecla_do_numpad_com_codigo_traduzido() {
+        // (VK com NumLock ligado, scan code físico, id do botão, VK traduzido
+        // para navegação quando o Shift está segurado ou o NumLock desligado).
+        let digits: &[(u16, u16, &str, u16)] = &[
+            (0x60, 0x52, "Numpad0", 0x2D), // Insert
+            (0x61, 0x4F, "Numpad1", 0x23), // End
+            (0x62, 0x50, "Numpad2", 0x28), // ArrowDown
+            (0x63, 0x51, "Numpad3", 0x22), // PageDown
+            (0x64, 0x4B, "Numpad4", 0x25), // ArrowLeft
+            (0x65, 0x4C, "Numpad5", 0x0C), // Clear
+            (0x66, 0x4D, "Numpad6", 0x27), // ArrowRight
+            (0x67, 0x47, "Numpad7", 0x24), // Home
+            (0x68, 0x48, "Numpad8", 0x26), // ArrowUp
+            (0x69, 0x49, "Numpad9", 0x21), // PageUp
+        ];
+        // Eventos de Shift falso gerados pelo Windows (scan 0x22A/0x236).
+        let fake_shifts = [
+            (VK_LSHIFT.0, 0x22A, false, false),
+            (VK_LSHIFT.0, 0x22A, false, true),
+            (VK_RSHIFT.0, 0x236, false, false),
+            (VK_RSHIFT.0, 0x236, false, true),
+            (VK_SHIFT.0, 0x22A, false, true),
+        ];
+
+        for (vk_numpad, scan, id, vk_nav) in digits {
+            for (mode, vk_first, vk_second) in [
+                ("NumLock ligado", *vk_numpad, *vk_nav),
+                ("NumLock desligado", *vk_nav, *vk_nav),
+            ] {
+                let (shared, data, input) = test_shared_with_input();
+                let macro_id = bind_key_actions(
+                    &data,
+                    id,
+                    MacroType::Toggle,
+                    vec![
+                        Action::Key {
+                            id: "KeyW".into(),
+                            label: "W".into(),
+                            down: true,
+                        },
+                        Action::Key {
+                            id: "ShiftLeft".into(),
+                            label: "Shift".into(),
+                            down: true,
+                        },
+                        Action::DelayInfinite,
+                    ],
+                );
+
+                // Primeiro toque físico: inicia a macro Alternar que segura Shift.
+                assert!(
+                    shared.handle_keyboard(vk_first, *scan, false, true),
+                    "{id} ({mode}): primeiro pressionar deve ser consumido"
+                );
+                shared.handle_keyboard(vk_first, *scan, false, false);
+                assert!(
+                    shared.running.lock().unwrap().contains_key(&macro_id),
+                    "{id} ({mode}): Alternar deve iniciar no primeiro toque"
+                );
+
+                let start_deadline = Instant::now() + Duration::from_millis(500);
+                loop {
+                    let events = input.events();
+                    if events.contains(&InputEvent::Key("KeyW".into(), true))
+                        && events.contains(&InputEvent::Key("ShiftLeft".into(), true))
+                    {
+                        break;
+                    }
+                    assert!(
+                        Instant::now() < start_deadline,
+                        "{id} ({mode}): macro não pressionou W e Shift: {events:?}"
+                    );
+                    thread::sleep(Duration::from_millis(1));
+                }
+
+                // Segundo toque com o Shift segurado: o Windows traduz o código
+                // virtual e injeta eventos de Shift falso.
+                for (fake_vk, fake_scan, fake_ext, fake_down) in fake_shifts {
+                    assert!(
+                        !shared.handle_keyboard(fake_vk, fake_scan, fake_ext, fake_down),
+                        "{id} ({mode}): Shift falso não pode ser tratado como tecla"
+                    );
+                }
+                let sent = Instant::now();
+                assert!(
+                    shared.handle_keyboard(vk_second, *scan, false, true),
+                    "{id} ({mode}): segundo toque traduzido deve parar o Alternar"
+                );
+                shared.handle_keyboard(vk_second, *scan, false, false);
+
+                let stop_deadline = Instant::now() + Duration::from_millis(500);
+                loop {
+                    let events = input.events();
+                    let w_up = events.contains(&InputEvent::Key("KeyW".into(), false));
+                    let shift_up = events.contains(&InputEvent::Key("ShiftLeft".into(), false));
+                    if w_up && shift_up && !shared.running.lock().unwrap().contains_key(&macro_id) {
+                        break;
+                    }
+                    assert!(
+                        Instant::now() < stop_deadline,
+                        "{id} ({mode}): segundo toque não parou/soltou: {events:?}"
+                    );
+                    thread::sleep(Duration::from_millis(1));
+                }
+                let latency = sent.elapsed();
+                assert!(
+                    latency < Duration::from_millis(50),
+                    "{id} ({mode}): parada demorou {latency:?}"
+                );
+
+                let events = input.events();
+                assert!(
+                    events.ends_with(&[
+                        InputEvent::Key("ShiftLeft".into(), false),
+                        InputEvent::Key("KeyW".into(), false),
+                    ]),
+                    "{id} ({mode}): soltar na ordem inversa, sem sobras: {events:?}"
+                );
+                assert_eq!(
+                    events
+                        .iter()
+                        .filter(
+                            |event| matches!(event, InputEvent::Key(id, true) if id == "ShiftLeft")
+                        )
+                        .count(),
+                    1,
+                    "{id} ({mode}): Shift falso não pode injetar nada"
+                );
+                assert!(
+                    shared.pressed.lock().unwrap().is_empty(),
+                    "{id} ({mode}): estado pressionada deve ficar limpo"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn shift_falso_nao_aciona_macro_nem_altera_modificadores() {
+        let (shared, data, _input) = test_shared_with_input();
+        bind_key(&data, "ShiftLeft", MacroType::Toggle);
+        bind_key(&data, "ShiftRight", MacroType::Toggle);
+        for (vk, scan, down) in [
+            (VK_LSHIFT.0, 0x22A, false),
+            (VK_LSHIFT.0, 0x22A, true),
+            (VK_RSHIFT.0, 0x236, false),
+            (VK_RSHIFT.0, 0x236, true),
+            (VK_SHIFT.0, 0x22A, true),
+            (VK_SHIFT.0, 0x236, false),
+        ] {
+            assert!(!shared.handle_keyboard(vk, scan, false, down));
+        }
+        assert!(shared.running.lock().unwrap().is_empty());
+        assert!(!shared.hotkey_shift_left.load(Ordering::Relaxed));
+        assert!(!shared.hotkey_shift_right.load(Ordering::Relaxed));
+        assert!(shared.pressed.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn setas_fisicas_nao_sao_confundidas_com_o_numpad() {
+        // ArrowLeft é scan 0x4B estendido; Numpad4 é o mesmo scan sem a flag
+        // estendida. O vínculo de ArrowLeft continua funcionando.
+        let (shared, data) = test_shared();
+        let macro_id = bind_key_actions(
+            &data,
+            "ArrowLeft",
+            MacroType::Toggle,
+            vec![Action::DelayInfinite],
+        );
+        assert!(shared.handle_keyboard(0x25, 0x4B, true, true));
+        assert!(shared.running.lock().unwrap().contains_key(&macro_id));
+        shared.handle_keyboard(0x25, 0x4B, true, false);
+        shared.stop_all();
+        shared.wait_until_idle(Duration::from_millis(500));
+
+        // Com vínculo só em Numpad4, a seta física estendida não o aciona.
+        let (shared, data) = test_shared();
+        bind_key_actions(
+            &data,
+            "Numpad4",
+            MacroType::Toggle,
+            vec![Action::DelayInfinite],
+        );
+        assert!(!shared.handle_keyboard(0x25, 0x4B, true, true));
+        assert!(shared.running.lock().unwrap().is_empty());
     }
 }
