@@ -1244,6 +1244,13 @@ test(
               boxDotGap: distance(boxRect, markerRect),
               lineOutsideBox: !(lineRect.left < boxRect.right - 0.5 && lineRect.right > boxRect.left + 0.5 && lineRect.top < boxRect.bottom - 0.5 && lineRect.bottom > boxRect.top + 0.5),
               boxBoxOverlapShape: overlaps(boxRect, shapeRect),
+              markerInsideShape:
+                markerRect.left > shapeRect.left &&
+                markerRect.right < shapeRect.right &&
+                markerRect.top > shapeRect.top &&
+                markerRect.bottom < shapeRect.bottom,
+              markerOffsetX: Math.abs(mc.x - sc.x),
+              markerOffsetY: Math.abs(mc.y - sc.y),
             };
           }
           out.m5m4Gap = distance(
@@ -1280,6 +1287,11 @@ test(
         );
         assert.ok(b.boxDotGap >= 9.5, `${key}: box/dot gap ${b.boxDotGap}`);
         assert.ok(b.boxBoxOverlapShape === false, `${key}: box overlaps physical button ${JSON.stringify(b)}`);
+        if (key !== "M1") {
+          assert.equal(b.markerInsideShape, true, `${key}: dot must fit inside the physical button`);
+          assert.ok(b.markerOffsetX <= 0.5, `${key}: dot x off centre by ${b.markerOffsetX}`);
+          assert.ok(b.markerOffsetY <= 0.5, `${key}: dot y off centre by ${b.markerOffsetY}`);
+        }
       }
       assert.ok(mouseGeometry.m5m4Gap >= 11.9, `M5/M4 box gap ${mouseGeometry.m5m4Gap}`);
 

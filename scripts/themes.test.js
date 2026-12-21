@@ -260,6 +260,37 @@ test("mouse callout lines and button outlines meet 3:1 in all 15 themes", () => 
   }
 });
 
+test("mouse anchor dots keep at least 3:1 contrast over every button in all 15 themes", () => {
+  const blocks = themeBlocks();
+  for (const id of ORDERED_THEMES) {
+    const vars = resolvedThemeVars(blocks, id);
+    const boundSideDot = id === "night" ? vars["--primary"] : vars["--on-primary"];
+    const pairs = [
+      [vars["--outline-text"], vars["--svg-side-default"], "unbound side dot"],
+      [boundSideDot, vars["--svg-side-active"], "bound side dot"],
+      [vars["--primary"], vars["--svg-m2"], "bound M2 dot"],
+      [vars["--primary"], vars["--svg-wheel"], "bound M3 dot"],
+      [vars["--outline-text"], vars["--svg-m2"], "unbound M2 dot"],
+      [vars["--outline-text"], vars["--svg-wheel"], "unbound M3 dot"],
+      [vars["--error"], vars["--svg-m2"], "disabled M2 dot"],
+      [vars["--error"], vars["--svg-side-disabled"], "disabled side dot"],
+    ];
+    for (const [fg, bg, label] of pairs) {
+      const value = contrast(fg, bg);
+      assert.ok(
+        value >= 3,
+        `[${id}] ${label}: ${fg} on ${bg} is ${value.toFixed(2)}:1 (needs 3:1)`,
+      );
+    }
+  }
+  assert.ok(
+    stylesCss.includes(
+      '[data-theme="night"] .mouse-callout-group.bound .mouse-dot[data-mouse-group="M4"]',
+    ),
+    "night theme override for bound side dots must exist",
+  );
+});
+
 test("madrugada stays dark and meets contrast on background, panels, cards and highlight", () => {
   const blocks = themeBlocks();
   const vars = resolvedThemeVars(blocks, "madrugada");

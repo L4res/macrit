@@ -180,6 +180,64 @@ test("M4 and M5 are symmetric around the pair axis and inside the mouse body hei
   assert.equal(m4.side, "left");
 });
 
+test("anchor dot size is derived from the button and fits inside it at 100%, 125% and 150%", () => {
+  const scales = [1, 1.25, 1.5];
+  const dotButtons = BUTTONS.filter((button) => !button.locked);
+
+  for (const button of dotButtons) {
+    const diameter = button.anchorRadius * 2;
+    if (button.id === "M2" || button.id === "M3") {
+      assert.ok(near(diameter, 12), `${button.id}: dot diameter must stay at 12px`);
+    }
+    if (button.id === "M4" || button.id === "M5") {
+      assert.ok(
+        diameter <= button.region.width * CONSTANTS.dotDiameterRatio + 1e-9,
+        `${button.id}: dot diameter ${diameter} must be at most 55% of button width ${button.region.width}`,
+      );
+      assert.ok(diameter >= CONSTANTS.dotMinDiameter - 1e-9, `${button.id}: dot too small`);
+      assert.ok(diameter <= CONSTANTS.dotMaxDiameter + 1e-9, `${button.id}: dot too large`);
+    }
+  }
+
+  for (const scale of scales) {
+    for (const button of dotButtons) {
+      const r = button.anchorRadius;
+      const region = button.region;
+      const scaledRegion = {
+        x: region.x * scale,
+        y: region.y * scale,
+        width: region.width * scale,
+        height: region.height * scale,
+      };
+      const dot = {
+        x: (button.anchor.x - r) * scale,
+        y: (button.anchor.y - r) * scale,
+        width: r * 2 * scale,
+        height: r * 2 * scale,
+      };
+      assert.ok(
+        dot.x > scaledRegion.x &&
+          dot.y > scaledRegion.y &&
+          dot.x + dot.width < scaledRegion.x + scaledRegion.width &&
+          dot.y + dot.height < scaledRegion.y + scaledRegion.height,
+        `${button.id} at ${scale * 100}%: dot must stay strictly inside the button without touching its edges`,
+      );
+      const dotCenter = { x: dot.x + dot.width / 2, y: dot.y + dot.height / 2 };
+      const regionCenter = {
+        x: scaledRegion.x + scaledRegion.width / 2,
+        y: scaledRegion.y + scaledRegion.height / 2,
+      };
+      assert.ok(
+        near(dotCenter.x, regionCenter.x) && near(dotCenter.y, regionCenter.y),
+        `${button.id} at ${scale * 100}%: dot must be centered on the button`,
+      );
+    }
+  }
+
+  assert.equal(MouseLayout.dotRadiusFor({ width: 7, height: 20 }), 2);
+  assert.equal(MouseLayout.dotRadiusFor({ width: 100, height: 100 }), 6);
+});
+
 test("fitScale never enlarges and fits both dimensions", () => {
   assert.equal(MouseLayout.fitScale(1000, 800), 1);
   const scale = MouseLayout.fitScale(VIEW.width / 2, 800);

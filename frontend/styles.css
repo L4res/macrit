@@ -2185,6 +2185,20 @@ body.step-dragging {
   border-color: var(--primary);
 }
 
+/* The bound side buttons are filled with the active green; keep the dot
+ * legible on them in every theme. */
+.mouse-callout-group.bound .mouse-dot[data-mouse-group="M4"],
+.mouse-callout-group.bound .mouse-dot[data-mouse-group="M5"] {
+  background: var(--on-primary);
+  border-color: var(--on-primary);
+}
+
+[data-theme="night"] .mouse-callout-group.bound .mouse-dot[data-mouse-group="M4"],
+[data-theme="night"] .mouse-callout-group.bound .mouse-dot[data-mouse-group="M5"] {
+  background: var(--primary);
+  border-color: var(--primary);
+}
+
 .mouse-callout-group.disabled .mouse-line {
   background: var(--outline-text);
 }

@@ -28,7 +28,9 @@
     subtitleLineHeight: 15,
     labelGap: 2,
     lineThickness: 1.5,
-    dotRadius: 6,
+    dotDiameterRatio: 0.55,
+    dotMinDiameter: 4,
+    dotMaxDiameter: 12,
     lockRadius: 18,
     lineLength: 56, // horizontal gap between box edge and dot edge (M4/M5/M2)
     minGapToDot: 10,
@@ -53,6 +55,18 @@
 
   function rectCenter(rect) {
     return { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
+  }
+
+  // Anchor dot diameter is derived from the physical button's shortest side
+  // (55%), clamped so small side buttons stay legible and large buttons keep
+  // the established 12 px dot (M2/M3 unchanged).
+  function dotRadiusFor(region) {
+    const shortest = Math.min(region.width, region.height);
+    const diameter = Math.min(
+      CONSTANTS.dotMaxDiameter,
+      Math.max(CONSTANTS.dotMinDiameter, shortest * CONSTANTS.dotDiameterRatio),
+    );
+    return diameter / 2;
   }
 
   function boxFor(side, anchor, width, height, topY) {
@@ -110,7 +124,7 @@
       side,
       region,
       anchor,
-      anchorRadius = CONSTANTS.dotRadius,
+      anchorRadius = dotRadiusFor(region),
       boxY = null,
       svg,
       locked = false,
@@ -238,5 +252,6 @@
     BY_ID,
     fitScale,
     boxCenter,
+    dotRadiusFor,
   };
 });
