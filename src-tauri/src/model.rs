@@ -1,3 +1,4 @@
+use crate::keys;
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 
@@ -68,6 +69,194 @@ pub fn normalize_language(value: &str) -> String {
         "pt-BR" | "es" | "en" => value.to_string(),
         _ => default_language(),
     }
+}
+
+/// Global Pause/Resume shortcut. `key` is a button id in the same space used
+/// by profile bindings (keyboard physical id or `M1`..`M5`). Modifiers are
+/// logical (left/right equivalent).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct PauseShortcut {
+    #[serde(default)]
+    pub ctrl: bool,
+    #[serde(default)]
+    pub alt: bool,
+    #[serde(default)]
+    pub shift: bool,
+    #[serde(default)]
+    pub key: String,
+}
+
+impl PauseShortcut {
+    pub fn has_modifiers(&self) -> bool {
+        self.ctrl || self.alt || self.shift
+    }
+}
+
+pub fn default_pause_shortcut() -> PauseShortcut {
+    PauseShortcut {
+        ctrl: true,
+        alt: false,
+        shift: true,
+        key: "KeyM".to_string(),
+    }
+}
+
+pub fn deserialize_optional_pause_shortcut<'de, D>(
+    deserializer: D,
+) -> Result<Option<PauseShortcut>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    // A malformed `pauseShortcut` must not invalidate the whole settings index:
+    // it simply falls back to the default, like an absent field.
+    let value = Option::<serde_json::Value>::deserialize(deserializer)?;
+    Ok(value.and_then(|value| serde_json::from_value::<PauseShortcut>(value).ok()))
+}
+
+fn is_shortcut_modifier_key(key: &str) -> bool {
+    matches!(
+        key,
+        "ControlLeft"
+            | "ControlRight"
+            | "ShiftLeft"
+            | "ShiftRight"
+            | "AltLeft"
+            | "AltRight"
+            | "MetaLeft"
+            | "MetaRight"
+    )
+}
+
+fn is_printable_shortcut_key(key: &str) -> bool {
+    if key.starts_with("Key") || key.starts_with("Digit") || key.starts_with("Numpad") {
+        return true;
+    }
+    matches!(
+        key,
+        "Space"
+            | "Backquote"
+            | "Minus"
+            | "Equal"
+            | "BracketLeft"
+            | "BracketRight"
+            | "Backslash"
+            | "Semicolon"
+            | "Quote"
+            | "Comma"
+            | "Period"
+            | "Slash"
+            | "IntlBackslash"
+            | "IntlRo"
+    )
+}
+
+fn is_system_warning_combo(shortcut: &PauseShortcut) -> bool {
+    let key = shortcut.key.as_str();
+    if shortcut.ctrl && !shortcut.alt && !shortcut.shift {
+        return matches!(key, "KeyC" | "KeyV" | "KeyX" | "KeyZ" | "KeyA");
+    }
+    if shortcut.alt && !shortcut.ctrl && !shortcut.shift {
+        return matches!(key, "F4" | "Tab" | "Escape");
+    }
+    if shortcut.ctrl && shortcut.shift && !shortcut.alt && key == "Escape" {
+        return true;
+    }
+    false
+}
+
+pub fn validate_pause_shortcut(shortcut: &PauseShortcut) -> Result<(), &'static str> {
+    let has_modifiers = shortcut.has_modifiers();
+    // The Win key is always rejected, as a key or as a modifier. Check it
+    // before the generic modifier-only rule so the message is precise.
+    if matches!(shortcut.key.as_str(), "MetaLeft" | "MetaRight") {
+        return Err("pauseShortcut.errorForbiddenWin");
+    }
+    if shortcut.key.is_empty() || is_shortcut_modifier_key(&shortcut.key) {
+        return Err("pauseShortcut.errorModifierOnly");
+    }
+    match shortcut.key.as_str() {
+        "Enter" | "NumpadEnter" => return Err("pauseShortcut.errorForbiddenEnter"),
+        "Escape" if !has_modifiers => return Err("pauseShortcut.errorForbiddenEsc"),
+        "M1" => return Err("pauseShortcut.errorForbiddenM1"),
+        "F9" => return Err("pauseShortcut.errorForbiddenF9"),
+        "M2" if !has_modifiers => return Err("pauseShortcut.errorM2NeedsModifier"),
+        _ => {}
+    }
+    if keys::is_mouse_button(&shortcut.key) {
+        return Ok(());
+    }
+    if !keys::is_known_keyboard_id(&shortcut.key) {
+        return Err("pauseShortcut.errorUnknownKey");
+    }
+    Ok(())
+}
+
+pub fn pause_shortcut_warnings(shortcut: &PauseShortcut) -> Vec<&'static str> {
+    let mut warnings = Vec::new();
+    if !shortcut.has_modifiers() && is_printable_shortcut_key(&shortcut.key) {
+        warnings.push("pauseShortcut.warningPrintable");
+    }
+    if is_system_warning_combo(shortcut) {
+        warnings.push("pauseShortcut.warningSystemCombo");
+    }
+    warnings
+}
+
+pub fn shortcut_device(key: &str) -> Device {
+    if keys::is_mouse_button(key) {
+        Device::Mouse
+    } else {
+        Device::Keyboard
+    }
+}
+
+pub fn pause_shortcut_blocks_binding(
+    shortcut: &PauseShortcut,
+    device: &Device,
+    button_id: &str,
+) -> bool {
+    shortcut_device(&shortcut.key) == *device && shortcut.key == button_id
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct PauseShortcutConflict {
+    pub profile_name: String,
+    pub macro_name: String,
+}
+
+pub fn pause_shortcut_conflicts(
+    data: &AppData,
+    shortcut: &PauseShortcut,
+) -> Vec<PauseShortcutConflict> {
+    let device = shortcut_device(&shortcut.key);
+    let mut conflicts = Vec::new();
+    for binding in &data.bindings {
+        if binding.disabled
+            || binding.device != device
+            || binding.button_id != shortcut.key
+        {
+            continue;
+        }
+        let Some(macro_id) = binding.macro_id.as_deref() else {
+            continue;
+        };
+        let Some(mac) = data.macros.iter().find(|m| m.id == macro_id) else {
+            continue;
+        };
+        let profile_name = data
+            .profiles
+            .iter()
+            .find(|p| p.id == binding.profile_id)
+            .map(|p| p.name.clone())
+            .unwrap_or_else(|| binding.profile_id.clone());
+        conflicts.push(PauseShortcutConflict {
+            profile_name,
+            macro_name: mac.name.clone(),
+        });
+    }
+    conflicts
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -220,6 +409,8 @@ pub struct AppData {
     pub start_with_windows: bool,
     #[serde(default)]
     pub tray_notice_shown: bool,
+    #[serde(default = "default_pause_shortcut")]
+    pub pause_shortcut: PauseShortcut,
 }
 
 /// Small index stored in `settings.json`. It deliberately does not duplicate
@@ -239,6 +430,12 @@ pub struct SettingsFile {
     pub start_with_windows: bool,
     #[serde(default)]
     pub tray_notice_shown: bool,
+    #[serde(
+        default,
+        deserialize_with = "deserialize_optional_pause_shortcut",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub pause_shortcut: Option<PauseShortcut>,
 }
 
 impl Default for SettingsFile {
@@ -251,6 +448,7 @@ impl Default for SettingsFile {
             close_to_tray: false,
             start_with_windows: false,
             tray_notice_shown: false,
+            pause_shortcut: None,
         }
     }
 }
@@ -318,6 +516,7 @@ impl Default for AppData {
             close_to_tray: false,
             start_with_windows: false,
             tray_notice_shown: false,
+            pause_shortcut: default_pause_shortcut(),
         }
     }
 }
@@ -402,6 +601,9 @@ impl AppData {
             self.version = APP_DATA_VERSION;
         }
         self.language = normalize_language(&self.language);
+        if validate_pause_shortcut(&self.pause_shortcut).is_err() {
+            self.pause_shortcut = default_pause_shortcut();
+        }
 
         // IDs are referenced by the index and by profile files, so remap
         // anything unsafe (for example data created by an older build or
@@ -501,8 +703,43 @@ pub struct PublicState {
     pub language: String,
     pub close_to_tray: bool,
     pub start_with_windows: bool,
+    pub pause_shortcut: PauseShortcut,
     #[serde(default)]
     pub warnings: Vec<StartupWarning>,
+}
+
+#[derive(Debug, Clone, Serialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct PauseShortcutPressed {
+    pub ctrl: bool,
+    pub alt: bool,
+    pub shift: bool,
+    pub win: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub key: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct PauseShortcutCaptureStatus {
+    pub active: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pressed: Option<PauseShortcutPressed>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub candidate: Option<PauseShortcut>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ended: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PauseShortcutApplyResult {
+    pub saved: bool,
+    pub shortcut: PauseShortcut,
+    pub warnings: Vec<String>,
+    pub conflicts: Vec<PauseShortcutConflict>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -880,5 +1117,230 @@ mod tests {
                 action: SystemAction::TaskManager
             }
         ));
+    }
+
+    fn shortcut(ctrl: bool, alt: bool, shift: bool, key: &str) -> PauseShortcut {
+        PauseShortcut {
+            ctrl,
+            alt,
+            shift,
+            key: key.to_string(),
+        }
+    }
+
+    #[test]
+    fn pause_shortcut_default_is_ctrl_shift_m() {
+        let default = default_pause_shortcut();
+        assert_eq!(default, shortcut(true, false, true, "KeyM"));
+        assert!(validate_pause_shortcut(&default).is_ok());
+        assert!(pause_shortcut_warnings(&default).is_empty());
+    }
+
+    #[test]
+    fn pause_shortcut_validation_rules_table() {
+        // Forbidden keys, with or without modifiers where the rule says so.
+        for (value, code) in [
+            (shortcut(false, false, false, "Enter"), "pauseShortcut.errorForbiddenEnter"),
+            (shortcut(true, false, false, "Enter"), "pauseShortcut.errorForbiddenEnter"),
+            (
+                shortcut(false, false, false, "NumpadEnter"),
+                "pauseShortcut.errorForbiddenEnter",
+            ),
+            (
+                shortcut(true, false, false, "NumpadEnter"),
+                "pauseShortcut.errorForbiddenEnter",
+            ),
+            (shortcut(false, false, false, "MetaLeft"), "pauseShortcut.errorForbiddenWin"),
+            (shortcut(true, false, false, "MetaRight"), "pauseShortcut.errorForbiddenWin"),
+            (shortcut(false, false, false, "Escape"), "pauseShortcut.errorForbiddenEsc"),
+            (shortcut(false, false, false, "M1"), "pauseShortcut.errorForbiddenM1"),
+            (shortcut(true, false, false, "M1"), "pauseShortcut.errorForbiddenM1"),
+            (shortcut(false, false, false, "F9"), "pauseShortcut.errorForbiddenF9"),
+            (shortcut(true, false, false, "F9"), "pauseShortcut.errorForbiddenF9"),
+            (shortcut(false, false, false, "M2"), "pauseShortcut.errorM2NeedsModifier"),
+            (shortcut(false, false, false, "ControlLeft"), "pauseShortcut.errorModifierOnly"),
+            (shortcut(false, false, false, "ShiftRight"), "pauseShortcut.errorModifierOnly"),
+            (shortcut(false, false, false, "AltLeft"), "pauseShortcut.errorModifierOnly"),
+            (shortcut(false, false, false, ""), "pauseShortcut.errorModifierOnly"),
+            (shortcut(false, false, false, "NotAKey"), "pauseShortcut.errorUnknownKey"),
+        ] {
+            assert_eq!(validate_pause_shortcut(&value), Err(code), "{value:?}");
+        }
+
+        // Modifiers-only values are rejected even when a flag claims a modifier.
+        let modifier_with_flag = shortcut(true, false, false, "ControlLeft");
+        assert_eq!(
+            validate_pause_shortcut(&modifier_with_flag),
+            Err("pauseShortcut.errorModifierOnly")
+        );
+
+        // Accepted shortcuts: combos, mouse buttons with modifiers, single
+        // non-forbidden keys, and Escape when combined with modifiers.
+        for value in [
+            shortcut(false, false, false, "KeyM"),
+            shortcut(false, false, false, "M3"),
+            shortcut(false, false, false, "M4"),
+            shortcut(false, false, false, "M5"),
+            shortcut(true, false, false, "M2"),
+            shortcut(false, true, false, "M2"),
+            shortcut(true, true, true, "KeyA"),
+            shortcut(false, false, true, "Escape"),
+            shortcut(true, false, true, "Escape"),
+            shortcut(false, true, false, "Tab"),
+        ] {
+            assert!(
+                validate_pause_shortcut(&value).is_ok(),
+                "{value:?}: {:?}",
+                validate_pause_shortcut(&value)
+            );
+        }
+    }
+
+    #[test]
+    fn pause_shortcut_warnings_table() {
+        for value in [
+            shortcut(true, false, false, "KeyC"),
+            shortcut(true, false, false, "KeyV"),
+            shortcut(true, false, false, "KeyX"),
+            shortcut(true, false, false, "KeyZ"),
+            shortcut(true, false, false, "KeyA"),
+            shortcut(false, true, false, "F4"),
+            shortcut(false, true, false, "Tab"),
+            shortcut(false, true, false, "Escape"),
+            shortcut(true, false, true, "Escape"),
+        ] {
+            assert_eq!(
+                pause_shortcut_warnings(&value),
+                vec!["pauseShortcut.warningSystemCombo"],
+                "{value:?}"
+            );
+        }
+        for key in [
+            "KeyA", "Digit0", "Numpad5", "NumpadAdd", "NumpadDecimal", "Space", "Slash",
+            "Backquote", "IntlRo",
+        ] {
+            let warning = pause_shortcut_warnings(&shortcut(false, false, false, key));
+            assert_eq!(warning, vec!["pauseShortcut.warningPrintable"], "{key}");
+        }
+        // Ctrl+A warns as a system combo, not as a printable single key.
+        assert_eq!(
+            pause_shortcut_warnings(&shortcut(true, false, false, "KeyA")),
+            vec!["pauseShortcut.warningSystemCombo"]
+        );
+        // Non-printable single keys and modified keys do not warn.
+        assert!(pause_shortcut_warnings(&shortcut(false, false, false, "ArrowUp")).is_empty());
+        assert!(pause_shortcut_warnings(&shortcut(true, false, false, "KeyM")).is_empty());
+        assert!(pause_shortcut_warnings(&shortcut(false, false, true, "M2")).is_empty());
+    }
+
+    #[test]
+    fn pause_shortcut_conflicts_cover_all_profiles_and_disabled_bindings() {
+        let mut data = AppData::default();
+        data.profiles.push(Profile {
+            id: "p2".into(),
+            name: "Trabalho".into(),
+            is_default: false,
+            keyboard_size: "100".into(),
+            keyboard_layout: "abnt2".into(),
+        });
+        data.macros.push(Macro {
+            id: "m-default".into(),
+            profile_id: "default".into(),
+            name: "Macro padrão".into(),
+            macro_type: MacroType::Once,
+            actions: vec![],
+        });
+        data.macros.push(Macro {
+            id: "m-work".into(),
+            profile_id: "p2".into(),
+            name: "Macro trabalho".into(),
+            macro_type: MacroType::Toggle,
+            actions: vec![],
+        });
+        data.bindings.push(Binding {
+            profile_id: "default".into(),
+            device: Device::Keyboard,
+            button_id: "KeyM".into(),
+            macro_id: Some("m-default".into()),
+            disabled: false,
+        });
+        data.bindings.push(Binding {
+            profile_id: "p2".into(),
+            device: Device::Keyboard,
+            button_id: "KeyM".into(),
+            macro_id: Some("m-work".into()),
+            disabled: false,
+        });
+        data.bindings.push(Binding {
+            profile_id: "p2".into(),
+            device: Device::Keyboard,
+            button_id: "KeyN".into(),
+            macro_id: Some("m-work".into()),
+            disabled: true,
+        });
+
+        let conflicts = pause_shortcut_conflicts(&data, &default_pause_shortcut());
+        assert_eq!(
+            conflicts,
+            vec![
+                PauseShortcutConflict {
+                    profile_name: "Default".into(),
+                    macro_name: "Macro padrão".into(),
+                },
+                PauseShortcutConflict {
+                    profile_name: "Trabalho".into(),
+                    macro_name: "Macro trabalho".into(),
+                },
+            ]
+        );
+
+        // A different key has no conflict.
+        assert!(pause_shortcut_conflicts(&data, &shortcut(true, false, false, "KeyP")).is_empty());
+        // Mouse conflicts are matched by device and button.
+        assert!(pause_shortcut_conflicts(&data, &shortcut(false, false, false, "M3")).is_empty());
+
+        // Binding is blocked for the same physical button and device only.
+        assert!(pause_shortcut_blocks_binding(
+            &default_pause_shortcut(),
+            &Device::Keyboard,
+            "KeyM"
+        ));
+        assert!(!pause_shortcut_blocks_binding(
+            &default_pause_shortcut(),
+            &Device::Mouse,
+            "KeyM"
+        ));
+        assert!(!pause_shortcut_blocks_binding(
+            &default_pause_shortcut(),
+            &Device::Keyboard,
+            "KeyN"
+        ));
+        assert!(pause_shortcut_blocks_binding(
+            &shortcut(false, false, false, "M3"),
+            &Device::Mouse,
+            "M3"
+        ));
+    }
+
+    #[test]
+    fn malformed_pause_shortcut_in_settings_falls_back_to_default() {
+        let parsed: SettingsFile =
+            serde_json::from_str(r#"{"version":1,"activeProfileId":"default","pauseShortcut":"oops"}"#)
+                .unwrap();
+        assert!(parsed.pause_shortcut.is_none());
+
+        let parsed: SettingsFile = serde_json::from_str(
+            r#"{"version":1,"activeProfileId":"default","pauseShortcut":{"ctrl":true,"key":"KeyP"}}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            parsed.pause_shortcut,
+            Some(shortcut(true, false, false, "KeyP"))
+        );
+
+        let mut data = AppData::default();
+        data.pause_shortcut = shortcut(false, false, false, "M1");
+        data.normalize();
+        assert_eq!(data.pause_shortcut, default_pause_shortcut());
     }
 }

@@ -268,6 +268,13 @@ pub fn mouse_label(button: &str) -> String {
     }
 }
 
+pub fn is_known_keyboard_id(id: &str) -> bool {
+    if id == "NumpadDivide" {
+        return true;
+    }
+    vk_from_id(id).is_some()
+}
+
 pub fn is_mouse_button(id: &str) -> bool {
     matches!(id, "M1" | "M2" | "M3" | "M4" | "M5")
 }

@@ -1,7 +1,8 @@
 use crate::keys;
 use crate::model::{
-    Action, AppData, Binding, Device, Macro, MacroType, ScrollDirection, SystemAction,
-    NORMALIZED_INFINITE_DELAY_MS,
+    validate_pause_shortcut, Action, AppData, Device, Macro, MacroType,
+    PauseShortcut, PauseShortcutCaptureStatus, PauseShortcutPressed, ScrollDirection,
+    SystemAction, NORMALIZED_INFINITE_DELAY_MS,
 };
 use std::collections::{HashMap, HashSet};
 use std::process::Command;
@@ -14,9 +15,10 @@ use tauri::Emitter;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::Threading::{GetCurrentProcessId, GetCurrentThreadId};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetAsyncKeyState, MapVirtualKeyW, RegisterHotKey, SendInput, INPUT, INPUT_0, INPUT_KEYBOARD,
+    GetAsyncKeyState, MapVirtualKeyW, RegisterHotKey, SendInput, UnregisterHotKey, INPUT,
+    INPUT_0, INPUT_KEYBOARD,
     INPUT_MOUSE, KEYBDINPUT, KEYBD_EVENT_FLAGS, KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP,
-    KEYEVENTF_SCANCODE, MAPVK_VK_TO_VSC, MOD_CONTROL, MOD_NOREPEAT, MOD_SHIFT,
+    KEYEVENTF_SCANCODE, MAPVK_VK_TO_VSC, MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, MOD_SHIFT,
     MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP, MOUSEEVENTF_MIDDLEDOWN, MOUSEEVENTF_MIDDLEUP,
     MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP, MOUSEEVENTF_WHEEL, MOUSEEVENTF_XDOWN,
     MOUSEEVENTF_XUP, MOUSEINPUT, MOUSE_EVENT_FLAGS, VIRTUAL_KEY, VK_CONTROL, VK_LCONTROL, VK_LMENU,
@@ -25,7 +27,8 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 use windows::Win32::UI::WindowsAndMessaging::{
     CallNextHookEx, DispatchMessageW, GetAncestor, GetForegroundWindow, GetMessageW,
     GetWindowThreadProcessId, PostThreadMessageW, SetWindowsHookExW, TranslateMessage,
-    UnhookWindowsHookEx, WindowFromPoint, GA_ROOT, KBDLLHOOKSTRUCT, LLKHF_EXTENDED, LLKHF_INJECTED,
+    UnhookWindowsHookEx, WindowFromPoint, GA_ROOT, KBDLLHOOKSTRUCT,
+    LLKHF_EXTENDED, LLKHF_INJECTED,
     LLMHF_INJECTED, MSG, MSLLHOOKSTRUCT, WH_KEYBOARD_LL, WH_MOUSE_LL, WM_APP, WM_HOTKEY,
     WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP,
     WM_MOUSEWHEEL, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SYSKEYDOWN, WM_SYSKEYUP, WM_XBUTTONDOWN,
@@ -35,15 +38,16 @@ use windows::Win32::UI::WindowsAndMessaging::{
 static ENGINE: OnceLock<Arc<EngineShared>> = OnceLock::new();
 
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-// Identificador do atalho global Ctrl+Shift+M (pausa/retoma).
+// Identificador do atalho global de pausar/retomar (a combinação é configurável).
 const PAUSE_HOTKEY_ID: i32 = 0x4D43;
-// Tecla M.
-const PAUSE_HOTKEY_VK: u32 = 0x4D;
 // Pedido para reinstalar o hook de teclado no início de cada gravação. O hook
 // do WebView2 pode ser instalado depois do nosso e consumir o key-down do
 // Print Screen antes que ele chegue ao Macrit; reinstalar coloca o nosso na
 // frente da cadeia e permite medir o tempo entre pressionar e soltar.
 const REFRESH_KEYBOARD_HOOK_MSG: u32 = WM_APP + 0x4D;
+// Avisa a thread dos hooks que o atalho configurado mudou e o RegisterHotKey
+// precisa ser refeito.
+const PAUSE_HOTKEY_CHANGED_MSG: u32 = WM_APP + 0x4E;
 // O hook global e o fallback do webview podem entregar o mesmo key-up. Sem um
 // key-down entre eles, os dois viram um par pressionar/soltar sintético e o
 // Print aparece duplicado. Um key-up repetido dentro dessa janela é ignorado.
@@ -167,6 +171,62 @@ impl RecordingModifiers {
 
     fn win_down(&self) -> bool {
         self.win_left || self.win_right
+    }
+
+    fn ctrl_down(&self) -> bool {
+        self.ctrl_left || self.ctrl_right
+    }
+
+    fn alt_down(&self) -> bool {
+        self.alt_left || self.alt_right
+    }
+
+    fn shift_down(&self) -> bool {
+        self.shift_left || self.shift_right
+    }
+}
+
+fn is_capture_modifier_vk(vk: u16) -> bool {
+    matches!(
+        vk,
+        v if v == VK_LCONTROL.0
+            || v == VK_RCONTROL.0
+            || v == VK_CONTROL.0
+            || v == VK_LSHIFT.0
+            || v == VK_RSHIFT.0
+            || v == VK_SHIFT.0
+            || v == VK_LMENU.0
+            || v == VK_RMENU.0
+            || v == VK_MENU.0
+            || v == VK_LWIN.0
+            || v == VK_RWIN.0
+    )
+}
+
+#[derive(Default)]
+struct ShortcutCaptureState {
+    active: bool,
+    modifiers: RecordingModifiers,
+    main_down: HashSet<String>,
+    pressed_key: Option<String>,
+    candidate_snapshot: Option<(PauseShortcut, bool)>,
+    candidate: Option<PauseShortcut>,
+    error: Option<String>,
+    ended: Option<String>,
+    attempt_started: bool,
+    attempt_win: bool,
+    swallow_escape_release: bool,
+}
+
+impl ShortcutCaptureState {
+    fn pressed(&self) -> PauseShortcutPressed {
+        PauseShortcutPressed {
+            ctrl: self.modifiers.ctrl_down(),
+            alt: self.modifiers.alt_down(),
+            shift: self.modifiers.shift_down(),
+            win: self.modifiers.win_down(),
+            key: self.pressed_key.clone(),
+        }
     }
 }
 
@@ -451,6 +511,8 @@ pub struct EngineShared {
     pressed: Mutex<HashSet<String>>,
     paused: AtomicBool,
     pause_hotkey_down: AtomicBool,
+    pause_shortcut: Mutex<PauseShortcut>,
+    pause_capture: Mutex<ShortcutCaptureState>,
     // Modificadores do atalho rastreados pelo próprio hook. Complementam
     // GetAsyncKeyState, que em alguns drivers não reflete o estado durante o
     // callback de baixo nível.
@@ -458,6 +520,10 @@ pub struct EngineShared {
     hotkey_ctrl_right: AtomicBool,
     hotkey_shift_left: AtomicBool,
     hotkey_shift_right: AtomicBool,
+    hotkey_alt_left: AtomicBool,
+    hotkey_alt_right: AtomicBool,
+    hotkey_win_left: AtomicBool,
+    hotkey_win_right: AtomicBool,
     last_hotkey_toggle: Mutex<Option<Instant>>,
     hotkey_modifiers_until: Mutex<Option<Instant>>,
     app_hwnd: AtomicIsize,
@@ -484,6 +550,7 @@ pub struct Engine {
 
 impl Engine {
     pub fn new(data: Arc<Mutex<AppData>>, app_hwnd: isize, app: tauri::AppHandle) -> Self {
+        let initial_shortcut = data.lock().unwrap().pause_shortcut.clone();
         let shared = Arc::new(EngineShared {
             data,
             recording: Mutex::new(RecordingState::new()),
@@ -492,10 +559,16 @@ impl Engine {
             pressed: Mutex::new(HashSet::new()),
             paused: AtomicBool::new(false),
             pause_hotkey_down: AtomicBool::new(false),
+            pause_shortcut: Mutex::new(initial_shortcut),
+            pause_capture: Mutex::new(ShortcutCaptureState::default()),
             hotkey_ctrl_left: AtomicBool::new(false),
             hotkey_ctrl_right: AtomicBool::new(false),
             hotkey_shift_left: AtomicBool::new(false),
             hotkey_shift_right: AtomicBool::new(false),
+            hotkey_alt_left: AtomicBool::new(false),
+            hotkey_alt_right: AtomicBool::new(false),
+            hotkey_win_left: AtomicBool::new(false),
+            hotkey_win_right: AtomicBool::new(false),
             last_hotkey_toggle: Mutex::new(None),
             hotkey_modifiers_until: Mutex::new(None),
             app_hwnd: AtomicIsize::new(app_hwnd),
@@ -526,11 +599,7 @@ impl Engine {
     }
 
     pub fn start_recording(&self) {
-        {
-            let mut rec = self.shared.recording.lock().unwrap();
-            *rec = RecordingState::new();
-            rec.active = true;
-        }
+        self.shared.start_recording();
         // Garante que o hook do Macrit esteja à frente do hook do WebView2
         // nesta gravação, para receber o key-down do Print Screen.
         self.refresh_keyboard_hook();
@@ -556,28 +625,20 @@ impl Engine {
     }
 
     /// Records a key reported by the webview. The global low-level hook also
-    /// reports the same physical key; `record_key` deduplicates equal
-    /// down/up transitions, so this is a safe fallback for when another
-    /// low-level hook (e.g. the WebView2 one) consumes the event before ours
-    /// while the Macrit window is focused.
+    /// reports the same physical key; `record_key` and the shortcut capture
+    /// deduplicate equal down/up transitions, so this is a safe fallback for
+    /// when another low-level hook (e.g. the WebView2 one) consumes the event
+    /// before ours while the Macrit window is focused. The same path is used
+    /// by macro recording and by pause-shortcut capture.
     pub fn record_ui_key(&self, id: &str, down: bool) {
-        if let Some(vk) = keys::vk_from_id(id) {
-            // Mesmo evento que o hook acabou de ver como injetado (por
-            // exemplo, o Ctrl fantasma do Windows): não é uma tecla física.
-            if self.shared.take_recent_injected_key(vk, down) {
-                return;
-            }
-            self.shared.record_key(vk, down);
-        }
+        self.shared.record_ui_key(id, down);
     }
 
     /// Fallback used by the webview to report mouse buttons while the Macrit
     /// window is focused. The global mouse hook normally captures them too;
     /// `record_mouse` deduplicates equal down/up transitions.
     pub fn record_ui_mouse(&self, button: &str, down: bool) {
-        if keys::is_mouse_button(button) {
-            self.shared.record_mouse(button, down);
-        }
+        self.shared.record_ui_mouse(button, down);
     }
 
     pub fn stop_all(&self) {
@@ -590,6 +651,30 @@ impl Engine {
     pub fn stop_all_and_wait(&self) {
         self.shared.stop_all();
         self.shared.wait_until_idle(Duration::from_millis(150));
+    }
+
+    pub fn set_pause_shortcut(&self, shortcut: PauseShortcut) {
+        self.shared.set_pause_shortcut(shortcut);
+    }
+
+    pub fn start_pause_shortcut_capture(&self) -> PauseShortcutCaptureStatus {
+        let status = self.shared.start_pause_shortcut_capture();
+        // Coloca nosso hook à frente do hook do WebView2 durante a captura,
+        // como já é feito no início da gravação de macros.
+        self.refresh_keyboard_hook();
+        status
+    }
+
+    pub fn cancel_pause_shortcut_capture(&self) -> PauseShortcutCaptureStatus {
+        self.shared.cancel_pause_shortcut_capture()
+    }
+
+    pub fn clear_pause_shortcut_capture(&self) {
+        self.shared.clear_pause_shortcut_capture();
+    }
+
+    pub fn pause_shortcut_capture_status(&self) -> PauseShortcutCaptureStatus {
+        self.shared.pause_shortcut_capture_status()
     }
 }
 
@@ -610,6 +695,12 @@ fn is_this_process_window(hwnd: HWND) -> bool {
 }
 
 impl EngineShared {
+    fn start_recording(&self) {
+        let mut rec = self.recording.lock().unwrap();
+        *rec = RecordingState::new();
+        rec.active = true;
+    }
+
     fn stop_all(&self) {
         self.pressed.lock().unwrap().clear();
         // Clona os Arcs antes de cancelar para não segurar o lock enquanto os
@@ -671,6 +762,323 @@ impl EngineShared {
         self.set_paused(paused);
     }
 
+    fn pause_shortcut_value(&self) -> PauseShortcut {
+        self.pause_shortcut.lock().unwrap().clone()
+    }
+
+    fn set_pause_shortcut(&self, shortcut: PauseShortcut) {
+        {
+            let mut current = self.pause_shortcut.lock().unwrap();
+            if *current == shortcut {
+                return;
+            }
+            *current = shortcut;
+        }
+        self.pause_hotkey_down.store(false, Ordering::Relaxed);
+        let thread_id = self.hook_thread_id.load(Ordering::Relaxed);
+        if thread_id != 0 {
+            unsafe {
+                let _ = PostThreadMessageW(
+                    thread_id,
+                    PAUSE_HOTKEY_CHANGED_MSG,
+                    WPARAM(0),
+                    LPARAM(0),
+                );
+            }
+        }
+    }
+
+    fn capture_active(&self) -> bool {
+        self.pause_capture.lock().unwrap().active
+    }
+
+    fn is_single_key_pause_shortcut(&self, id: &str) -> bool {
+        let shortcut = self.pause_shortcut_value();
+        !shortcut.has_modifiers() && shortcut.key == id
+    }
+
+    fn record_ui_key(&self, id: &str, down: bool) {
+        let Some(vk) = keys::vk_from_id(id) else {
+            return;
+        };
+        if self.capture_active() {
+            // O mesmo evento pode chegar pelo hook global e pelo fallback do
+            // webview; `handle_capture_keyboard` deduplica pelo id pressionado.
+            if self.take_recent_injected_key(vk, down) {
+                return;
+            }
+            self.handle_capture_keyboard(vk, id, down);
+            return;
+        }
+        // Ainda consome o soltar do Esc que cancelou a captura pelo hook.
+        if self.handle_capture_keyboard(vk, id, down) {
+            return;
+        }
+        if self.is_single_key_pause_shortcut(id) {
+            return;
+        }
+        // Mesmo evento que o hook acabou de ver como injetado (por exemplo, o
+        // Ctrl fantasma do Windows): não é uma tecla física.
+        if self.take_recent_injected_key(vk, down) {
+            return;
+        }
+        self.record_key(vk, down);
+    }
+
+    fn record_ui_mouse(&self, button: &str, down: bool) {
+        if !keys::is_mouse_button(button) {
+            return;
+        }
+        if self.capture_active() {
+            self.handle_capture_mouse(button, down, false);
+            return;
+        }
+        if self.is_single_key_pause_shortcut(button) {
+            return;
+        }
+        self.record_mouse(button, down);
+    }
+
+    fn seed_capture_modifiers() -> RecordingModifiers {
+        let mut modifiers = RecordingModifiers::default();
+        // Modifiers may already be held when capture starts (for example,
+        // holding Ctrl while activating "Alterar"). Seed each physical side
+        // from the current state so releasing it later clears the right slot
+        // instead of leaving a phantom modifier in the candidate.
+        for vk in [
+            VK_LCONTROL.0,
+            VK_RCONTROL.0,
+            VK_LSHIFT.0,
+            VK_RSHIFT.0,
+            VK_LMENU.0,
+            VK_RMENU.0,
+            VK_LWIN.0,
+            VK_RWIN.0,
+        ] {
+            if unsafe { GetAsyncKeyState(vk as i32) < 0 } {
+                modifiers.update(vk, true);
+            }
+        }
+        modifiers
+    }
+
+    fn start_pause_shortcut_capture(&self) -> PauseShortcutCaptureStatus {
+        let mut cap = self.pause_capture.lock().unwrap();
+        *cap = ShortcutCaptureState {
+            active: true,
+            modifiers: Self::seed_capture_modifiers(),
+            ..ShortcutCaptureState::default()
+        };
+        self.pause_hotkey_down.store(false, Ordering::Relaxed);
+        self.capture_status_locked(&cap)
+    }
+
+    fn cancel_pause_shortcut_capture(&self) -> PauseShortcutCaptureStatus {
+        let mut cap = self.pause_capture.lock().unwrap();
+        if cap.active {
+            cap.active = false;
+            cap.main_down.clear();
+            cap.pressed_key = None;
+            cap.candidate_snapshot = None;
+            cap.candidate = None;
+            cap.error = None;
+            cap.ended = Some("cancelled".into());
+            cap.attempt_started = false;
+            cap.attempt_win = false;
+            cap.modifiers = RecordingModifiers::default();
+            cap.swallow_escape_release = false;
+        }
+        self.capture_status_locked(&cap)
+    }
+
+    fn clear_pause_shortcut_capture(&self) {
+        *self.pause_capture.lock().unwrap() = ShortcutCaptureState::default();
+    }
+
+    fn pause_shortcut_capture_status(&self) -> PauseShortcutCaptureStatus {
+        let cap = self.pause_capture.lock().unwrap();
+        self.capture_status_locked(&cap)
+    }
+
+    fn capture_status_locked(&self, cap: &ShortcutCaptureState) -> PauseShortcutCaptureStatus {
+        PauseShortcutCaptureStatus {
+            active: cap.active,
+            pressed: if cap.active {
+                Some(cap.pressed())
+            } else {
+                None
+            },
+            error: cap.error.clone(),
+            candidate: cap.candidate.clone(),
+            ended: cap.ended.clone(),
+        }
+    }
+
+    fn finalize_capture_attempt(&self, cap: &mut ShortcutCaptureState) {
+        if !cap.attempt_started {
+            return;
+        }
+        cap.attempt_started = false;
+        let win = cap.attempt_win;
+        cap.attempt_win = false;
+        let Some((shortcut, snapshot_win)) = cap.candidate_snapshot.take() else {
+            cap.main_down.clear();
+            cap.pressed_key = None;
+            cap.candidate = None;
+            cap.error = Some(
+                if win {
+                    "pauseShortcut.errorForbiddenWin"
+                } else {
+                    "pauseShortcut.errorModifierOnly"
+                }
+                .into(),
+            );
+            return;
+        };
+        cap.main_down.clear();
+        cap.pressed_key = None;
+        if win || snapshot_win {
+            cap.error = Some("pauseShortcut.errorForbiddenWin".into());
+            return;
+        }
+        match validate_pause_shortcut(&shortcut) {
+            Ok(()) => {
+                cap.active = false;
+                cap.candidate = Some(shortcut);
+                cap.error = None;
+                cap.ended = Some("captured".into());
+            }
+            Err(code) => {
+                cap.candidate = None;
+                cap.error = Some(code.to_string());
+            }
+        }
+    }
+
+    fn capture_all_released(cap: &ShortcutCaptureState) -> bool {
+        !cap.modifiers.ctrl_down()
+            && !cap.modifiers.alt_down()
+            && !cap.modifiers.shift_down()
+            && !cap.modifiers.win_down()
+            && cap.main_down.is_empty()
+    }
+
+    fn handle_capture_keyboard(&self, vk: u16, id: &str, down: bool) -> bool {
+        let mut cap = self.pause_capture.lock().unwrap();
+        if !cap.active {
+            if vk == 0x1B && !down && cap.swallow_escape_release {
+                cap.swallow_escape_release = false;
+                return true;
+            }
+            return false;
+        }
+        if is_capture_modifier_vk(vk) {
+            if down {
+                cap.error = None;
+                cap.ended = None;
+                cap.attempt_started = true;
+                if is_win_key(vk) {
+                    cap.attempt_win = true;
+                }
+            }
+            cap.modifiers.update(vk, down);
+        } else if vk == 0x1B
+            && down
+            && !cap.modifiers.ctrl_down()
+            && !cap.modifiers.alt_down()
+            && !cap.modifiers.shift_down()
+            && !cap.modifiers.win_down()
+        {
+            cap.active = false;
+            cap.main_down.clear();
+            cap.pressed_key = None;
+            cap.candidate_snapshot = None;
+            cap.candidate = None;
+            cap.error = None;
+            cap.ended = Some("cancelled".into());
+            cap.attempt_started = false;
+            cap.attempt_win = false;
+            cap.swallow_escape_release = true;
+            return true;
+        } else if down {
+            cap.error = None;
+            cap.ended = None;
+            cap.candidate = None;
+            cap.attempt_started = true;
+            if cap.modifiers.win_down() {
+                cap.attempt_win = true;
+            }
+            if !cap.main_down.contains(id) {
+                cap.main_down.insert(id.to_string());
+                if cap.pressed_key.is_none() {
+                    cap.pressed_key = Some(id.to_string());
+                }
+                if cap.candidate_snapshot.is_none() {
+                    let shortcut = PauseShortcut {
+                        ctrl: cap.modifiers.ctrl_down(),
+                        alt: cap.modifiers.alt_down(),
+                        shift: cap.modifiers.shift_down(),
+                        key: id.to_string(),
+                    };
+                    cap.candidate_snapshot = Some((shortcut, cap.modifiers.win_down()));
+                }
+            }
+        } else {
+            cap.main_down.remove(id);
+            if cap.pressed_key.as_deref() == Some(id) {
+                cap.pressed_key = cap.main_down.iter().next().cloned();
+            }
+        }
+        if Self::capture_all_released(&cap) {
+            self.finalize_capture_attempt(&mut cap);
+        }
+        true
+    }
+
+    fn handle_capture_mouse(&self, button: &str, down: bool, over_app: bool) -> Option<bool> {
+        let mut cap = self.pause_capture.lock().unwrap();
+        if !cap.active {
+            return None;
+        }
+        // Durante a captura, o clique primário sobre a janela do Macrit é
+        // deixado para o webview para que o botão "Cancelar" funcione. O
+        // frontend bloqueia o resto da interface e devolve o evento por
+        // `record_ui_mouse`, preservando a regra que proíbe M1 como atalho.
+        if over_app && button == "M1" {
+            return Some(false);
+        }
+        if down {
+            cap.error = None;
+            cap.ended = None;
+            cap.candidate = None;
+            cap.attempt_started = true;
+            if !cap.main_down.contains(button) {
+                cap.main_down.insert(button.to_string());
+                if cap.pressed_key.is_none() {
+                    cap.pressed_key = Some(button.to_string());
+                }
+                if cap.candidate_snapshot.is_none() {
+                    let shortcut = PauseShortcut {
+                        ctrl: cap.modifiers.ctrl_down(),
+                        alt: cap.modifiers.alt_down(),
+                        shift: cap.modifiers.shift_down(),
+                        key: button.to_string(),
+                    };
+                    cap.candidate_snapshot = Some((shortcut, cap.modifiers.win_down()));
+                }
+            }
+        } else {
+            cap.main_down.remove(button);
+            if cap.pressed_key.as_deref() == Some(button) {
+                cap.pressed_key = cap.main_down.iter().next().cloned();
+            }
+        }
+        if Self::capture_all_released(&cap) {
+            self.finalize_capture_attempt(&mut cap);
+        }
+        Some(true)
+    }
+
     /// Both the low-level hook and `WM_HOTKEY` can observe the same physical
     /// key press. Only the first observation within the guard window toggles;
     /// the other is ignored so Ctrl+Shift+M never pauses and immediately
@@ -683,7 +1091,9 @@ impl EngineShared {
     fn request_pause_toggle(&self) {
         // Mark the chord before doing any work so the recorder never stores
         // its modifiers, even when the event arrives through `WM_HOTKEY`.
-        self.mark_hotkey_modifiers();
+        if self.pause_shortcut_value().has_modifiers() {
+            self.mark_hotkey_modifiers();
+        }
         let now = Instant::now();
         {
             let mut last = self.last_hotkey_toggle.lock().unwrap();
@@ -887,11 +1297,15 @@ impl EngineShared {
         });
     }
 
-    /// Returns `true` while recording, so the hook consumes the wheel event
-    /// and neither Macrit nor the foreground window scrolls.
+    /// Returns `true` while recording or capturing the pause shortcut, so the
+    /// hook consumes the wheel event and neither Macrit nor the foreground
+    /// window scrolls.
     fn handle_wheel(&self, delta: i32) -> bool {
-        if delta == 0 {
+        if delta == 0 && !self.capture_active() {
             return false;
+        }
+        if self.capture_active() {
+            return true;
         }
         let recording = self.recording.lock().unwrap().active;
         if recording {
@@ -902,39 +1316,57 @@ impl EngineShared {
 
     fn handle_keyboard(&self, vk: u16, scan: u16, extended: bool, down: bool) -> bool {
         if is_fake_shift_event(vk, scan) {
-            return false;
+            return self.capture_active();
         }
         // O estado dos modificadores é atualizado antes de qualquer decisão.
-        // Isso cobre Ctrl/Shift da esquerda e da direita, mesmo que
+        // Isso cobre Ctrl/Alt/Shift/Win da esquerda e da direita, mesmo que
         // GetAsyncKeyState esteja atrasado dentro do hook.
         self.track_hotkey_modifier(vk, down);
+        let id = keyboard_button_id(vk, scan, extended);
+
+        if self.handle_capture_keyboard(vk, &id, down) {
+            return true;
+        }
 
         // Read the flag before touching the recorder again: holding the mutex
         // guard across `halt_recording`/`record_key` would deadlock.
         let recording = self.recording.lock().unwrap().active;
+        let shortcut = self.pause_shortcut_value();
 
-        // Ctrl+Shift+M toggles the pause globally, including while a macro is
-        // being recorded. The chord is reserved: it must never become a macro
-        // step and M must not reach the foreground application.
-        if vk == PAUSE_HOTKEY_VK as u16 {
+        // The configured pause/resume shortcut toggles globally, including
+        // while a macro is being recorded. Modifier combos are reserved and
+        // consumed; single-key shortcuts still reach the system.
+        if !keys::is_mouse_button(&shortcut.key) && id == shortcut.key {
+            let mut hit = false;
             if down {
-                if self.pause_hotkey_modifiers_down() {
+                if self.pause_shortcut_modifiers_match(&shortcut) {
+                    hit = true;
                     if !self.pause_hotkey_down.swap(true, Ordering::Relaxed) {
                         if recording {
                             self.drop_hotkey_modifier_actions();
                         }
                         self.request_pause_toggle();
                     }
-                    return true;
                 }
             } else if self.pause_hotkey_down.swap(false, Ordering::Relaxed) {
-                return true;
+                hit = true;
+            }
+            if hit {
+                if shortcut.has_modifiers() {
+                    return true;
+                }
+                if recording {
+                    // Keep the recording policy state coherent but never
+                    // record the shortcut key; the event still reaches the app.
+                    let _ = self.handle_recording_key(vk, down);
+                }
+                return false;
             }
         }
 
-        // Keep the chord modifiers out of the recording while M is held.
-        // They are still allowed through so applications do not get stuck
-        // thinking Ctrl/Shift are pressed forever.
+        // Keep the chord modifiers out of the recording while the main key is
+        // held. They are still allowed through so applications do not get stuck
+        // thinking Ctrl/Alt/Shift are pressed forever.
         if recording
             && Self::is_hotkey_modifier_key(vk)
             && (self.pause_hotkey_down.load(Ordering::Relaxed)
@@ -998,6 +1430,10 @@ impl EngineShared {
             v if v == VK_RCONTROL.0 => &self.hotkey_ctrl_right,
             v if v == VK_LSHIFT.0 => &self.hotkey_shift_left,
             v if v == VK_RSHIFT.0 => &self.hotkey_shift_right,
+            v if v == VK_LMENU.0 => &self.hotkey_alt_left,
+            v if v == VK_RMENU.0 => &self.hotkey_alt_right,
+            v if v == VK_LWIN.0 => &self.hotkey_win_left,
+            v if v == VK_RWIN.0 => &self.hotkey_win_right,
             // Alguns drivers entregam os VKs genéricos em vez das variantes
             // esquerda/direita; nesse caso os dois lados são atualizados.
             v if v == VK_CONTROL.0 => {
@@ -1010,30 +1446,51 @@ impl EngineShared {
                 self.hotkey_shift_right.store(down, Ordering::Relaxed);
                 return;
             }
+            v if v == VK_MENU.0 => {
+                self.hotkey_alt_left.store(down, Ordering::Relaxed);
+                self.hotkey_alt_right.store(down, Ordering::Relaxed);
+                return;
+            }
             _ => return,
         };
         slot.store(down, Ordering::Relaxed);
     }
 
-    fn pause_hotkey_modifiers_down(&self) -> bool {
+    fn hotkey_modifier_states(&self) -> (bool, bool, bool, bool) {
         // Usa o estado rastreado pelo hook (confiável mesmo quando
         // GetAsyncKeyState não foi atualizado) e confirma com as teclas
         // genéricas e as variantes esquerda/direita.
         let ctrl_tracked = self.hotkey_ctrl_left.load(Ordering::Relaxed)
             || self.hotkey_ctrl_right.load(Ordering::Relaxed);
+        let alt_tracked =
+            self.hotkey_alt_left.load(Ordering::Relaxed) || self.hotkey_alt_right.load(Ordering::Relaxed);
         let shift_tracked = self.hotkey_shift_left.load(Ordering::Relaxed)
             || self.hotkey_shift_right.load(Ordering::Relaxed);
+        let win_tracked =
+            self.hotkey_win_left.load(Ordering::Relaxed) || self.hotkey_win_right.load(Ordering::Relaxed);
         unsafe {
             let ctrl = ctrl_tracked
                 || GetAsyncKeyState(VK_CONTROL.0 as i32) < 0
                 || GetAsyncKeyState(VK_LCONTROL.0 as i32) < 0
                 || GetAsyncKeyState(VK_RCONTROL.0 as i32) < 0;
+            let alt = alt_tracked
+                || GetAsyncKeyState(VK_MENU.0 as i32) < 0
+                || GetAsyncKeyState(VK_LMENU.0 as i32) < 0
+                || GetAsyncKeyState(VK_RMENU.0 as i32) < 0;
             let shift = shift_tracked
                 || GetAsyncKeyState(VK_SHIFT.0 as i32) < 0
                 || GetAsyncKeyState(VK_LSHIFT.0 as i32) < 0
                 || GetAsyncKeyState(VK_RSHIFT.0 as i32) < 0;
-            ctrl && shift
+            let win = win_tracked
+                || GetAsyncKeyState(VK_LWIN.0 as i32) < 0
+                || GetAsyncKeyState(VK_RWIN.0 as i32) < 0;
+            (ctrl, alt, shift, win)
         }
+    }
+
+    fn pause_shortcut_modifiers_match(&self, shortcut: &PauseShortcut) -> bool {
+        let (ctrl, alt, shift, win) = self.hotkey_modifier_states();
+        !win && ctrl == shortcut.ctrl && alt == shortcut.alt && shift == shortcut.shift
     }
 
     fn is_hotkey_modifier_key(vk: u16) -> bool {
@@ -1043,16 +1500,24 @@ impl EngineShared {
             || vk == VK_RCONTROL.0
             || vk == VK_LSHIFT.0
             || vk == VK_RSHIFT.0
+            || vk == VK_MENU.0
+            || vk == VK_LMENU.0
+            || vk == VK_RMENU.0
     }
 
     fn is_hotkey_modifier_id(id: &str) -> bool {
         matches!(
             id,
-            "ControlLeft" | "ControlRight" | "ShiftLeft" | "ShiftRight"
+            "ControlLeft"
+                | "ControlRight"
+                | "ShiftLeft"
+                | "ShiftRight"
+                | "AltLeft"
+                | "AltRight"
         )
     }
 
-    /// Removes the Ctrl/Shift steps that were recorded just before the pause
+    /// Removes the modifier steps that were recorded just before the pause
     /// chord was recognised, together with the delays inserted between them.
     fn drop_hotkey_modifier_actions(&self) {
         let mut rec = self.recording.lock().unwrap();
@@ -1062,13 +1527,18 @@ impl EngineShared {
         for vk in [
             VK_CONTROL.0,
             VK_SHIFT.0,
+            VK_MENU.0,
             VK_LCONTROL.0,
             VK_RCONTROL.0,
             VK_LSHIFT.0,
             VK_RSHIFT.0,
+            VK_LMENU.0,
+            VK_RMENU.0,
         ] {
             rec.down_keys.remove(&vk);
         }
+        rec.down_order
+            .retain(|vk| !Self::is_hotkey_modifier_key(*vk));
         loop {
             match rec.actions.last() {
                 Some(Action::Delay { .. }) => {
@@ -1083,7 +1553,33 @@ impl EngineShared {
     }
 
     fn handle_mouse(&self, button: &str, down: bool, over_app: bool) -> bool {
+        if let Some(handled) = self.handle_capture_mouse(button, down, over_app) {
+            return handled;
+        }
         let recording = self.recording.lock().unwrap().active;
+        let shortcut = self.pause_shortcut_value();
+        if keys::is_mouse_button(&shortcut.key) && shortcut.key == button {
+            let mut hit = false;
+            if down {
+                if self.pause_shortcut_modifiers_match(&shortcut) {
+                    hit = true;
+                    if !self.pause_hotkey_down.swap(true, Ordering::Relaxed) {
+                        if recording {
+                            self.drop_hotkey_modifier_actions();
+                        }
+                        self.request_pause_toggle();
+                    }
+                }
+            } else if self.pause_hotkey_down.swap(false, Ordering::Relaxed) {
+                hit = true;
+            }
+            if hit {
+                if shortcut.has_modifiers() {
+                    return true;
+                }
+                return false;
+            }
+        }
         if recording {
             // During recording every physical mouse button is captured,
             // including clicks over the Macrit window. The primary click on
@@ -1690,24 +2186,60 @@ fn log_hotkey_failure(message: &str) {
     log_message(message);
 }
 
+fn shortcut_debug_label(shortcut: &PauseShortcut) -> String {
+    let mut parts = Vec::new();
+    if shortcut.ctrl {
+        parts.push("Ctrl".to_string());
+    }
+    if shortcut.alt {
+        parts.push("Alt".to_string());
+    }
+    if shortcut.shift {
+        parts.push("Shift".to_string());
+    }
+    parts.push(keys::label_for_id(&shortcut.key));
+    parts.join(" + ")
+}
+
+/// Updates the system hotkey registration to match the configured shortcut.
+/// The low-level hook remains the primary path; `RegisterHotKey` is only a
+/// fallback for modifier combos on keyboard keys. Single keys and mouse
+/// buttons are never registered because they must not be blocked globally.
+unsafe fn register_pause_hotkey(shortcut: &PauseShortcut) {
+    let _ = UnregisterHotKey(None, PAUSE_HOTKEY_ID);
+    if !shortcut.has_modifiers() || keys::is_mouse_button(&shortcut.key) {
+        return;
+    }
+    let Some(vk) = keys::vk_from_id(&shortcut.key) else {
+        return;
+    };
+    let mut modifiers = MOD_NOREPEAT;
+    if shortcut.ctrl {
+        modifiers |= MOD_CONTROL;
+    }
+    if shortcut.alt {
+        modifiers |= MOD_ALT;
+    }
+    if shortcut.shift {
+        modifiers |= MOD_SHIFT;
+    }
+    if let Err(err) = RegisterHotKey(None, PAUSE_HOTKEY_ID, modifiers, vk as u32) {
+        let message = format!(
+            "[macrit] não foi possível registrar o atalho {}: {err}",
+            shortcut_debug_label(shortcut)
+        );
+        eprintln!("{message}");
+        log_hotkey_failure(&message);
+    }
+}
+
 fn run_hooks(shared: Arc<EngineShared>) {
     unsafe {
-        // Registra o atalho global de pausa na mesma thread da fila de
-        // mensagens. O hook de baixo nível continua sendo o caminho principal,
-        // mas o RegisterHotKey garante o funcionamento mesmo quando outro hook
-        // (por exemplo, o do WebView2) consome Ctrl+Shift+M antes do nosso.
-        let hotkey = RegisterHotKey(
-            None,
-            PAUSE_HOTKEY_ID,
-            MOD_CONTROL | MOD_SHIFT | MOD_NOREPEAT,
-            PAUSE_HOTKEY_VK,
-        );
-        if let Err(err) = &hotkey {
-            let message =
-                format!("[macrit] não foi possível registrar o atalho Ctrl+Shift+M: {err}");
-            eprintln!("{message}");
-            log_hotkey_failure(&message);
-        }
+        // Registers the configured pause/resume shortcut on the same thread
+        // as the message queue. The low-level hook remains the main path, but
+        // RegisterHotKey helps when another hook (e.g. WebView2) consumes the
+        // chord before ours.
+        register_pause_hotkey(&shared.pause_shortcut_value());
         shared
             .hook_thread_id
             .store(GetCurrentThreadId(), Ordering::Relaxed);
@@ -1737,11 +2269,20 @@ fn run_hooks(shared: Arc<EngineShared>) {
                 }
                 continue;
             }
+            if msg.message == PAUSE_HOTKEY_CHANGED_MSG {
+                register_pause_hotkey(&shared.pause_shortcut_value());
+                continue;
+            }
             if msg.message == WM_HOTKEY && msg.wParam.0 as i32 == PAUSE_HOTKEY_ID {
                 // Evita alternar duas vezes quando o hook já tratou a tecla.
                 // O atalho também funciona durante a gravação; nesse caso os
-                // modificadores já gravados são descartados.
-                if !shared.pause_hotkey_down.load(Ordering::Relaxed) {
+                // modificadores já gravados são descartados. Durante a captura
+                // de um novo atalho o atalho atual fica suspenso.
+                let shortcut = shared.pause_shortcut_value();
+                if !shared.capture_active()
+                    && !shared.pause_hotkey_down.load(Ordering::Relaxed)
+                    && shared.pause_shortcut_modifiers_match(&shortcut)
+                {
                     let recording = shared.recording.lock().unwrap().active;
                     if recording {
                         shared.drop_hotkey_modifier_actions();
@@ -1843,6 +2384,7 @@ unsafe extern "system" fn mouse_proc(code: i32, wparam: WPARAM, lparam: LPARAM) 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::model::{default_pause_shortcut, Binding};
 
     #[test]
     fn cancel_wakes_a_long_delay_immediately() {
@@ -2459,10 +3001,16 @@ mod tests {
             pressed: Mutex::new(HashSet::new()),
             paused: AtomicBool::new(false),
             pause_hotkey_down: AtomicBool::new(false),
+            pause_shortcut: Mutex::new(data.lock().unwrap().pause_shortcut.clone()),
+            pause_capture: Mutex::new(ShortcutCaptureState::default()),
             hotkey_ctrl_left: AtomicBool::new(false),
             hotkey_ctrl_right: AtomicBool::new(false),
             hotkey_shift_left: AtomicBool::new(false),
             hotkey_shift_right: AtomicBool::new(false),
+            hotkey_alt_left: AtomicBool::new(false),
+            hotkey_alt_right: AtomicBool::new(false),
+            hotkey_win_left: AtomicBool::new(false),
+            hotkey_win_right: AtomicBool::new(false),
             last_hotkey_toggle: Mutex::new(None),
             hotkey_modifiers_until: Mutex::new(None),
             app_hwnd: AtomicIsize::new(0),
@@ -3085,5 +3633,426 @@ mod tests {
         );
         assert!(!shared.handle_keyboard(0x25, 0x4B, true, true));
         assert!(shared.running.lock().unwrap().is_empty());
+    }
+
+    fn reset_hotkey_clock(shared: &Arc<EngineShared>) {
+        *shared.last_hotkey_toggle.lock().unwrap() = None;
+    }
+
+    fn wait_paused(shared: &Arc<EngineShared>, expected: bool) {
+        let deadline = Instant::now() + Duration::from_millis(500);
+        while Instant::now() < deadline {
+            if shared.paused.load(Ordering::Relaxed) == expected {
+                return;
+            }
+            thread::sleep(Duration::from_millis(1));
+        }
+        panic!(
+            "estado de pausa não mudou para {expected}: {}",
+            shared.paused.load(Ordering::Relaxed)
+        );
+    }
+
+    fn pause(shared: &Arc<EngineShared>) -> bool {
+        shared.paused.load(Ordering::Relaxed)
+    }
+
+    #[test]
+    fn atalho_padrao_reconhece_ctrl_e_shift_dos_dois_lados() {
+        for (ctrl_vk, ctrl_scan, ctrl_extended) in [
+            (VK_LCONTROL.0, 0x1D, false),
+            (VK_RCONTROL.0, 0x1D, true),
+        ] {
+            for (shift_vk, shift_scan, shift_extended) in [
+                (VK_LSHIFT.0, 0x2A, false),
+                (VK_RSHIFT.0, 0x36, false),
+            ] {
+                let (shared, data) = test_shared();
+                data.lock().unwrap().pause_shortcut = default_pause_shortcut();
+                shared.set_pause_shortcut(default_pause_shortcut());
+                reset_hotkey_clock(&shared);
+
+                assert!(!shared.handle_keyboard(ctrl_vk, ctrl_scan, ctrl_extended, true));
+                assert!(!shared.handle_keyboard(shift_vk, shift_scan, shift_extended, true));
+                assert!(
+                    shared.handle_keyboard(0x4D, 0x32, false, true),
+                    "o atalho deve ser consumido"
+                );
+                assert!(shared.handle_keyboard(0x4D, 0x32, false, false));
+                shared.handle_keyboard(shift_vk, shift_scan, shift_extended, false);
+                shared.handle_keyboard(ctrl_vk, ctrl_scan, ctrl_extended, false);
+                wait_paused(&shared, true);
+
+                reset_hotkey_clock(&shared);
+                shared.handle_keyboard(ctrl_vk, ctrl_scan, ctrl_extended, true);
+                shared.handle_keyboard(shift_vk, shift_scan, shift_extended, true);
+                assert!(shared.handle_keyboard(0x4D, 0x32, false, true));
+                assert!(shared.handle_keyboard(0x4D, 0x32, false, false));
+                shared.handle_keyboard(shift_vk, shift_scan, shift_extended, false);
+                shared.handle_keyboard(ctrl_vk, ctrl_scan, ctrl_extended, false);
+                wait_paused(&shared, false);
+            }
+        }
+    }
+
+    #[test]
+    fn atalho_exige_os_modificadores_exatos() {
+        let (shared, data) = test_shared();
+        data.lock().unwrap().pause_shortcut = default_pause_shortcut();
+        shared.set_pause_shortcut(default_pause_shortcut());
+        reset_hotkey_clock(&shared);
+
+        // Ctrl+Shift+Alt+M must not trigger the Ctrl+Shift+M shortcut.
+        shared.handle_keyboard(VK_LCONTROL.0, 0x1D, false, true);
+        shared.handle_keyboard(VK_LSHIFT.0, 0x2A, false, true);
+        shared.handle_keyboard(VK_LMENU.0, 0x38, false, true);
+        assert!(!shared.handle_keyboard(0x4D, 0x32, false, true));
+        shared.handle_keyboard(0x4D, 0x32, false, false);
+        shared.handle_keyboard(VK_LMENU.0, 0x38, false, false);
+        shared.handle_keyboard(VK_LSHIFT.0, 0x2A, false, false);
+        shared.handle_keyboard(VK_LCONTROL.0, 0x1D, false, false);
+        thread::sleep(Duration::from_millis(30));
+        assert!(!pause(&shared), "Alt extra não pode acionar o atalho");
+
+        // Ctrl+Shift+Win+M must not trigger either.
+        shared.handle_keyboard(VK_LCONTROL.0, 0x1D, false, true);
+        shared.handle_keyboard(VK_LSHIFT.0, 0x2A, false, true);
+        shared.handle_keyboard(VK_LWIN.0, 0x5B, true, true);
+        assert!(!shared.handle_keyboard(0x4D, 0x32, false, true));
+        shared.handle_keyboard(0x4D, 0x32, false, false);
+        shared.handle_keyboard(VK_LWIN.0, 0x5B, true, false);
+        shared.handle_keyboard(VK_LSHIFT.0, 0x2A, false, false);
+        shared.handle_keyboard(VK_LCONTROL.0, 0x1D, false, false);
+        thread::sleep(Duration::from_millis(30));
+        assert!(!pause(&shared), "Win extra não pode acionar o atalho");
+    }
+
+    #[test]
+    fn atalho_de_uma_tecla_nao_bloqueia_o_evento_e_troca_o_atalho_em_execucao() {
+        let single = PauseShortcut {
+            ctrl: false,
+            alt: false,
+            shift: false,
+            key: "KeyJ".to_string(),
+        };
+        let (shared, data) = test_shared();
+        data.lock().unwrap().pause_shortcut = single.clone();
+        shared.set_pause_shortcut(single);
+        reset_hotkey_clock(&shared);
+
+        // The single key toggles the engine but is not swallowed, so it still
+        // reaches the foreground application.
+        assert!(!shared.handle_keyboard(0x4A, 0x24, false, true));
+        assert!(!shared.handle_keyboard(0x4A, 0x24, false, false));
+        wait_paused(&shared, true);
+
+        // With the engine paused, the same single key resumes it.
+        reset_hotkey_clock(&shared);
+        assert!(!shared.handle_keyboard(0x4A, 0x24, false, true));
+        assert!(!shared.handle_keyboard(0x4A, 0x24, false, false));
+        wait_paused(&shared, false);
+
+        // Changing the shortcut at runtime activates the new one and disables
+        // the old combination immediately.
+        shared.set_pause_shortcut(default_pause_shortcut());
+        reset_hotkey_clock(&shared);
+        assert!(!shared.handle_keyboard(0x4A, 0x24, false, true));
+        assert!(!pause(&shared), "a tecla antiga não deve mais alternar");
+        shared.handle_keyboard(0x4A, 0x24, false, false);
+
+        reset_hotkey_clock(&shared);
+        shared.handle_keyboard(VK_LCONTROL.0, 0x1D, false, true);
+        shared.handle_keyboard(VK_LSHIFT.0, 0x2A, false, true);
+        assert!(shared.handle_keyboard(0x4D, 0x32, false, true));
+        assert!(shared.handle_keyboard(0x4D, 0x32, false, false));
+        shared.handle_keyboard(VK_LSHIFT.0, 0x2A, false, false);
+        shared.handle_keyboard(VK_LCONTROL.0, 0x1D, false, false);
+        wait_paused(&shared, true);
+    }
+
+    #[test]
+    fn captura_recusa_teclas_proibidas_e_continuar_no_modo_captura() {
+        let (shared, _data) = test_shared();
+        shared.start_pause_shortcut_capture();
+
+        // Modifier-only attempt: keeps capture active and reports the reason.
+        assert!(shared.handle_keyboard(VK_LCONTROL.0, 0x1D, false, true));
+        assert!(shared.handle_keyboard(VK_LCONTROL.0, 0x1D, false, false));
+        let status = shared.pause_shortcut_capture_status();
+        assert!(status.active);
+        assert_eq!(status.error.as_deref(), Some("pauseShortcut.errorModifierOnly"));
+        assert!(status.candidate.is_none());
+
+        // Win alone is a forbidden modifier.
+        assert!(shared.handle_keyboard(VK_LWIN.0, 0x5B, true, true));
+        assert!(shared.handle_keyboard(VK_LWIN.0, 0x5B, true, false));
+        let status = shared.pause_shortcut_capture_status();
+        assert!(status.active);
+        assert_eq!(status.error.as_deref(), Some("pauseShortcut.errorForbiddenWin"));
+
+        // M1 is a forbidden mouse button.
+        assert!(shared.handle_mouse("M1", true, false));
+        assert!(shared.handle_mouse("M1", false, false));
+        let status = shared.pause_shortcut_capture_status();
+        assert!(status.active);
+        assert_eq!(status.error.as_deref(), Some("pauseShortcut.errorForbiddenM1"));
+        assert!(status.candidate.is_none());
+
+        // The next valid attempt clears the error and ends the capture.
+        assert!(shared.handle_keyboard(VK_LCONTROL.0, 0x1D, false, true));
+        assert!(shared.handle_keyboard(VK_LSHIFT.0, 0x2A, false, true));
+        assert!(shared.handle_keyboard(0x4D, 0x32, false, true));
+        assert!(shared.handle_keyboard(0x4D, 0x32, false, false));
+        assert!(shared.handle_keyboard(VK_LSHIFT.0, 0x2A, false, false));
+        assert!(shared.handle_keyboard(VK_LCONTROL.0, 0x1D, false, false));
+        let status = shared.pause_shortcut_capture_status();
+        assert!(!status.active);
+        assert_eq!(status.ended.as_deref(), Some("captured"));
+        assert_eq!(status.candidate, Some(default_pause_shortcut()));
+        assert!(status.error.is_none());
+        assert!(!pause(&shared), "capturar não pode alternar a pausa");
+        shared.clear_pause_shortcut_capture();
+    }
+
+    #[test]
+    fn esc_cancela_a_captura_sem_chegar_ao_sistema() {
+        let (shared, _data) = test_shared();
+        shared.start_pause_shortcut_capture();
+        assert!(shared.handle_keyboard(0x1B, 0x01, false, true));
+        let status = shared.pause_shortcut_capture_status();
+        assert!(!status.active);
+        assert_eq!(status.ended.as_deref(), Some("cancelled"));
+        // The matching release is also swallowed.
+        assert!(shared.handle_keyboard(0x1B, 0x01, false, false));
+        assert!(shared.pause_shortcut_capture_status().pressed.is_none());
+    }
+
+    #[test]
+    fn captura_nao_grava_nem_aciona_macros() {
+        let (shared, data, _input) = test_shared_with_input();
+        bind_key(&data, "KeyA", MacroType::Toggle);
+        shared.start_recording();
+        shared.start_pause_shortcut_capture();
+        for down in [true, false] {
+            assert!(shared.handle_keyboard(0x41, 0x1E, false, down));
+        }
+        let actions = shared.finish_recording(false);
+        assert!(actions.is_empty(), "atalho durante captura não pode virar macro");
+        assert!(shared.running.lock().unwrap().is_empty());
+        shared.clear_pause_shortcut_capture();
+    }
+
+    #[test]
+    fn captura_pelo_fallback_do_webview_registra_teclas_e_combinacoes() {
+        let (shared, _data) = test_shared();
+
+        // Tab capturado como tecla principal (não aciona botões nem foco).
+        shared.start_pause_shortcut_capture();
+        shared.record_ui_key("Tab", true);
+        shared.record_ui_key("Tab", false);
+        let status = shared.pause_shortcut_capture_status();
+        assert!(!status.active);
+        assert_eq!(status.ended.as_deref(), Some("captured"));
+        assert_eq!(status.candidate.as_ref().map(|s| s.key.as_str()), Some("Tab"));
+        assert!(!pause(&shared));
+
+        // Espaço também é capturado como tecla.
+        shared.start_pause_shortcut_capture();
+        shared.record_ui_key("Space", true);
+        let pressed = shared
+            .pause_shortcut_capture_status()
+            .pressed
+            .expect("tecla pressionada");
+        assert_eq!(pressed.key.as_deref(), Some("Space"));
+        shared.record_ui_key("Space", false);
+        let status = shared.pause_shortcut_capture_status();
+        assert_eq!(status.candidate.as_ref().map(|s| s.key.as_str()), Some("Space"));
+
+        // Combinação Ctrl + Shift + P, com o estado pressionado em tempo real.
+        shared.start_pause_shortcut_capture();
+        shared.record_ui_key("ControlLeft", true);
+        shared.record_ui_key("ShiftLeft", true);
+        shared.record_ui_key("KeyP", true);
+        let pressed = shared
+            .pause_shortcut_capture_status()
+            .pressed
+            .expect("combinação pressionada");
+        assert!(pressed.ctrl && pressed.shift && !pressed.alt && !pressed.win);
+        assert_eq!(pressed.key.as_deref(), Some("KeyP"));
+        shared.record_ui_key("KeyP", false);
+        shared.record_ui_key("ShiftLeft", false);
+        shared.record_ui_key("ControlLeft", false);
+        let status = shared.pause_shortcut_capture_status();
+        assert!(!status.active);
+        assert_eq!(status.ended.as_deref(), Some("captured"));
+        assert_eq!(
+            status.candidate,
+            Some(PauseShortcut {
+                ctrl: true,
+                alt: false,
+                shift: true,
+                key: "KeyP".into(),
+            })
+        );
+        assert!(!pause(&shared));
+        shared.clear_pause_shortcut_capture();
+    }
+
+    #[test]
+    fn captura_pelo_fallback_do_webview_cobre_mouse_esc_e_proibidas() {
+        let (shared, _data) = test_shared();
+        shared.start_pause_shortcut_capture();
+
+        // Enter, F9 e Win são recusados e mantêm a captura ativa.
+        for (id, expected) in [
+            ("Enter", "pauseShortcut.errorForbiddenEnter"),
+            ("NumpadEnter", "pauseShortcut.errorForbiddenEnter"),
+            ("F9", "pauseShortcut.errorForbiddenF9"),
+            ("MetaLeft", "pauseShortcut.errorForbiddenWin"),
+        ] {
+            shared.record_ui_key(id, true);
+            shared.record_ui_key(id, false);
+            let status = shared.pause_shortcut_capture_status();
+            assert!(status.active, "{id}");
+            assert_eq!(status.error.as_deref(), Some(expected), "{id}");
+        }
+
+        // M1 é proibido; M2 sozinho exige modificador.
+        shared.record_ui_mouse("M1", true);
+        shared.record_ui_mouse("M1", false);
+        let status = shared.pause_shortcut_capture_status();
+        assert!(status.active);
+        assert_eq!(status.error.as_deref(), Some("pauseShortcut.errorForbiddenM1"));
+        shared.record_ui_mouse("M2", true);
+        shared.record_ui_mouse("M2", false);
+        let status = shared.pause_shortcut_capture_status();
+        assert!(status.active);
+        assert_eq!(
+            status.error.as_deref(),
+            Some("pauseShortcut.errorM2NeedsModifier")
+        );
+
+        // Ctrl + M2 é aceito e encerra a captura.
+        shared.record_ui_key("ControlLeft", true);
+        shared.record_ui_mouse("M2", true);
+        shared.record_ui_mouse("M2", false);
+        shared.record_ui_key("ControlLeft", false);
+        let status = shared.pause_shortcut_capture_status();
+        assert!(!status.active);
+        assert_eq!(status.ended.as_deref(), Some("captured"));
+        assert_eq!(
+            status.candidate,
+            Some(PauseShortcut {
+                ctrl: true,
+                alt: false,
+                shift: false,
+                key: "M2".into(),
+            })
+        );
+        assert!(!pause(&shared));
+
+        // Esc sozinho cancela, solta o estado e não deixa modificador preso.
+        shared.start_pause_shortcut_capture();
+        shared.record_ui_key("KeyK", true);
+        shared.record_ui_key("Escape", true);
+        shared.record_ui_key("Escape", false);
+        shared.record_ui_key("KeyK", false);
+        let status = shared.pause_shortcut_capture_status();
+        assert!(!status.active);
+        assert_eq!(status.ended.as_deref(), Some("cancelled"));
+        assert!(status.pressed.is_none());
+        assert!(!pause(&shared));
+
+        // A captura volta a funcionar limpa depois do cancelamento.
+        shared.start_pause_shortcut_capture();
+        shared.record_ui_key("AltLeft", true);
+        shared.record_ui_key("KeyJ", true);
+        shared.record_ui_key("KeyJ", false);
+        shared.record_ui_key("AltLeft", false);
+        let status = shared.pause_shortcut_capture_status();
+        assert_eq!(
+            status.candidate,
+            Some(PauseShortcut {
+                ctrl: false,
+                alt: true,
+                shift: false,
+                key: "KeyJ".into(),
+            })
+        );
+        shared.clear_pause_shortcut_capture();
+    }
+
+    #[test]
+    fn captura_aceita_o_mesmo_evento_do_hook_e_do_webview_sem_duplicar() {
+        let (shared, _data) = test_shared();
+        shared.start_pause_shortcut_capture();
+        assert!(shared.handle_keyboard(0x4B, 0x25, false, true));
+        shared.record_ui_key("KeyK", true);
+        shared.record_ui_key("KeyK", false);
+        shared.handle_keyboard(0x4B, 0x25, false, false);
+        let status = shared.pause_shortcut_capture_status();
+        assert!(!status.active);
+        assert_eq!(status.ended.as_deref(), Some("captured"));
+        assert_eq!(status.candidate.as_ref().map(|s| s.key.as_str()), Some("KeyK"));
+        shared.clear_pause_shortcut_capture();
+    }
+
+    #[test]
+    fn cancelar_captura_limpa_estado_e_m1_sobre_a_janela_vai_para_interface() {
+        let (shared, _data) = test_shared();
+        shared.start_pause_shortcut_capture();
+        shared.record_ui_key("ControlLeft", true);
+        shared.record_ui_key("KeyK", true);
+        let status = shared.cancel_pause_shortcut_capture();
+        assert!(!status.active);
+        assert!(status.pressed.is_none());
+        assert_eq!(status.ended.as_deref(), Some("cancelled"));
+        {
+            let cap = shared.pause_capture.lock().unwrap();
+            assert!(cap.main_down.is_empty());
+            assert!(!cap.modifiers.ctrl_down());
+            assert!(!cap.modifiers.alt_down());
+            assert!(!cap.modifiers.shift_down());
+            assert!(!cap.modifiers.win_down());
+            assert!(!cap.swallow_escape_release);
+        }
+
+        // Com a captura ativa, M1 sobre a janela do Macrit passa para o
+        // webview (botão Cancelar); fora dela continua sendo capturado/proibido.
+        shared.start_pause_shortcut_capture();
+        assert!(!shared.handle_mouse("M1", true, true));
+        assert!(!shared.handle_mouse("M1", false, true));
+        assert!(shared.handle_mouse("M1", true, false));
+        assert!(shared.handle_mouse("M1", false, false));
+        let status = shared.pause_shortcut_capture_status();
+        assert!(status.active);
+        assert_eq!(status.error.as_deref(), Some("pauseShortcut.errorForbiddenM1"));
+        shared.clear_pause_shortcut_capture();
+    }
+
+    #[test]
+    fn atalho_de_mouse_funciona_com_modificador_e_nao_bloqueia_sem_ele() {
+        let ctrl_m2 = PauseShortcut {
+            ctrl: true,
+            alt: false,
+            shift: false,
+            key: "M2".to_string(),
+        };
+        let (shared, data) = test_shared();
+        data.lock().unwrap().pause_shortcut = ctrl_m2.clone();
+        shared.set_pause_shortcut(ctrl_m2);
+        reset_hotkey_clock(&shared);
+
+        // M2 alone is not the shortcut and keeps its default behavior.
+        assert!(!shared.handle_mouse("M2", true, false));
+        assert!(!shared.handle_mouse("M2", false, false));
+        assert!(!pause(&shared));
+
+        reset_hotkey_clock(&shared);
+        shared.handle_keyboard(VK_RCONTROL.0, 0x1D, true, true);
+        assert!(shared.handle_mouse("M2", true, false));
+        assert!(shared.handle_mouse("M2", false, false));
+        shared.handle_keyboard(VK_RCONTROL.0, 0x1D, true, false);
+        wait_paused(&shared, true);
     }
 }

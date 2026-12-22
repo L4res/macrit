@@ -11,10 +11,11 @@ mod updater;
 use engine::Engine;
 use crate::export::export_profile;
 use model::{
-    normalize_keyboard_layout, normalize_keyboard_size, normalize_language, Action, AppData,
-    validate_actions_for_type, Binding, Device, Macro, MacroType, Profile, PublicState,
-    RecordingStatus, StartupWarning,
-    DEFAULT_KEYBOARD_LAYOUT, DEFAULT_KEYBOARD_SIZE,
+    default_pause_shortcut, normalize_keyboard_layout, normalize_keyboard_size, normalize_language,
+    pause_shortcut_blocks_binding, pause_shortcut_conflicts, pause_shortcut_warnings,
+    validate_actions_for_type, validate_pause_shortcut, Action, AppData, Binding, Device, Macro,
+    MacroType, PauseShortcut, PauseShortcutApplyResult, PauseShortcutCaptureStatus, Profile,
+    PublicState, RecordingStatus, StartupWarning, DEFAULT_KEYBOARD_LAYOUT, DEFAULT_KEYBOARD_SIZE,
 };
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -62,6 +63,7 @@ fn snapshot(state: &AppState) -> PublicState {
         language: data.language.clone(),
         close_to_tray: data.close_to_tray,
         start_with_windows: data.start_with_windows,
+        pause_shortcut: data.pause_shortcut.clone(),
         warnings: state.warnings.lock().unwrap().clone(),
     }
 }
@@ -358,6 +360,9 @@ fn set_binding(
         return Err("O clique primário (M1) não pode receber macros.".into());
     }
     let mut data = state.data.lock().unwrap();
+    if pause_shortcut_blocks_binding(&data.pause_shortcut, &device, &button_id) {
+        return Err("i18n:pauseShortcut.errorBindingReserved".into());
+    }
     let profile_id = data.active_profile_id.clone();
     let valid = data
         .macros
@@ -437,6 +442,84 @@ fn stop_recording(
 fn recording_status(state: tauri::State<'_, AppState>) -> RecordingStatus {
     let (active, count) = state.engine.recording_status();
     RecordingStatus { active, count }
+}
+
+#[tauri::command]
+fn start_pause_shortcut_capture(
+    state: tauri::State<'_, AppState>,
+) -> PauseShortcutCaptureStatus {
+    state.engine.start_pause_shortcut_capture()
+}
+
+#[tauri::command]
+fn pause_shortcut_capture_status(
+    state: tauri::State<'_, AppState>,
+) -> PauseShortcutCaptureStatus {
+    state.engine.pause_shortcut_capture_status()
+}
+
+#[tauri::command]
+fn cancel_pause_shortcut_capture(
+    state: tauri::State<'_, AppState>,
+) -> PauseShortcutCaptureStatus {
+    state.engine.cancel_pause_shortcut_capture()
+}
+
+fn apply_pause_shortcut_locked(
+    state: &AppState,
+    shortcut: PauseShortcut,
+    confirm: bool,
+) -> Result<PauseShortcutApplyResult, String> {
+    if let Err(code) = validate_pause_shortcut(&shortcut) {
+        return Err(format!("i18n:{code}"));
+    }
+    let warnings: Vec<String> = pause_shortcut_warnings(&shortcut)
+        .into_iter()
+        .map(str::to_string)
+        .collect();
+    let conflicts;
+    {
+        let data = state.data.lock().unwrap();
+        conflicts = pause_shortcut_conflicts(&data, &shortcut);
+    }
+    if (!warnings.is_empty() || !conflicts.is_empty()) && !confirm {
+        state.engine.clear_pause_shortcut_capture();
+        return Ok(PauseShortcutApplyResult {
+            saved: false,
+            shortcut,
+            warnings,
+            conflicts,
+        });
+    }
+    let mut data = state.data.lock().unwrap();
+    data.pause_shortcut = shortcut.clone();
+    save_locked(state, &data)?;
+    drop(data);
+    state.engine.set_pause_shortcut(shortcut.clone());
+    state.engine.clear_pause_shortcut_capture();
+    Ok(PauseShortcutApplyResult {
+        saved: true,
+        shortcut,
+        warnings,
+        conflicts,
+    })
+}
+
+#[tauri::command]
+fn apply_pause_shortcut(
+    state: tauri::State<'_, AppState>,
+    shortcut: PauseShortcut,
+    confirm: Option<bool>,
+) -> Result<PauseShortcutApplyResult, String> {
+    apply_pause_shortcut_locked(&state, shortcut, confirm.unwrap_or(false))
+}
+
+#[tauri::command]
+fn reset_pause_shortcut(
+    state: tauri::State<'_, AppState>,
+    confirm: Option<bool>,
+) -> Result<PauseShortcutApplyResult, String> {
+    apply_pause_shortcut_locked(&state, default_pause_shortcut(), confirm.unwrap_or(false))
 }
 
 /// Fallback used by the webview to report keys while the Macrit window is
@@ -786,6 +869,11 @@ pub fn run() {
             start_recording,
             stop_recording,
             recording_status,
+            start_pause_shortcut_capture,
+            pause_shortcut_capture_status,
+            cancel_pause_shortcut_capture,
+            apply_pause_shortcut,
+            reset_pause_shortcut,
             record_ui_key,
             record_ui_mouse,
             pick_executable,

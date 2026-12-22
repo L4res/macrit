@@ -524,6 +524,9 @@ fn load_new_format(root: &Path, warnings: &mut Vec<StartupWarning>) -> Result<Ap
         close_to_tray: settings.close_to_tray,
         start_with_windows: settings.start_with_windows,
         tray_notice_shown: settings.tray_notice_shown,
+        pause_shortcut: settings
+            .pause_shortcut
+            .unwrap_or_else(crate::model::default_pause_shortcut),
     };
     if data.normalize() > 0 {
         warnings.push(StartupWarning::new("infiniteDelayNormalized"));
@@ -873,6 +876,7 @@ fn save_to(
         close_to_tray: data.close_to_tray,
         start_with_windows: data.start_with_windows,
         tray_notice_shown: data.tray_notice_shown,
+        pause_shortcut: Some(data.pause_shortcut.clone()),
     };
     write_json_atomic(&settings_file(root), &settings)?;
 
@@ -1011,6 +1015,7 @@ fn save_imported_profile_to(root: &Path, data: &AppData, profile: &Profile) -> R
         close_to_tray: data.close_to_tray,
         start_with_windows: data.start_with_windows,
         tray_notice_shown: data.tray_notice_shown,
+        pause_shortcut: Some(data.pause_shortcut.clone()),
     };
     if let Err(error) = write_json_atomic(&settings_file(root), &settings) {
         let _ = remove_with_retry(&target);
@@ -1628,6 +1633,56 @@ mod tests {
             })
             .unwrap_or_default();
         assert!(leftovers.is_empty());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn pause_shortcut_round_trips_and_missing_or_invalid_falls_back() {
+        let root = temp_root();
+        let mut data = AppData::default();
+        let custom = crate::model::PauseShortcut {
+            ctrl: false,
+            alt: true,
+            shift: true,
+            key: "KeyP".into(),
+        };
+        data.pause_shortcut = custom.clone();
+        save_to(&root, &data, true).unwrap();
+
+        // The optional field is stored in settings.json, not in profiles.
+        let raw = fs::read_to_string(settings_file(&root)).unwrap();
+        assert!(raw.contains("pauseShortcut"));
+        let (loaded, warnings) = load_from(&root);
+        assert!(warnings.is_empty());
+        assert_eq!(loaded.pause_shortcut, custom);
+
+        // Missing field: default.
+        fs::write(
+            settings_file(&root),
+            r#"{"version":1,"activeProfileId":"default"}"#,
+        )
+        .unwrap();
+        let (loaded, _) = load_from(&root);
+        assert_eq!(loaded.pause_shortcut, crate::model::default_pause_shortcut());
+
+        // Malformed field: does not corrupt the index; falls back to default.
+        fs::write(
+            settings_file(&root),
+            r#"{"version":1,"activeProfileId":"default","pauseShortcut":{"ctrl":"yes","key":42}}"#,
+        )
+        .unwrap();
+        let (loaded, warnings) = load_from(&root);
+        assert!(!warnings.iter().any(|w| w.code == "settingsCorrupted"));
+        assert_eq!(loaded.pause_shortcut, crate::model::default_pause_shortcut());
+
+        // Structurally valid but rule-violating value: normalized to default.
+        fs::write(
+            settings_file(&root),
+            r#"{"version":1,"activeProfileId":"default","pauseShortcut":{"ctrl":false,"alt":false,"shift":false,"key":"F9"}}"#,
+        )
+        .unwrap();
+        let (loaded, _) = load_from(&root);
+        assert_eq!(loaded.pause_shortcut, crate::model::default_pause_shortcut());
         fs::remove_dir_all(root).unwrap();
     }
 }

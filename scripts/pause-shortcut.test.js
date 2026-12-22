@@ -1,0 +1,185 @@
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const PauseShortcut = require("../frontend/pause-shortcut.js");
+
+const rootDir = path.join(__dirname, "..");
+const appJs = fs.readFileSync(path.join(rootDir, "frontend/app.js"), "utf8");
+const stylesCss = fs.readFileSync(path.join(rootDir, "frontend/styles.css"), "utf8");
+const indexHtml = fs.readFileSync(path.join(rootDir, "frontend/index.html"), "utf8");
+const languages = ["pt-BR", "es", "en"];
+const i18n = Object.fromEntries(
+  languages.map((language) => {
+    const source = fs.readFileSync(
+      path.join(rootDir, `frontend/i18n/${language}.js`),
+      "utf8",
+    );
+    const sandbox = { window: {} };
+    sandbox.window.MacritI18n = {};
+    const vm = require("node:vm");
+    vm.runInNewContext(source, sandbox);
+    return [language, sandbox.window.MacritI18n[language]];
+  }),
+);
+
+const shortcut = (ctrl, alt, shift, key) => ({ ctrl, alt, shift, key });
+
+test("default shortcut is Ctrl + Shift + M", () => {
+  assert.deepEqual(PauseShortcut.DEFAULT, {
+    ctrl: true,
+    alt: false,
+    shift: true,
+    key: "KeyM",
+  });
+  assert.equal(PauseShortcut.isDefault(PauseShortcut.DEFAULT), true);
+  assert.equal(PauseShortcut.isDefault(shortcut(false, false, false, "KeyM")), false);
+  assert.equal(PauseShortcut.isDefault(shortcut(true, false, false, "KeyM")), false);
+  assert.equal(PauseShortcut.hasModifiers(shortcut(false, false, false, "KeyJ")), false);
+  assert.equal(PauseShortcut.hasModifiers(shortcut(false, true, false, "KeyJ")), true);
+});
+
+test("normalize fills missing or malformed values with the default key and false modifiers", () => {
+  assert.deepEqual(PauseShortcut.normalize(undefined), PauseShortcut.DEFAULT);
+  assert.deepEqual(PauseShortcut.normalize({ ctrl: "yes", key: "" }), {
+    ctrl: false,
+    alt: false,
+    shift: false,
+    key: "KeyM",
+  });
+  assert.deepEqual(PauseShortcut.normalize({ alt: true, key: "M3" }), {
+    ctrl: false,
+    alt: true,
+    shift: false,
+    key: "M3",
+  });
+});
+
+test("formats keyboard and mouse shortcuts with the provided single label function", () => {
+  const labels = {
+    KeyM: "M",
+    KeyJ: "J",
+    M2: "Botão direito",
+  };
+  const label = (id) => labels[id] || id;
+  assert.equal(PauseShortcut.format(shortcut(true, false, true, "KeyM"), label), "Ctrl + Shift + M");
+  assert.equal(PauseShortcut.format(shortcut(false, false, false, "KeyJ"), label), "J");
+  assert.equal(PauseShortcut.format(shortcut(true, false, false, "M2"), label), "Ctrl + Botão direito");
+  assert.deepEqual(PauseShortcut.parts(shortcut(false, true, true, "KeyJ"), label), [
+    "Alt",
+    "Shift",
+    "J",
+  ]);
+});
+
+test("pressed parts show modifiers and the main key in real time", () => {
+  const label = (id) => (id === "KeyP" ? "P" : id);
+  assert.deepEqual(PauseShortcut.pressedParts(null, label), []);
+  assert.deepEqual(
+    PauseShortcut.pressedParts({ ctrl: true, alt: false, shift: true, win: false, key: "KeyP" }, label),
+    ["Ctrl", "Shift", "P"],
+  );
+  assert.deepEqual(
+    PauseShortcut.pressedParts({ ctrl: false, alt: true, shift: false, win: true }, label),
+    ["Alt", "Win"],
+  );
+});
+
+test("device and reserved binding rules match the backend contract", () => {
+  assert.equal(PauseShortcut.deviceForKey("KeyM"), "keyboard");
+  assert.equal(PauseShortcut.deviceForKey("M2"), "mouse");
+  const combo = shortcut(true, false, true, "KeyM");
+  assert.equal(PauseShortcut.blocksBinding(combo, "keyboard", "KeyM"), true);
+  assert.equal(PauseShortcut.blocksBinding(combo, "mouse", "KeyM"), false);
+  assert.equal(PauseShortcut.blocksBinding(combo, "keyboard", "KeyN"), false);
+  const mouse = shortcut(false, false, false, "M3");
+  assert.equal(PauseShortcut.blocksBinding(mouse, "mouse", "M3"), true);
+  assert.equal(PauseShortcut.blocksBinding(mouse, "keyboard", "M3"), false);
+});
+
+test("all interface languages define the shortcut strings and dynamic placeholders", () => {
+  const required = [
+    "settings.shortcuts",
+    "settings.pauseShortcut.title",
+    "settings.pauseShortcut.desc",
+    "settings.pauseShortcut.change",
+    "settings.pauseShortcut.reset",
+    "settings.pauseShortcut.capturing",
+    "settings.pauseShortcut.saved",
+    "settings.pauseShortcut.resetSaved",
+    "settings.pauseShortcut.confirmTitle",
+    "pauseShortcut.errorModifierOnly",
+    "pauseShortcut.errorForbiddenEnter",
+    "pauseShortcut.errorForbiddenWin",
+    "pauseShortcut.errorForbiddenEsc",
+    "pauseShortcut.errorForbiddenM1",
+    "pauseShortcut.errorForbiddenF9",
+    "pauseShortcut.errorM2NeedsModifier",
+    "pauseShortcut.errorUnknownKey",
+    "pauseShortcut.errorBindingReserved",
+    "pauseShortcut.warningPrintable",
+    "pauseShortcut.warningSystemCombo",
+    "pauseShortcut.conflictIntro",
+    "pauseShortcut.conflictLine",
+  ];
+  for (const language of languages) {
+    const dict = i18n[language];
+    for (const key of required) {
+      assert.equal(typeof dict[key], "string", `${language}: ${key}`);
+      assert.ok(dict[key].length > 0, `${language}: ${key}`);
+    }
+    for (const key of [
+      "device.pauseTooltip",
+      "device.enginePausedEvent",
+      "device.engineResumedEvent",
+      "editor.infiniteTooltip",
+    ]) {
+      assert.match(dict[key], /\{shortcut\}/, `${language}: ${key}`);
+    }
+  }
+  assert.doesNotMatch(appJs, /Ctrl\+Shift\+M/);
+  assert.doesNotMatch(
+    [i18n["pt-BR"], i18n.es, i18n.en]
+      .map((dict) => [dict["device.pauseTooltip"], dict["editor.infiniteTooltip"]].join(" "))
+      .join(" "),
+    /Ctrl\+Shift\+M|CTRL \+ SHIFT \+ M/,
+  );
+});
+
+test("settings load the helper before app.js and wire the Atalhos section", () => {
+  assert.ok(indexHtml.indexOf("pause-shortcut.js") !== -1);
+  assert.ok(
+    indexHtml.indexOf("pause-shortcut.js") < indexHtml.indexOf("app.js"),
+    "pause-shortcut.js must load before app.js",
+  );
+  assert.ok(appJs.includes("pauseShortcutSettingMarkup"));
+  assert.ok(appJs.includes("start_pause_shortcut_capture"));
+  assert.ok(appJs.includes("pause_shortcut_capture_status"));
+  assert.ok(appJs.includes("apply_pause_shortcut"));
+  assert.ok(appJs.includes("reset_pause_shortcut"));
+  assert.ok(appJs.includes("pauseShortcutBlocksBinding"));
+  assert.ok(appJs.includes("refreshPauseShortcutLabels"));
+});
+
+test("Atalhos uses a single card with separate keycaps and aligned actions", () => {
+  assert.ok(appJs.includes('class="settings-shortcut-card"'));
+  assert.ok(appJs.includes('class="settings-shortcut-row"'));
+  assert.ok(appJs.includes("shortcutKeycapsMarkup"));
+  assert.ok(appJs.includes('class="shortcut-keycap"'));
+  assert.ok(!appJs.includes("shortcut-capture-state"));
+  assert.ok(stylesCss.includes(".settings-shortcut-row"));
+  assert.ok(stylesCss.includes(".settings-shortcut-value.is-capturing"));
+  assert.ok(stylesCss.includes("border-color: var(--primary)"));
+  assert.ok(stylesCss.includes("@media (prefers-reduced-motion: reduce)"));
+});
+
+test("pause shortcut capture reuses the webview fallback and ends on blur/cancel", () => {
+  assert.ok(appJs.includes('invoke("record_ui_key", { id: event.code, down: true })'));
+  assert.ok(appJs.includes('invoke("record_ui_key", { id: event.code, down: false })'));
+  assert.ok(appJs.includes('invoke("record_ui_mouse"'));
+  assert.ok(appJs.includes('window.addEventListener("blur"'));
+  assert.ok(appJs.includes('t(capturing ? "common.cancel" : "settings.pauseShortcut.change")'));
+  assert.ok(appJs.includes("cancelActivePauseShortcutCaptureFromUi"));
+  assert.ok(appJs.includes('event.key === "Escape" || event.code === "Escape"'));
+  assert.ok(appJs.includes('event.target.closest("[data-close-dialog]")'));
+});

@@ -72,7 +72,7 @@ Use esta opção para trazer um perfil de outra pessoa ou de outro computador.
 
 Dicas rápidas:
 - Na gravação, pressione **F9** (ou clique em **Parar**) para terminar.
-- Use **Ctrl + Shift + M** a qualquer momento para pausar ou retomar todas as macros. Isso também interrompe qualquer macro em execução.
+- O atalho **Ctrl + Shift + M** (padrão) pausa ou retoma todas as macros a qualquer momento e interrompe qualquer macro em execução. Para trocar, abra **Configurações > Atalhos**, clique em **Alterar** e pressione a nova combinação; **Restaurar padrão** volta para **Ctrl + Shift + M**. A tecla ou combinação escolhida fica reservada para a pausa e não pode ser vinculada a uma macro.
 - Passe o mouse sobre uma macro da lista para desvinculá-la de um botão, excluí-la ou arraste pela alça para reorganizar a ordem.
 
 ## Como instalar

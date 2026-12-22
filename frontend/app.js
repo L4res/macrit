@@ -15,6 +15,7 @@
   const MouseLayout = window.MacritMouseLayout;
   const HomeCards = window.MacritHomeCards;
   const ExportProfile = window.MacritExportProfile || {};
+  const PauseShortcut = window.MacritPauseShortcut || null;
   const DEFAULT_LANGUAGE = "pt-BR";
   const LANGUAGE_STORAGE_KEY = "macrit.language";
   const SUPPORTED_LANGUAGES = [
@@ -179,6 +180,7 @@
     editor: null,
     closeToTray: false,
     startWithWindows: false,
+    pauseShortcut: { ctrl: true, alt: false, shift: true, key: "KeyM" },
     shownWarnings: new Set(),
     appVersion: "",
     updateDialogOpen: false,
@@ -187,6 +189,17 @@
 
   let recordingTimer = null;
   let pauseCommandPending = false;
+  let pauseShortcutCaptureTimer = null;
+  let pauseShortcutUiToken = 0;
+  let pauseShortcutUi = {
+    mode: "idle",
+    pressed: null,
+    error: null,
+    candidate: null,
+    warnings: [],
+    conflicts: [],
+    pendingReset: false,
+  };
   let updateProgressListening = false;
   let leftPanelPreferred = PanelResize
     ? PanelResize.readStoredWidth()
@@ -217,7 +230,9 @@
       S.enginePaused = paused;
       if (!S.editor) syncPauseIndicators();
       toast(
-        paused ? t("device.enginePausedEvent") : t("device.engineResumedEvent"),
+        paused
+          ? t("device.enginePausedEvent", { shortcut: pauseShortcutLabel() })
+          : t("device.engineResumedEvent", { shortcut: pauseShortcutLabel() }),
       );
     }).catch(() => {});
   }
@@ -502,6 +517,107 @@
     return keyLabel(id, layout);
   }
 
+  function defaultPauseShortcut() {
+    return PauseShortcut
+      ? { ...PauseShortcut.DEFAULT }
+      : { ctrl: true, alt: false, shift: true, key: "KeyM" };
+  }
+
+  function normalizePauseShortcut(value) {
+    if (PauseShortcut) return PauseShortcut.normalize(value);
+    const source = value && typeof value === "object" ? value : {};
+    return {
+      ctrl: source.ctrl === true,
+      alt: source.alt === true,
+      shift: source.shift === true,
+      key: typeof source.key === "string" && source.key ? source.key : "KeyM",
+    };
+  }
+
+  function isDefaultPauseShortcut(value) {
+    if (PauseShortcut) return PauseShortcut.isDefault(value);
+    const normalized = normalizePauseShortcut(value);
+    const fallback = defaultPauseShortcut();
+    return (
+      normalized.ctrl === fallback.ctrl &&
+      normalized.alt === fallback.alt &&
+      normalized.shift === fallback.shift &&
+      normalized.key === fallback.key
+    );
+  }
+
+  function pauseShortcutKeyLabel(id) {
+    if (!id) return "";
+    if (PauseShortcut && PauseShortcut.isMouseButton(id)) return mouseKeyLabel(id);
+    return keyLabel(id);
+  }
+
+  function formatPauseShortcut(value) {
+    const shortcut = normalizePauseShortcut(value);
+    if (PauseShortcut) return PauseShortcut.format(shortcut, pauseShortcutKeyLabel);
+    const parts = [];
+    if (shortcut.ctrl) parts.push("Ctrl");
+    if (shortcut.alt) parts.push("Alt");
+    if (shortcut.shift) parts.push("Shift");
+    if (shortcut.key) parts.push(pauseShortcutKeyLabel(shortcut.key));
+    return parts.join(" + ");
+  }
+
+  function pauseShortcutParts(value) {
+    const shortcut = normalizePauseShortcut(value);
+    if (PauseShortcut) return PauseShortcut.parts(shortcut, pauseShortcutKeyLabel);
+    const parts = [];
+    if (shortcut.ctrl) parts.push("Ctrl");
+    if (shortcut.alt) parts.push("Alt");
+    if (shortcut.shift) parts.push("Shift");
+    if (shortcut.key) parts.push(pauseShortcutKeyLabel(shortcut.key));
+    return parts;
+  }
+
+  function shortcutKeycapsMarkup(parts) {
+    return parts
+      .map(
+        (part, index) =>
+          `${index ? `<span class="shortcut-key-sep" aria-hidden="true">+</span>` : ""}<kbd class="shortcut-keycap">${esc(part)}</kbd>`,
+      )
+      .join("");
+  }
+
+  function pauseShortcutLabel() {
+    return formatPauseShortcut(S.pauseShortcut);
+  }
+
+  function pauseShortcutBlocksBinding(device, buttonId) {
+    const shortcut = normalizePauseShortcut(S.pauseShortcut);
+    if (PauseShortcut) return PauseShortcut.blocksBinding(shortcut, device, buttonId);
+    const shortcutDevice = PauseShortcut && PauseShortcut.isMouseButton(shortcut.key)
+      ? "mouse"
+      : /^M[1-5]$/.test(shortcut.key)
+        ? "mouse"
+        : "keyboard";
+    return shortcutDevice === device && shortcut.key === buttonId;
+  }
+
+  function translatePauseShortcutMessage(message) {
+    if (!message) return "";
+    const raw = typeof message === "string" ? message : message?.message || "";
+    if (raw.startsWith("i18n:")) return t(raw.slice(5));
+    if (raw.startsWith("pauseShortcut.") || raw.startsWith("error.") || raw.startsWith("settings.")) {
+      return t(raw);
+    }
+    return raw || t("error.unexpected");
+  }
+
+  function refreshPauseShortcutLabels() {
+    const shortcut = pauseShortcutLabel();
+    document.querySelectorAll("#toggle-pause").forEach((button) => {
+      setAttrIfChanged(button, "title", t("device.pauseTooltip", { shortcut }));
+    });
+    document.querySelectorAll(".step-delay-infinite").forEach((el) => {
+      setAttrIfChanged(el, "title", t("editor.infiniteTooltip", { shortcut }));
+    });
+  }
+
   function basename(path) {
     if (!path) return "";
     const parts = String(path).split(/[\\/]/);
@@ -622,6 +738,29 @@
     </button>`;
   }
 
+  function pauseShortcutSettingMarkup() {
+    const shortcut = normalizePauseShortcut(S.pauseShortcut);
+    const isDefault = isDefaultPauseShortcut(shortcut);
+    const valueLabel = formatPauseShortcut(shortcut);
+    return `<section class="settings-section" id="settings-shortcuts-section">
+      <h3 class="settings-section-title">${esc(t("settings.shortcuts"))}</h3>
+      <div class="settings-shortcut-card">
+        <div class="settings-shortcut-copy">
+          <span class="settings-toggle-title">${esc(t("settings.pauseShortcut.title"))}</span>
+          <span class="settings-toggle-desc">${esc(t("settings.pauseShortcut.desc"))}</span>
+        </div>
+        <div class="settings-shortcut-row">
+          <div class="settings-shortcut-value" id="pause-shortcut-value" aria-label="${esc(valueLabel)}">${shortcutKeycapsMarkup(pauseShortcutParts(shortcut))}</div>
+          <div class="settings-shortcut-actions">
+            <button type="button" class="btn btn-sm" id="pause-shortcut-change">${esc(t("settings.pauseShortcut.change"))}</button>
+            <button type="button" class="btn btn-sm btn-ghost" id="pause-shortcut-reset" ${isDefault ? "disabled" : ""}>${esc(t("settings.pauseShortcut.reset"))}</button>
+          </div>
+        </div>
+      </div>
+      <div class="settings-shortcut-feedback" id="pause-shortcut-feedback" aria-live="polite" hidden></div>
+    </section>`;
+  }
+
   function settingsBodyMarkup() {
     const activeTheme = themeById(S.theme);
     const themeOptions = THEMES.map(
@@ -665,6 +804,7 @@
           ${toggle("closeToTray", "settings.closeToTray.title", "settings.closeToTray.desc", S.closeToTray)}
         </div>
       </section>
+      ${pauseShortcutSettingMarkup()}
       <section class="settings-section">
         <h3 class="settings-section-title">${esc(t("settings.data"))}</h3>
         <div class="settings-toggle-list">
@@ -691,6 +831,8 @@
   }
 
   function openSettingsDialog() {
+    stopPauseShortcutPolling();
+    resetPauseShortcutUi();
     const modal = openDialog({
       title: t("settings.title"),
       subtitle: t("settings.subtitle"),
@@ -739,6 +881,301 @@
         openExternalUrl(releaseUrl(S.appVersion));
       });
     }
+    bindPauseShortcutSettings(modal);
+  }
+
+  function resetPauseShortcutUi() {
+    pauseShortcutUi = {
+      mode: "idle",
+      pressed: null,
+      error: null,
+      candidate: null,
+      warnings: [],
+      conflicts: [],
+      pendingReset: false,
+    };
+  }
+
+  function stopPauseShortcutPolling() {
+    pauseShortcutUiToken += 1;
+    if (pauseShortcutCaptureTimer !== null) {
+      clearTimeout(pauseShortcutCaptureTimer);
+      pauseShortcutCaptureTimer = null;
+    }
+  }
+
+  function cleanupPauseShortcutUiOnClose() {
+    const wasCapturing = pauseShortcutUi.mode === "capturing";
+    stopPauseShortcutPolling();
+    resetPauseShortcutUi();
+    if (wasCapturing) {
+      invoke("cancel_pause_shortcut_capture").catch(() => {});
+    }
+  }
+
+  function bindPauseShortcutSettings(modal) {
+    stopPauseShortcutPolling();
+    resetPauseShortcutUi();
+    renderPauseShortcutUi();
+    const change = modal.querySelector("#pause-shortcut-change");
+    if (change) {
+      change.addEventListener("click", () => {
+        if (pauseShortcutUi.mode === "capturing") cancelActivePauseShortcutCaptureFromUi();
+        else startPauseShortcutCapture();
+      });
+    }
+    const reset = modal.querySelector("#pause-shortcut-reset");
+    if (reset) reset.addEventListener("click", resetPauseShortcut);
+    const feedback = modal.querySelector("#pause-shortcut-feedback");
+    if (feedback) {
+      feedback.addEventListener("click", (event) => {
+        const button = event.target.closest("[data-pause-action]");
+        if (!button) return;
+        if (button.dataset.pauseAction === "confirm") confirmPauseShortcut();
+        else if (button.dataset.pauseAction === "cancel") cancelPauseShortcutConfirmation();
+      });
+    }
+  }
+
+  function pauseShortcutConfirmationMarkup() {
+    const warningItems = (pauseShortcutUi.warnings || [])
+      .map((code) => `<li>${esc(t(code))}</li>`)
+      .join("");
+    const conflictItems = (pauseShortcutUi.conflicts || [])
+      .map((conflict) =>
+        `<li>${esc(
+          t("pauseShortcut.conflictLine", {
+            profile: conflict.profileName,
+            macro: conflict.macroName,
+          }),
+        )}</li>`,
+      )
+      .join("");
+    return `<div class="settings-shortcut-confirm" role="group" aria-label="${esc(t("settings.pauseShortcut.confirmTitle"))}">
+      <span class="settings-shortcut-confirm-title">${esc(t("settings.pauseShortcut.confirmTitle"))}</span>
+      ${warningItems ? `<ul class="settings-shortcut-warning-list">${warningItems}</ul>` : ""}
+      ${conflictItems ? `<p class="settings-shortcut-conflict-intro">${esc(t("pauseShortcut.conflictIntro"))}</p><ul class="settings-shortcut-warning-list">${conflictItems}</ul>` : ""}
+      <div class="settings-shortcut-confirm-actions">
+        <button type="button" class="btn btn-sm btn-secondary" data-pause-action="cancel">${esc(t("common.cancel"))}</button>
+        <button type="button" class="btn btn-sm btn-primary" data-pause-action="confirm">${esc(t("common.confirm"))}</button>
+      </div>
+    </div>`;
+  }
+
+  function renderPauseShortcutUi() {
+    const valueEl = document.getElementById("pause-shortcut-value");
+    if (!valueEl) return;
+    const shortcut = normalizePauseShortcut(S.pauseShortcut);
+    const mode = pauseShortcutUi.mode;
+    const capturing = mode === "capturing";
+    const busy = mode === "busy";
+    const confirming = mode === "confirm";
+    const pressedParts =
+      capturing && PauseShortcut
+        ? PauseShortcut.pressedParts(pauseShortcutUi.pressed, pauseShortcutKeyLabel)
+        : [];
+    const valueHtml = capturing
+      ? `<span class="shortcut-capture-hint">${esc(t("settings.pauseShortcut.capturing"))}</span>
+         <span class="shortcut-capture-pressed">${pressedParts.length ? shortcutKeycapsMarkup(pressedParts) : `<span class="shortcut-capture-empty">…</span>`}</span>`
+      : shortcutKeycapsMarkup(pauseShortcutParts(shortcut));
+    const valueSignature = `${capturing ? "capture" : "idle"}:${valueHtml}`;
+    valueEl.classList.toggle("is-capturing", capturing);
+    if (valueEl.dataset.pauseHtml !== valueSignature) {
+      valueEl.dataset.pauseHtml = valueSignature;
+      valueEl.innerHTML = valueHtml;
+    }
+    const valueLabel = capturing
+      ? `${t("settings.pauseShortcut.capturing")} ${pressedParts.join(" + ")}`.trim()
+      : formatPauseShortcut(shortcut);
+    setAttrIfChanged(valueEl, "aria-label", valueLabel);
+    if (capturing) setAttrIfChanged(valueEl, "role", "status");
+    else valueEl.removeAttribute("role");
+    const change = document.getElementById("pause-shortcut-change");
+    const reset = document.getElementById("pause-shortcut-reset");
+    if (change) {
+      change.disabled = busy || confirming;
+      setTextIfChanged(change, t(capturing ? "common.cancel" : "settings.pauseShortcut.change"));
+      setAttrIfChanged(change, "aria-pressed", capturing ? "true" : "false");
+    }
+    if (reset) reset.disabled = capturing || busy || confirming || isDefaultPauseShortcut(shortcut);
+    const feedback = document.getElementById("pause-shortcut-feedback");
+    if (!feedback) return;
+    let html = "";
+    if (confirming) {
+      html = pauseShortcutConfirmationMarkup();
+    } else if (!busy && pauseShortcutUi.error) {
+      html = `<p class="shortcut-inline-error" role="alert">${esc(translatePauseShortcutMessage(pauseShortcutUi.error))}</p>`;
+    }
+    feedback.hidden = !html;
+    if (feedback.dataset.pauseHtml !== html) {
+      feedback.dataset.pauseHtml = html;
+      feedback.innerHTML = html;
+    }
+  }
+
+  function schedulePauseShortcutPoll(token) {
+    if (pauseShortcutCaptureTimer !== null) clearTimeout(pauseShortcutCaptureTimer);
+    pauseShortcutCaptureTimer = setTimeout(async () => {
+      pauseShortcutCaptureTimer = null;
+      if (token !== pauseShortcutUiToken || pauseShortcutUi.mode !== "capturing") return;
+      let status;
+      try {
+        status = await invoke("pause_shortcut_capture_status");
+      } catch {
+        if (token === pauseShortcutUiToken && pauseShortcutUi.mode === "capturing") {
+          schedulePauseShortcutPoll(token);
+        }
+        return;
+      }
+      await processPauseShortcutCaptureStatus(status, token);
+    }, 40);
+  }
+
+  async function processPauseShortcutCaptureStatus(status, token) {
+    if (token !== pauseShortcutUiToken || pauseShortcutUi.mode !== "capturing") return;
+    if (!status) {
+      schedulePauseShortcutPoll(token);
+      return;
+    }
+    pauseShortcutUi.pressed = status.pressed || null;
+    if (status.active) {
+      pauseShortcutUi.error = status.error || null;
+      renderPauseShortcutUi();
+      schedulePauseShortcutPoll(token);
+      return;
+    }
+    if (status.error && !status.candidate) {
+      // Defensive: a validation error should keep capture active, but never
+      // leave the UI spinning if the backend reports one after it ended.
+      pauseShortcutUi.error = status.error;
+      renderPauseShortcutUi();
+      schedulePauseShortcutPoll(token);
+      return;
+    }
+    if (status.ended === "captured" && status.candidate) {
+      pauseShortcutUi.pressed = null;
+      pauseShortcutUi.error = null;
+      await submitPauseShortcutCandidate(status.candidate, false, false, token);
+      return;
+    }
+    resetPauseShortcutUi();
+    renderPauseShortcutUi();
+  }
+
+  async function startPauseShortcutCapture() {
+    if (pauseShortcutUi.mode === "capturing" || pauseShortcutUi.mode === "busy") return;
+    stopPauseShortcutPolling();
+    const token = pauseShortcutUiToken;
+    pauseShortcutUi = {
+      mode: "capturing",
+      pressed: null,
+      error: null,
+      candidate: null,
+      warnings: [],
+      conflicts: [],
+      pendingReset: false,
+    };
+    renderPauseShortcutUi();
+    let status;
+    try {
+      status = await invoke("start_pause_shortcut_capture");
+    } catch (error) {
+      if (token !== pauseShortcutUiToken) return;
+      pauseShortcutUi.mode = "idle";
+      pauseShortcutUi.error = error?.message || String(error || "error.unexpected");
+      renderPauseShortcutUi();
+      return;
+    }
+    if (token !== pauseShortcutUiToken || pauseShortcutUi.mode !== "capturing") return;
+    await processPauseShortcutCaptureStatus(status, token);
+  }
+
+  function cancelActivePauseShortcutCaptureFromUi() {
+    if (pauseShortcutUi.mode !== "capturing") return;
+    stopPauseShortcutPolling();
+    resetPauseShortcutUi();
+    renderPauseShortcutUi();
+    invoke("cancel_pause_shortcut_capture").catch(() => {});
+  }
+
+  async function submitPauseShortcutCandidate(shortcut, confirm, isReset, token) {
+    pauseShortcutUi.mode = "busy";
+    pauseShortcutUi.error = null;
+    pauseShortcutUi.candidate = normalizePauseShortcut(shortcut);
+    renderPauseShortcutUi();
+    let result;
+    try {
+      result = isReset
+        ? await api("reset_pause_shortcut", { confirm: Boolean(confirm) })
+        : await api("apply_pause_shortcut", { shortcut: pauseShortcutUi.candidate, confirm: Boolean(confirm) });
+    } catch (error) {
+      if (token === pauseShortcutUiToken) {
+        pauseShortcutUi.mode = "idle";
+        pauseShortcutUi.error = error?.message || (typeof error === "string" ? error : "error.unexpected");
+        pauseShortcutUi.candidate = null;
+        pauseShortcutUi.warnings = [];
+        pauseShortcutUi.conflicts = [];
+        renderPauseShortcutUi();
+      }
+      return;
+    }
+    if (result && result.saved) {
+      S.pauseShortcut = normalizePauseShortcut(result.shortcut);
+      refreshPauseShortcutLabels();
+    }
+    if (token !== pauseShortcutUiToken) return;
+    if (!result) {
+      resetPauseShortcutUi();
+      renderPauseShortcutUi();
+      return;
+    }
+    if (!result.saved) {
+      pauseShortcutUi.mode = "confirm";
+      pauseShortcutUi.candidate = normalizePauseShortcut(result.shortcut);
+      pauseShortcutUi.warnings = result.warnings || [];
+      pauseShortcutUi.conflicts = result.conflicts || [];
+      pauseShortcutUi.pendingReset = Boolean(isReset);
+      pauseShortcutUi.pressed = null;
+      pauseShortcutUi.error = null;
+      renderPauseShortcutUi();
+      return;
+    }
+    resetPauseShortcutUi();
+    renderPauseShortcutUi();
+    toast(t(isReset ? "settings.pauseShortcut.resetSaved" : "settings.pauseShortcut.saved"));
+  }
+
+  async function resetPauseShortcut() {
+    if (pauseShortcutUi.mode === "capturing" || pauseShortcutUi.mode === "busy" || pauseShortcutUi.mode === "confirm") {
+      return;
+    }
+    stopPauseShortcutPolling();
+    const token = pauseShortcutUiToken;
+    pauseShortcutUi = {
+      mode: "busy",
+      pressed: null,
+      error: null,
+      candidate: defaultPauseShortcut(),
+      warnings: [],
+      conflicts: [],
+      pendingReset: true,
+    };
+    renderPauseShortcutUi();
+    await submitPauseShortcutCandidate(defaultPauseShortcut(), false, true, token);
+  }
+
+  function confirmPauseShortcut() {
+    if (pauseShortcutUi.mode !== "confirm") return;
+    const token = pauseShortcutUiToken;
+    const shortcut = pauseShortcutUi.candidate || normalizePauseShortcut(S.pauseShortcut);
+    const isReset = pauseShortcutUi.pendingReset;
+    submitPauseShortcutCandidate(shortcut, true, isReset, token);
+  }
+
+  function cancelPauseShortcutConfirmation() {
+    if (pauseShortcutUi.mode !== "confirm") return;
+    resetPauseShortcutUi();
+    renderPauseShortcutUi();
   }
 
   function updateProgressElements(modal) {
@@ -937,6 +1374,7 @@
     S.recording = !!state.recording;
     S.closeToTray = !!state.closeToTray;
     S.startWithWindows = !!state.startWithWindows;
+    S.pauseShortcut = normalizePauseShortcut(state.pauseShortcut);
     (state.warnings || []).forEach((warning) => {
       const key = `${warning.code}:${warning.name || ""}`;
       if (S.shownWarnings.has(key)) return;
@@ -979,6 +1417,7 @@
   }
 
   function closeDialog() {
+    cleanupPauseShortcutUiOnClose();
     S.updateDialogOpen = false;
     modalRoot.innerHTML = "";
     delete modalRoot.dataset.keepMenus;
@@ -2878,6 +3317,10 @@
       toast(t("device.m1CannotMacro"), "error");
       return;
     }
+    if (pauseShortcutBlocksBinding(S.device, buttonId)) {
+      toast(t("pauseShortcut.errorBindingReserved"), "error");
+      return;
+    }
     const macro = macroById(macroId);
     if (!macro) return;
     try {
@@ -2961,6 +3404,10 @@
   function openMacroPicker(buttonId) {
     if (S.device === "mouse" && buttonId === "M1") {
       toast(t("device.m1CannotMacro"), "error");
+      return;
+    }
+    if (pauseShortcutBlocksBinding(S.device, buttonId)) {
+      toast(t("pauseShortcut.errorBindingReserved"), "error");
       return;
     }
     const macros = macrosForCurrent();
@@ -3233,7 +3680,7 @@
   }
 
   function pauseButtonMarkup() {
-    return `<button type="button" class="btn btn-sm" id="toggle-pause" data-pause-state="${S.enginePaused}" title="${esc(t("device.pauseTooltip"))}">${pauseButtonInnerMarkup()}</button>`;
+    return `<button type="button" class="btn btn-sm" id="toggle-pause" data-pause-state="${S.enginePaused}" title="${esc(t("device.pauseTooltip", { shortcut: pauseShortcutLabel() }))}">${pauseButtonInnerMarkup()}</button>`;
   }
 
   function canvasViewMarkup(device) {
@@ -3310,7 +3757,7 @@
       if (button.dataset.pauseState !== paused) {
         button.dataset.pauseState = paused;
         button.innerHTML = pauseButtonInnerMarkup();
-        setAttrIfChanged(button, "title", t("device.pauseTooltip"));
+        setAttrIfChanged(button, "title", t("device.pauseTooltip", { shortcut: pauseShortcutLabel() }));
       }
     }
   }
@@ -3891,7 +4338,7 @@
         )
         .join("");
       const field = isInfinite
-        ? `<span class="step-delay-infinite" title="${esc(t("editor.infiniteTooltip"))}">∞</span>`
+        ? `<span class="step-delay-infinite" title="${esc(t("editor.infiniteTooltip", { shortcut: pauseShortcutLabel() }))}">∞</span>`
         : `<input class="step-delay-input" type="text" inputmode="decimal" autocomplete="off" spellcheck="false" value="${esc(delayFormat(displayMs, unit))}" data-delay-index="${index}" aria-label="${esc(t("editor.delayAria"))}" ${locked ? "disabled" : ""} />`;
       const notes = [];
       if (isInfinite) {
@@ -4798,6 +5245,132 @@
     }
     renderHome();
   }
+
+  // During shortcut capture the backend hook already swallows every key and
+  // mouse event. When the Macrit window is focused the WebView2 hook can
+  // deliver the key to the page before our global hook sees it, so the same
+  // `record_ui_key`/`record_ui_mouse` fallback used while recording macros
+  // reports the event back to the backend. These listeners also prevent any
+  // key from reaching the settings UI, opening dialogs or activating buttons.
+  function isPauseShortcutCancelPointer(event) {
+    return (
+      event.button === 0 &&
+      event.target instanceof Element &&
+      Boolean(event.target.closest("#pause-shortcut-change"))
+    );
+  }
+
+  function isPauseShortcutClosePointer(event) {
+    return (
+      event.button === 0 &&
+      event.target instanceof Element &&
+      Boolean(
+        event.target.closest("[data-close-dialog]") ||
+          event.target.matches("[data-backdrop]"),
+      )
+    );
+  }
+
+  window.addEventListener(
+    "keydown",
+    (event) => {
+      if (pauseShortcutUi.mode !== "capturing") return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      const alone =
+        !event.ctrlKey && !event.altKey && !event.shiftKey && !event.metaKey;
+      if (alone && (event.key === "Escape" || event.code === "Escape")) {
+        cancelActivePauseShortcutCaptureFromUi();
+        return;
+      }
+      if (event.code) invoke("record_ui_key", { id: event.code, down: true }).catch(() => {});
+    },
+    true,
+  );
+
+  window.addEventListener(
+    "keyup",
+    (event) => {
+      if (pauseShortcutUi.mode !== "capturing") return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      if (event.code) invoke("record_ui_key", { id: event.code, down: false }).catch(() => {});
+    },
+    true,
+  );
+
+  window.addEventListener(
+    "keypress",
+    (event) => {
+      if (pauseShortcutUi.mode !== "capturing") return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+    },
+    true,
+  );
+
+  ["pointerdown", "mousedown"].forEach((type) => {
+    window.addEventListener(
+      type,
+      (event) => {
+        if (pauseShortcutUi.mode !== "capturing") return;
+        if (isPauseShortcutClosePointer(event)) {
+          // Fechar o painel encerra a captura e o clique normal de fechar
+          // segue para o diálogo.
+          cancelActivePauseShortcutCaptureFromUi();
+          return;
+        }
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        if (isPauseShortcutCancelPointer(event)) {
+          // O clique em "Cancelar" não deve virar o atalho M1 nem reabrir a
+          // captura pelo clique sintético no botão que volta a ser "Alterar".
+          S.suppressClickUntil = Date.now() + 400;
+          cancelActivePauseShortcutCaptureFromUi();
+          return;
+        }
+        const id = MOUSE_EVENT_BUTTONS[event.button];
+        if (id) invoke("record_ui_mouse", { button: id, down: true }).catch(() => {});
+      },
+      true,
+    );
+  });
+
+  ["pointerup", "mouseup"].forEach((type) => {
+    window.addEventListener(
+      type,
+      (event) => {
+        if (pauseShortcutUi.mode !== "capturing") return;
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        const id = MOUSE_EVENT_BUTTONS[event.button];
+        if (id) invoke("record_ui_mouse", { button: id, down: false }).catch(() => {});
+      },
+      true,
+    );
+  });
+
+  ["click", "dblclick", "contextmenu", "wheel"].forEach((type) => {
+    window.addEventListener(
+      type,
+      (event) => {
+        if (pauseShortcutUi.mode !== "capturing") return;
+        event.preventDefault();
+        event.stopImmediatePropagation();
+      },
+      true,
+    );
+  });
+
+  window.addEventListener("blur", () => {
+    if (pauseShortcutUi.mode === "capturing") cancelActivePauseShortcutCaptureFromUi();
+  });
+
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden && pauseShortcutUi.mode === "capturing") {
+      cancelActivePauseShortcutCaptureFromUi();
+    }
+  });
 
   document.addEventListener(
     "mousedown",
