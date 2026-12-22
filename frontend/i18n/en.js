@@ -70,7 +70,7 @@ window.MacritI18n.en = {
   "settings.about": "About",
   "settings.version": "Version",
   "settings.version.tooltip": "View this version on GitHub",
-  "settings.shortcuts": "Shortcuts",
+  "settings.shortcuts": "Shortcut",
   "settings.pauseShortcut.title": "Pause / Resume macros",
   "settings.pauseShortcut.desc": "Global shortcut that pauses or resumes all macros and stops any that are running.",
   "settings.pauseShortcut.change": "Change",

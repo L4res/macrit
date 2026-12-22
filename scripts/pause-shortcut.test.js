@@ -137,6 +137,9 @@ test("all interface languages define the shortcut strings and dynamic placeholde
       assert.match(dict[key], /\{shortcut\}/, `${language}: ${key}`);
     }
   }
+  assert.equal(i18n["pt-BR"]["settings.shortcuts"], "Atalho");
+  assert.equal(i18n.es["settings.shortcuts"], "Atajo");
+  assert.equal(i18n.en["settings.shortcuts"], "Shortcut");
   assert.doesNotMatch(appJs, /Ctrl\+Shift\+M/);
   assert.doesNotMatch(
     [i18n["pt-BR"], i18n.es, i18n.en]
@@ -146,7 +149,7 @@ test("all interface languages define the shortcut strings and dynamic placeholde
   );
 });
 
-test("settings load the helper before app.js and wire the Atalhos section", () => {
+test("settings load the helper before app.js and wire the Atalho section", () => {
   assert.ok(indexHtml.indexOf("pause-shortcut.js") !== -1);
   assert.ok(
     indexHtml.indexOf("pause-shortcut.js") < indexHtml.indexOf("app.js"),
@@ -161,7 +164,7 @@ test("settings load the helper before app.js and wire the Atalhos section", () =
   assert.ok(appJs.includes("refreshPauseShortcutLabels"));
 });
 
-test("Atalhos uses a single card with separate keycaps and aligned actions", () => {
+test("Atalho uses a single card with separate keycaps and aligned actions", () => {
   assert.ok(appJs.includes('class="settings-shortcut-card"'));
   assert.ok(appJs.includes('class="settings-shortcut-row"'));
   assert.ok(appJs.includes("shortcutKeycapsMarkup"));

@@ -70,7 +70,7 @@ window.MacritI18n.es = {
   "settings.about": "Acerca de",
   "settings.version": "Versión",
   "settings.version.tooltip": "Ver esta versión en GitHub",
-  "settings.shortcuts": "Atajos",
+  "settings.shortcuts": "Atajo",
   "settings.pauseShortcut.title": "Pausar / Reanudar macros",
   "settings.pauseShortcut.desc": "Atajo global que pausa o reanuda todas las macros e interrumpe las que estén en ejecución.",
   "settings.pauseShortcut.change": "Cambiar",

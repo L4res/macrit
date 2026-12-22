@@ -70,7 +70,7 @@ window.MacritI18n["pt-BR"] = {
   "settings.about": "Sobre",
   "settings.version": "Versão",
   "settings.version.tooltip": "Ver esta versão no GitHub",
-  "settings.shortcuts": "Atalhos",
+  "settings.shortcuts": "Atalho",
   "settings.pauseShortcut.title": "Pausar / Retomar macros",
   "settings.pauseShortcut.desc": "Atalho global que pausa ou retoma todas as macros e interrompe as que estiverem em execução.",
   "settings.pauseShortcut.change": "Alterar",
