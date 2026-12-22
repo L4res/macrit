@@ -4,6 +4,7 @@ mod export;
 mod import;
 mod keys;
 mod model;
+mod sound;
 mod store;
 mod tray;
 mod updater;
@@ -64,6 +65,8 @@ fn snapshot(state: &AppState) -> PublicState {
         close_to_tray: data.close_to_tray,
         start_with_windows: data.start_with_windows,
         pause_shortcut: data.pause_shortcut.clone(),
+        sound_volume: data.sound_volume,
+        sound_last_volume: data.sound_last_volume,
         warnings: state.warnings.lock().unwrap().clone(),
     }
 }
@@ -670,6 +673,35 @@ fn set_settings(
 }
 
 #[tauri::command]
+fn set_sound_settings(
+    state: tauri::State<'_, AppState>,
+    sound_volume: i64,
+    sound_last_volume: i64,
+) -> Result<PublicState, String> {
+    let sound_volume = model::normalize_sound_volume(sound_volume);
+    let sound_last_volume = model::normalize_sound_last_volume(sound_last_volume);
+    {
+        let mut data = state.data.lock().unwrap();
+        if data.sound_volume == sound_volume && data.sound_last_volume == sound_last_volume {
+            return Ok(snapshot(&state));
+        }
+        data.sound_volume = sound_volume;
+        data.sound_last_volume = sound_last_volume;
+        save_locked(&state, &data)?;
+    }
+    // Mutar (volume 0) interrompe na hora qualquer som em reprodução.
+    if sound_volume == 0 {
+        state.engine.stop_sound();
+    }
+    Ok(snapshot(&state))
+}
+
+#[tauri::command]
+fn test_sound(state: tauri::State<'_, AppState>) {
+    state.engine.play_test_sound();
+}
+
+#[tauri::command]
 fn set_ui_language(
     app: tauri::AppHandle,
     state: tauri::State<'_, AppState>,
@@ -882,6 +914,8 @@ pub fn run() {
             export_profile,
             open_data_folder,
             set_settings,
+            set_sound_settings,
+            test_sound,
             set_ui_language,
             updater::get_app_version,
             updater::check_for_update,

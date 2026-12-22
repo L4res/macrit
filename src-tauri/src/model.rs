@@ -15,6 +15,8 @@ pub const SETTINGS_FILE_VERSION: u32 = 1;
 pub const PROFILE_FILE_VERSION: u32 = 5;
 pub const DEFAULT_KEYBOARD_SIZE: &str = "100";
 pub const DEFAULT_KEYBOARD_LAYOUT: &str = "abnt2";
+/// Volume padrão da notificação sonora de pausa/retomada.
+pub const DEFAULT_SOUND_VOLUME: u8 = 50;
 
 /// Delay limits shared by the editor, the backend save commands and profile
 /// import. The canonical stored value is always milliseconds (24 hours max).
@@ -112,6 +114,51 @@ where
     // it simply falls back to the default, like an absent field.
     let value = Option::<serde_json::Value>::deserialize(deserializer)?;
     Ok(value.and_then(|value| serde_json::from_value::<PauseShortcut>(value).ok()))
+}
+
+fn default_sound_volume() -> u8 {
+    DEFAULT_SOUND_VOLUME
+}
+
+/// `soundVolume` accepted range is 0..=100; anything else falls back to the
+/// default instead of corrupting the settings index.
+pub fn normalize_sound_volume(value: i64) -> u8 {
+    if (0..=100).contains(&value) {
+        value as u8
+    } else {
+        DEFAULT_SOUND_VOLUME
+    }
+}
+
+/// `soundLastVolume` is the value restored when unmuting: 1..=100.
+pub fn normalize_sound_last_volume(value: i64) -> u8 {
+    if (1..=100).contains(&value) {
+        value as u8
+    } else {
+        DEFAULT_SOUND_VOLUME
+    }
+}
+
+pub fn deserialize_optional_sound_volume<'de, D>(deserializer: D) -> Result<Option<u8>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let value = Option::<serde_json::Value>::deserialize(deserializer)?;
+    Ok(value
+        .and_then(|value| value.as_i64())
+        .map(normalize_sound_volume))
+}
+
+pub fn deserialize_optional_sound_last_volume<'de, D>(
+    deserializer: D,
+) -> Result<Option<u8>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let value = Option::<serde_json::Value>::deserialize(deserializer)?;
+    Ok(value
+        .and_then(|value| value.as_i64())
+        .map(normalize_sound_last_volume))
 }
 
 fn is_shortcut_modifier_key(key: &str) -> bool {
@@ -411,6 +458,10 @@ pub struct AppData {
     pub tray_notice_shown: bool,
     #[serde(default = "default_pause_shortcut")]
     pub pause_shortcut: PauseShortcut,
+    #[serde(default = "default_sound_volume")]
+    pub sound_volume: u8,
+    #[serde(default = "default_sound_volume")]
+    pub sound_last_volume: u8,
 }
 
 /// Small index stored in `settings.json`. It deliberately does not duplicate
@@ -436,6 +487,18 @@ pub struct SettingsFile {
         skip_serializing_if = "Option::is_none"
     )]
     pub pause_shortcut: Option<PauseShortcut>,
+    #[serde(
+        default,
+        deserialize_with = "deserialize_optional_sound_volume",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub sound_volume: Option<u8>,
+    #[serde(
+        default,
+        deserialize_with = "deserialize_optional_sound_last_volume",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub sound_last_volume: Option<u8>,
 }
 
 impl Default for SettingsFile {
@@ -449,6 +512,8 @@ impl Default for SettingsFile {
             start_with_windows: false,
             tray_notice_shown: false,
             pause_shortcut: None,
+            sound_volume: None,
+            sound_last_volume: None,
         }
     }
 }
@@ -517,6 +582,8 @@ impl Default for AppData {
             start_with_windows: false,
             tray_notice_shown: false,
             pause_shortcut: default_pause_shortcut(),
+            sound_volume: DEFAULT_SOUND_VOLUME,
+            sound_last_volume: DEFAULT_SOUND_VOLUME,
         }
     }
 }
@@ -704,6 +771,8 @@ pub struct PublicState {
     pub close_to_tray: bool,
     pub start_with_windows: bool,
     pub pause_shortcut: PauseShortcut,
+    pub sound_volume: u8,
+    pub sound_last_volume: u8,
     #[serde(default)]
     pub warnings: Vec<StartupWarning>,
 }

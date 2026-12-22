@@ -1,4 +1,5 @@
 use crate::keys;
+use crate::sound::{self, Cue, SoundSink, WindowsSound};
 use crate::model::{
     validate_pause_shortcut, Action, AppData, Device, Macro, MacroType,
     PauseShortcut, PauseShortcutCaptureStatus, PauseShortcutPressed, ScrollDirection,
@@ -534,6 +535,8 @@ pub struct EngineShared {
     // Injeção de teclado/mouse. Em produção é `SendInput`; nos testes um
     // gravador de eventos.
     input: Arc<dyn InputSink>,
+    // Notificação sonora de pausa/retomada. Sempre chamada de forma assíncrona.
+    sound: Arc<dyn SoundSink>,
     // O `AppHandle` só é usado para emitir o evento de pausa ao frontend. Em
     // testes pode ser `None`; a lógica do gatilho não depende dele.
     app: Option<tauri::AppHandle>,
@@ -575,6 +578,7 @@ impl Engine {
             hook_thread_id: AtomicU32::new(0),
             injected_keys: Mutex::new(Vec::new()),
             input: Arc::new(SystemInput),
+            sound: Arc::new(WindowsSound),
             app: Some(app),
             self_shared: OnceLock::new(),
         });
@@ -596,6 +600,17 @@ impl Engine {
 
     pub fn is_paused(&self) -> bool {
         self.shared.paused.load(Ordering::Relaxed)
+    }
+
+    /// Toca a sequência de teste (Retomar e depois Pausar) no volume atual.
+    pub fn play_test_sound(&self) {
+        let volume = self.shared.data.lock().unwrap().sound_volume;
+        sound::play_test_sequence_async(volume);
+    }
+
+    /// Interrompe qualquer som de notificação em reprodução.
+    pub fn stop_sound(&self) {
+        self.shared.sound.stop();
     }
 
     pub fn start_recording(&self) {
@@ -747,10 +762,23 @@ impl EngineShared {
         }
     }
 
+    /// Ponto único de mudança do estado pausado/ativo (atalho global, botão
+    /// Pausar e menu da bandeja). Só toca a notificação quando o estado
+    /// realmente muda e o volume não é zero.
     fn set_paused(&self, paused: bool) {
-        self.paused.store(paused, Ordering::Relaxed);
+        let was_paused = self.paused.swap(paused, Ordering::SeqCst);
+        if was_paused == paused {
+            return;
+        }
         if paused {
             self.stop_all();
+        }
+        let volume = self.data.lock().unwrap().sound_volume;
+        if volume == 0 {
+            self.sound.stop();
+        } else {
+            let cue = if paused { Cue::Pause } else { Cue::Resume };
+            self.sound.play(cue, volume);
         }
         if let Some(app) = &self.app {
             let _ = app.emit("engine-paused", paused);
@@ -2984,6 +3012,36 @@ mod tests {
         }
     }
 
+    #[derive(Clone, Debug, PartialEq)]
+    enum SoundEvent {
+        Play(Cue, u8),
+        Stop,
+    }
+
+    #[derive(Default)]
+    struct RecordingSound {
+        events: Mutex<Vec<SoundEvent>>,
+    }
+
+    impl RecordingSound {
+        fn events(&self) -> Vec<SoundEvent> {
+            self.events.lock().unwrap().clone()
+        }
+    }
+
+    impl SoundSink for RecordingSound {
+        fn play(&self, cue: Cue, volume: u8) {
+            self.events
+                .lock()
+                .unwrap()
+                .push(SoundEvent::Play(cue, volume));
+        }
+
+        fn stop(&self) {
+            self.events.lock().unwrap().push(SoundEvent::Stop);
+        }
+    }
+
     /// Motor isolado para testar o gatilho sem inicializar o runtime do Tauri.
     fn test_shared() -> (Arc<EngineShared>, Arc<Mutex<AppData>>) {
         let (shared, data, _) = test_shared_with_input();
@@ -2991,8 +3049,20 @@ mod tests {
     }
 
     fn test_shared_with_input() -> (Arc<EngineShared>, Arc<Mutex<AppData>>, Arc<RecordingInput>) {
+        let (shared, data, input, _) = test_shared_with_sound();
+        (shared, data, input)
+    }
+
+    fn test_shared_with_sound(
+    ) -> (
+        Arc<EngineShared>,
+        Arc<Mutex<AppData>>,
+        Arc<RecordingInput>,
+        Arc<RecordingSound>,
+    ) {
         let data = Arc::new(Mutex::new(AppData::default()));
         let input = Arc::new(RecordingInput::default());
+        let sound = Arc::new(RecordingSound::default());
         let shared = Arc::new(EngineShared {
             data: data.clone(),
             recording: Mutex::new(RecordingState::new()),
@@ -3017,11 +3087,12 @@ mod tests {
             hook_thread_id: AtomicU32::new(0),
             injected_keys: Mutex::new(Vec::new()),
             input: input.clone(),
+            sound: sound.clone(),
             app: None,
             self_shared: OnceLock::new(),
         });
         let _ = shared.self_shared.set(shared.clone());
-        (shared, data, input)
+        (shared, data, input, sound)
     }
 
     fn bind_key(data: &Arc<Mutex<AppData>>, button_id: &str, macro_type: MacroType) -> String {
@@ -4054,5 +4125,71 @@ mod tests {
         assert!(shared.handle_mouse("M2", false, false));
         shared.handle_keyboard(VK_RCONTROL.0, 0x1D, true, false);
         wait_paused(&shared, true);
+    }
+
+    #[test]
+    fn som_toca_so_em_mudanca_real_de_estado_de_todas_as_origens() {
+        let (shared, data, _input, sound) = test_shared_with_sound();
+        // Inicialização: nenhum som.
+        assert!(sound.events().is_empty());
+        shared.set_paused(false);
+        assert!(sound.events().is_empty());
+
+        // Botão Pausar (comando explícito).
+        shared.set_paused(true);
+        assert_eq!(sound.events(), vec![SoundEvent::Play(Cue::Pause, 50)]);
+        // Repetir o mesmo estado não toca de novo.
+        shared.set_paused(true);
+        assert_eq!(sound.events().len(), 1);
+
+        // Menu da bandeja e atalho global (toggle_paused).
+        shared.toggle_paused();
+        assert_eq!(
+            sound.events(),
+            vec![
+                SoundEvent::Play(Cue::Pause, 50),
+                SoundEvent::Play(Cue::Resume, 50),
+            ]
+        );
+
+        // Alternância rápida: cada mudança real toca; a última prevalece.
+        shared.toggle_paused();
+        shared.toggle_paused();
+        assert_eq!(
+            sound.events(),
+            vec![
+                SoundEvent::Play(Cue::Pause, 50),
+                SoundEvent::Play(Cue::Resume, 50),
+                SoundEvent::Play(Cue::Pause, 50),
+                SoundEvent::Play(Cue::Resume, 50),
+            ]
+        );
+
+        // O volume atual é lido na hora do toque.
+        data.lock().unwrap().sound_volume = 80;
+        shared.set_paused(true);
+        assert_eq!(
+            sound.events().last(),
+            Some(&SoundEvent::Play(Cue::Pause, 80))
+        );
+    }
+
+    #[test]
+    fn som_silencia_com_volume_zero_sem_tocar() {
+        let (shared, data, _input, sound) = test_shared_with_sound();
+        data.lock().unwrap().sound_volume = 0;
+
+        shared.set_paused(true);
+        assert_eq!(sound.events(), vec![SoundEvent::Stop]);
+        // Mesmo estado: nada muda.
+        shared.set_paused(true);
+        assert_eq!(sound.events().len(), 1);
+
+        shared.toggle_paused();
+        assert_eq!(sound.events(), vec![SoundEvent::Stop, SoundEvent::Stop]);
+        assert!(!sound
+            .events()
+            .iter()
+            .any(|event| matches!(event, SoundEvent::Play(..))));
     }
 }

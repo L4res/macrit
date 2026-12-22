@@ -1,6 +1,7 @@
 use crate::model::{
     is_valid_profile_id, AppData, Macro, Profile, ProfileFile, SettingsFile, StartupWarning,
-    APP_DATA_VERSION, DEFAULT_PROFILE_ID, PROFILE_FILE_VERSION, SETTINGS_FILE_VERSION,
+    APP_DATA_VERSION, DEFAULT_PROFILE_ID, DEFAULT_SOUND_VOLUME, PROFILE_FILE_VERSION,
+    SETTINGS_FILE_VERSION,
 };
 use std::collections::{HashMap, HashSet};
 use std::fs;
@@ -527,6 +528,10 @@ fn load_new_format(root: &Path, warnings: &mut Vec<StartupWarning>) -> Result<Ap
         pause_shortcut: settings
             .pause_shortcut
             .unwrap_or_else(crate::model::default_pause_shortcut),
+        sound_volume: settings.sound_volume.unwrap_or(DEFAULT_SOUND_VOLUME),
+        sound_last_volume: settings
+            .sound_last_volume
+            .unwrap_or(DEFAULT_SOUND_VOLUME),
     };
     if data.normalize() > 0 {
         warnings.push(StartupWarning::new("infiniteDelayNormalized"));
@@ -877,6 +882,8 @@ fn save_to(
         start_with_windows: data.start_with_windows,
         tray_notice_shown: data.tray_notice_shown,
         pause_shortcut: Some(data.pause_shortcut.clone()),
+        sound_volume: Some(data.sound_volume),
+        sound_last_volume: Some(data.sound_last_volume),
     };
     write_json_atomic(&settings_file(root), &settings)?;
 
@@ -1016,6 +1023,8 @@ fn save_imported_profile_to(root: &Path, data: &AppData, profile: &Profile) -> R
         start_with_windows: data.start_with_windows,
         tray_notice_shown: data.tray_notice_shown,
         pause_shortcut: Some(data.pause_shortcut.clone()),
+        sound_volume: Some(data.sound_volume),
+        sound_last_volume: Some(data.sound_last_volume),
     };
     if let Err(error) = write_json_atomic(&settings_file(root), &settings) {
         let _ = remove_with_retry(&target);
@@ -1683,6 +1692,52 @@ mod tests {
         .unwrap();
         let (loaded, _) = load_from(&root);
         assert_eq!(loaded.pause_shortcut, crate::model::default_pause_shortcut());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn sound_settings_round_trip_and_invalid_falls_back() {
+        let root = temp_root();
+        let mut data = AppData::default();
+        assert_eq!(data.sound_volume, DEFAULT_SOUND_VOLUME);
+        assert_eq!(data.sound_last_volume, DEFAULT_SOUND_VOLUME);
+        data.sound_volume = 80;
+        data.sound_last_volume = 65;
+        save_to(&root, &data, true).unwrap();
+
+        // The optional fields live in settings.json, not in profiles.
+        let raw = fs::read_to_string(settings_file(&root)).unwrap();
+        assert!(raw.contains("soundVolume"));
+        assert!(raw.contains("soundLastVolume"));
+        assert!(!fs::read_to_string(profile_path(&root, DEFAULT_PROFILE_ID))
+            .unwrap()
+            .contains("soundVolume"));
+
+        let (loaded, warnings) = load_from(&root);
+        assert!(warnings.is_empty());
+        assert_eq!(loaded.sound_volume, 80);
+        assert_eq!(loaded.sound_last_volume, 65);
+
+        // Missing fields: defaults without bumping the file version.
+        fs::write(
+            settings_file(&root),
+            r#"{"version":1,"activeProfileId":"default"}"#,
+        )
+        .unwrap();
+        let (loaded, _) = load_from(&root);
+        assert_eq!(loaded.sound_volume, DEFAULT_SOUND_VOLUME);
+        assert_eq!(loaded.sound_last_volume, DEFAULT_SOUND_VOLUME);
+
+        // Invalid values: fall back to default without corrupting the index.
+        fs::write(
+            settings_file(&root),
+            r#"{"version":1,"activeProfileId":"default","soundVolume":500,"soundLastVolume":-3}"#,
+        )
+        .unwrap();
+        let (loaded, warnings) = load_from(&root);
+        assert!(!warnings.iter().any(|w| w.code == "settingsCorrupted"));
+        assert_eq!(loaded.sound_volume, DEFAULT_SOUND_VOLUME);
+        assert_eq!(loaded.sound_last_volume, DEFAULT_SOUND_VOLUME);
         fs::remove_dir_all(root).unwrap();
     }
 }
