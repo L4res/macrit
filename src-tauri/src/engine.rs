@@ -109,6 +109,22 @@ fn mouse_physical_id(button: &str) -> String {
     format!("mouse:{button}")
 }
 
+/// A single printable key while the Macrit window is focused must be handled
+/// by the webview fallback so a focused text field can still receive typing
+/// (and the same key always toggles once the webview has the event). Modifier
+/// combos, mouse buttons and non-printable keys (F1-F12 etc.) stay on the hook.
+fn pause_shortcut_defers_to_webview(
+    shortcut: &PauseShortcut,
+    id: &str,
+    app_foreground: bool,
+) -> bool {
+    app_foreground
+        && !shortcut.has_modifiers()
+        && !keys::is_mouse_button(&shortcut.key)
+        && shortcut.key == id
+        && keys::is_printable_key_id(id)
+}
+
 /// Saída de injeção de teclado/mouse. Em produção usa `SendInput`; nos testes
 /// é substituída por um gravador para verificar exatamente o que é enviado.
 trait InputSink: Send + Sync {
@@ -532,6 +548,7 @@ pub struct EngineShared {
     // Eventos injetados recentemente pelo sistema, usados para não gravar o
     // mesmo evento quando o webview também o reporta como fallback.
     injected_keys: Mutex<Vec<(u16, bool, Instant)>>,
+    injected_mouse: Mutex<Vec<(String, bool, Instant)>>,
     // Injeção de teclado/mouse. Em produção é `SendInput`; nos testes um
     // gravador de eventos.
     input: Arc<dyn InputSink>,
@@ -577,6 +594,7 @@ impl Engine {
             app_hwnd: AtomicIsize::new(app_hwnd),
             hook_thread_id: AtomicU32::new(0),
             injected_keys: Mutex::new(Vec::new()),
+            injected_mouse: Mutex::new(Vec::new()),
             input: Arc::new(SystemInput),
             sound: Arc::new(WindowsSound),
             app: Some(app),
@@ -832,15 +850,94 @@ impl EngineShared {
         self.pause_capture.lock().unwrap().active
     }
 
-    fn is_single_key_pause_shortcut(&self, id: &str) -> bool {
+    /// The foreground webview fallback is the only reliable path for a single
+    /// printable key while Macrit is focused (the WebView2 hook can consume it
+    /// before ours). In that case the hook lets the event pass and the webview
+    /// decides, using the focused text-field rule, whether to toggle or type.
+    fn handle_pause_shortcut_key(
+        &self,
+        vk: u16,
+        id: &str,
+        down: bool,
+        recording: bool,
+        from_hook: bool,
+    ) -> Option<bool> {
         let shortcut = self.pause_shortcut_value();
-        !shortcut.has_modifiers() && shortcut.key == id
+        if keys::is_mouse_button(&shortcut.key) || id != shortcut.key {
+            return None;
+        }
+        if from_hook
+            && pause_shortcut_defers_to_webview(&shortcut, id, self.app_is_foreground())
+        {
+            if !down {
+                self.pause_hotkey_down.store(false, Ordering::Relaxed);
+            }
+            return Some(false);
+        }
+        let mut hit = false;
+        if down {
+            if self.pause_shortcut_modifiers_match(&shortcut) {
+                hit = true;
+                if !self.pause_hotkey_down.swap(true, Ordering::Relaxed) {
+                    if recording {
+                        self.drop_hotkey_modifier_actions();
+                    }
+                    self.request_pause_toggle();
+                }
+            }
+        } else if self.pause_hotkey_down.swap(false, Ordering::Relaxed) {
+            hit = true;
+        }
+        if !hit {
+            return None;
+        }
+        if shortcut.has_modifiers() {
+            return Some(true);
+        }
+        if recording {
+            let _ = self.handle_recording_key(vk, down);
+        }
+        Some(false)
+    }
+
+    fn handle_pause_shortcut_mouse(
+        &self,
+        button: &str,
+        down: bool,
+        recording: bool,
+    ) -> Option<bool> {
+        let shortcut = self.pause_shortcut_value();
+        if !keys::is_mouse_button(&shortcut.key) || shortcut.key != button {
+            return None;
+        }
+        let mut hit = false;
+        if down {
+            if self.pause_shortcut_modifiers_match(&shortcut) {
+                hit = true;
+                if !self.pause_hotkey_down.swap(true, Ordering::Relaxed) {
+                    if recording {
+                        self.drop_hotkey_modifier_actions();
+                    }
+                    self.request_pause_toggle();
+                }
+            }
+        } else if self.pause_hotkey_down.swap(false, Ordering::Relaxed) {
+            hit = true;
+        }
+        if !hit {
+            return None;
+        }
+        if shortcut.has_modifiers() {
+            return Some(true);
+        }
+        Some(false)
     }
 
     fn record_ui_key(&self, id: &str, down: bool) {
         let Some(vk) = keys::vk_from_id(id) else {
             return;
         };
+        self.track_hotkey_modifier(vk, down);
         if self.capture_active() {
             // O mesmo evento pode chegar pelo hook global e pelo fallback do
             // webview; `handle_capture_keyboard` deduplica pelo id pressionado.
@@ -854,12 +951,16 @@ impl EngineShared {
         if self.handle_capture_keyboard(vk, id, down) {
             return;
         }
-        if self.is_single_key_pause_shortcut(id) {
-            return;
-        }
         // Mesmo evento que o hook acabou de ver como injetado (por exemplo, o
         // Ctrl fantasma do Windows): não é uma tecla física.
         if self.take_recent_injected_key(vk, down) {
+            return;
+        }
+        let recording = self.recording.lock().unwrap().active;
+        if self
+            .handle_pause_shortcut_key(vk, id, down, recording, false)
+            .is_some()
+        {
             return;
         }
         self.record_key(vk, down);
@@ -873,7 +974,14 @@ impl EngineShared {
             self.handle_capture_mouse(button, down, false);
             return;
         }
-        if self.is_single_key_pause_shortcut(button) {
+        if self.take_recent_injected_mouse(button, down) {
+            return;
+        }
+        let recording = self.recording.lock().unwrap().active;
+        if self
+            .handle_pause_shortcut_mouse(button, down, recording)
+            .is_some()
+        {
             return;
         }
         self.record_mouse(button, down);
@@ -1242,6 +1350,32 @@ impl EngineShared {
         }
     }
 
+    fn note_injected_mouse(&self, button: &str, down: bool) {
+        let now = Instant::now();
+        let mut events = self.injected_mouse.lock().unwrap();
+        events.retain(|(_, _, at)| {
+            now.saturating_duration_since(*at) < Duration::from_millis(INJECTED_FALLBACK_WINDOW_MS)
+        });
+        events.push((button.to_string(), down, now));
+    }
+
+    fn take_recent_injected_mouse(&self, button: &str, down: bool) -> bool {
+        let now = Instant::now();
+        let mut events = self.injected_mouse.lock().unwrap();
+        events.retain(|(_, _, at)| {
+            now.saturating_duration_since(*at) < Duration::from_millis(INJECTED_FALLBACK_WINDOW_MS)
+        });
+        if let Some(index) = events
+            .iter()
+            .rposition(|(b, is_down, _)| b == button && *is_down == down)
+        {
+            events.remove(index);
+            true
+        } else {
+            false
+        }
+    }
+
     fn handle_recording_key(&self, vk: u16, down: bool) -> bool {
         let mut rec = self.recording.lock().unwrap();
         if !rec.active {
@@ -1371,37 +1505,12 @@ impl EngineShared {
         // Read the flag before touching the recorder again: holding the mutex
         // guard across `halt_recording`/`record_key` would deadlock.
         let recording = self.recording.lock().unwrap().active;
-        let shortcut = self.pause_shortcut_value();
 
         // The configured pause/resume shortcut toggles globally, including
         // while a macro is being recorded. Modifier combos are reserved and
         // consumed; single-key shortcuts still reach the system.
-        if !keys::is_mouse_button(&shortcut.key) && id == shortcut.key {
-            let mut hit = false;
-            if down {
-                if self.pause_shortcut_modifiers_match(&shortcut) {
-                    hit = true;
-                    if !self.pause_hotkey_down.swap(true, Ordering::Relaxed) {
-                        if recording {
-                            self.drop_hotkey_modifier_actions();
-                        }
-                        self.request_pause_toggle();
-                    }
-                }
-            } else if self.pause_hotkey_down.swap(false, Ordering::Relaxed) {
-                hit = true;
-            }
-            if hit {
-                if shortcut.has_modifiers() {
-                    return true;
-                }
-                if recording {
-                    // Keep the recording policy state coherent but never
-                    // record the shortcut key; the event still reaches the app.
-                    let _ = self.handle_recording_key(vk, down);
-                }
-                return false;
-            }
+        if let Some(swallow) = self.handle_pause_shortcut_key(vk, &id, down, recording, true) {
+            return swallow;
         }
 
         // Keep the chord modifiers out of the recording while the main key is
@@ -1450,7 +1559,6 @@ impl EngineShared {
             self.record_key(vk, down);
             return false;
         }
-        let id = keyboard_button_id(vk, scan, extended);
         // A identidade física do teclado é baseada no scan code + flag
         // estendida, não no código virtual. O scan code é garantidamente o
         // mesmo no pressionar e no soltar de uma mesma tecla física, então o
@@ -1597,28 +1705,8 @@ impl EngineShared {
             return handled;
         }
         let recording = self.recording.lock().unwrap().active;
-        let shortcut = self.pause_shortcut_value();
-        if keys::is_mouse_button(&shortcut.key) && shortcut.key == button {
-            let mut hit = false;
-            if down {
-                if self.pause_shortcut_modifiers_match(&shortcut) {
-                    hit = true;
-                    if !self.pause_hotkey_down.swap(true, Ordering::Relaxed) {
-                        if recording {
-                            self.drop_hotkey_modifier_actions();
-                        }
-                        self.request_pause_toggle();
-                    }
-                }
-            } else if self.pause_hotkey_down.swap(false, Ordering::Relaxed) {
-                hit = true;
-            }
-            if hit {
-                if shortcut.has_modifiers() {
-                    return true;
-                }
-                return false;
-            }
+        if let Some(swallow) = self.handle_pause_shortcut_mouse(button, down, recording) {
+            return swallow;
         }
         if recording {
             // During recording every physical mouse button is captured,
@@ -2383,12 +2471,13 @@ unsafe extern "system" fn keyboard_proc(code: i32, wparam: WPARAM, lparam: LPARA
 unsafe extern "system" fn mouse_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     if code >= 0 {
         let info = &*(lparam.0 as *const MSLLHOOKSTRUCT);
-        if info.flags & LLMHF_INJECTED == 0 && info.dwExtraInfo != MACRIT_INPUT_TAG {
-            // For WM_XBUTTONDOWN/WM_XBUTTONUP the high word of wParam holds
-            // the X button identifier, so compare only the message id in the
-            // low word. Without this mask M4/M5 never match and are dropped.
-            let message = (wparam.0 as u32) & 0xFFFF;
-            if message == WM_MOUSEWHEEL {
+        let injected = info.flags & LLMHF_INJECTED != 0 || info.dwExtraInfo == MACRIT_INPUT_TAG;
+        // For WM_XBUTTONDOWN/WM_XBUTTONUP the high word of wParam holds
+        // the X button identifier, so compare only the message id in the
+        // low word. Without this mask M4/M5 never match and are dropped.
+        let message = (wparam.0 as u32) & 0xFFFF;
+        if message == WM_MOUSEWHEEL {
+            if !injected {
                 // The high word of mouseData is a signed wheel delta.
                 let delta = ((info.mouseData >> 16) & 0xFFFF) as u16 as i16 as i32;
                 if let Some(engine) = ENGINE.get() {
@@ -2396,37 +2485,43 @@ unsafe extern "system" fn mouse_proc(code: i32, wparam: WPARAM, lparam: LPARAM) 
                         return LRESULT(1);
                     }
                 }
-                return CallNextHookEx(None, code, wparam, lparam);
             }
-            let button = match message {
-                WM_LBUTTONDOWN | WM_LBUTTONUP => Some("M1"),
-                WM_RBUTTONDOWN | WM_RBUTTONUP => Some("M2"),
-                WM_MBUTTONDOWN | WM_MBUTTONUP => Some("M3"),
-                WM_XBUTTONDOWN | WM_XBUTTONUP => {
-                    // The X button identifier is normally in the high word;
-                    // some mice/drivers only fill the low word, so accept
-                    // both layouts instead of silently dropping the button.
-                    let high = ((info.mouseData >> 16) & 0xFFFF) as u16;
-                    let x = if high != 0 {
-                        high
-                    } else {
-                        (info.mouseData & 0xFFFF) as u16
-                    };
-                    match x {
-                        1 => Some("M4"),
-                        2 => Some("M5"),
-                        _ => None,
-                    }
+            return CallNextHookEx(None, code, wparam, lparam);
+        }
+        let button = match message {
+            WM_LBUTTONDOWN | WM_LBUTTONUP => Some("M1"),
+            WM_RBUTTONDOWN | WM_RBUTTONUP => Some("M2"),
+            WM_MBUTTONDOWN | WM_MBUTTONUP => Some("M3"),
+            WM_XBUTTONDOWN | WM_XBUTTONUP => {
+                // The X button identifier is normally in the high word;
+                // some mice/drivers only fill the low word, so accept
+                // both layouts instead of silently dropping the button.
+                let high = ((info.mouseData >> 16) & 0xFFFF) as u16;
+                let x = if high != 0 {
+                    high
+                } else {
+                    (info.mouseData & 0xFFFF) as u16
+                };
+                match x {
+                    1 => Some("M4"),
+                    2 => Some("M5"),
+                    _ => None,
                 }
-                _ => None,
-            };
-            if let Some(button) = button {
-                let down = matches!(
-                    message,
-                    WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN | WM_XBUTTONDOWN
-                );
-                let over_app = is_this_process_window(WindowFromPoint(info.pt));
-                if let Some(engine) = ENGINE.get() {
+            }
+            _ => None,
+        };
+        if let Some(button) = button {
+            let down = matches!(
+                message,
+                WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN | WM_XBUTTONDOWN
+            );
+            if let Some(engine) = ENGINE.get() {
+                if injected {
+                    // Guarda o clique injetado (por exemplo, por uma macro)
+                    // para o fallback do webview não acionar o atalho.
+                    engine.note_injected_mouse(button, down);
+                } else {
+                    let over_app = is_this_process_window(WindowFromPoint(info.pt));
                     if engine.handle_mouse(button, down, over_app) {
                         return LRESULT(1);
                     }
@@ -3114,6 +3209,7 @@ mod tests {
             app_hwnd: AtomicIsize::new(0),
             hook_thread_id: AtomicU32::new(0),
             injected_keys: Mutex::new(Vec::new()),
+            injected_mouse: Mutex::new(Vec::new()),
             input: input.clone(),
             sound: sound.clone(),
             app: None,
@@ -3867,6 +3963,146 @@ mod tests {
         shared.handle_keyboard(VK_LSHIFT.0, 0x2A, false, false);
         shared.handle_keyboard(VK_LCONTROL.0, 0x1D, false, false);
         wait_paused(&shared, true);
+    }
+
+    #[test]
+    fn atalho_tecla_unica_imprimivel_em_foco_vai_para_o_fallback_do_webview() {
+        let single = PauseShortcut {
+            ctrl: false,
+            alt: false,
+            shift: false,
+            key: "KeyJ".to_string(),
+        };
+        let function_key = PauseShortcut {
+            ctrl: false,
+            alt: false,
+            shift: false,
+            key: "F2".to_string(),
+        };
+        let combo = default_pause_shortcut();
+        let mouse = PauseShortcut {
+            ctrl: false,
+            alt: false,
+            shift: false,
+            key: "M3".to_string(),
+        };
+        let table = [
+            (&single, "KeyJ", true, true),
+            (&single, "KeyJ", false, false),
+            (&function_key, "F2", true, false),
+            (&combo, "KeyM", true, false),
+            (&combo, "KeyM", false, false),
+            (&mouse, "M3", true, false),
+            (&mouse, "M3", false, false),
+        ];
+        for (shortcut, id, foreground, expected) in table {
+            assert_eq!(
+                pause_shortcut_defers_to_webview(shortcut, id, foreground),
+                expected,
+                "{shortcut:?} {id} foreground={foreground}"
+            );
+        }
+    }
+
+    #[test]
+    fn fallback_do_webview_aciona_tecla_unica_e_deduplica_com_o_hook() {
+        let single = PauseShortcut {
+            ctrl: false,
+            alt: false,
+            shift: false,
+            key: "KeyJ".to_string(),
+        };
+        let (shared, data) = test_shared();
+        data.lock().unwrap().pause_shortcut = single.clone();
+        shared.set_pause_shortcut(single);
+        reset_hotkey_clock(&shared);
+
+        // Hook handles the key first; the webview fallback (and autorepeat)
+        // must not toggle again even if the time guard is cleared.
+        assert!(!shared.handle_keyboard(0x4A, 0x24, false, true));
+        wait_paused(&shared, true);
+        reset_hotkey_clock(&shared);
+        shared.record_ui_key("KeyJ", true);
+        shared.record_ui_key("KeyJ", true);
+        thread::sleep(Duration::from_millis(20));
+        assert!(pause(&shared), "fallback não pode alternar de novo");
+        shared.handle_keyboard(0x4A, 0x24, false, false);
+        shared.record_ui_key("KeyJ", false);
+
+        // Webview fallback handles the key first; the hook must not toggle.
+        reset_hotkey_clock(&shared);
+        shared.record_ui_key("KeyJ", true);
+        wait_paused(&shared, false);
+        reset_hotkey_clock(&shared);
+        shared.handle_keyboard(0x4A, 0x24, false, true);
+        thread::sleep(Duration::from_millis(20));
+        assert!(!pause(&shared), "hook não pode alternar de novo");
+        shared.handle_keyboard(0x4A, 0x24, false, false);
+        shared.record_ui_key("KeyJ", false);
+    }
+
+    #[test]
+    fn fallback_do_webview_aciona_combinacao_e_mouse_e_captura_suspende() {
+        let (shared, data) = test_shared();
+        data.lock().unwrap().pause_shortcut = default_pause_shortcut();
+        shared.set_pause_shortcut(default_pause_shortcut());
+        reset_hotkey_clock(&shared);
+
+        shared.record_ui_key("ControlLeft", true);
+        shared.record_ui_key("ShiftLeft", true);
+        shared.record_ui_key("KeyM", true);
+        wait_paused(&shared, true);
+        shared.record_ui_key("KeyM", false);
+        shared.record_ui_key("ShiftLeft", false);
+        shared.record_ui_key("ControlLeft", false);
+
+        let mouse = PauseShortcut {
+            ctrl: false,
+            alt: false,
+            shift: false,
+            key: "M3".to_string(),
+        };
+        data.lock().unwrap().pause_shortcut = mouse.clone();
+        shared.set_pause_shortcut(mouse);
+        reset_hotkey_clock(&shared);
+        assert!(!shared.handle_mouse("M3", true, false));
+        wait_paused(&shared, false);
+        reset_hotkey_clock(&shared);
+        shared.record_ui_mouse("M3", true);
+        thread::sleep(Duration::from_millis(20));
+        assert!(!pause(&shared), "mouse do fallback não pode alternar de novo");
+        shared.handle_mouse("M3", false, false);
+        shared.record_ui_mouse("M3", false);
+
+        // During shortcut capture the current shortcut stays suspended.
+        let single = PauseShortcut {
+            ctrl: false,
+            alt: false,
+            shift: false,
+            key: "KeyJ".to_string(),
+        };
+        data.lock().unwrap().pause_shortcut = single.clone();
+        shared.set_pause_shortcut(single);
+        reset_hotkey_clock(&shared);
+        shared.start_pause_shortcut_capture();
+        shared.record_ui_key("KeyJ", true);
+        shared.record_ui_key("KeyJ", false);
+        thread::sleep(Duration::from_millis(20));
+        assert!(!pause(&shared), "captura não pode alternar a pausa");
+        let status = shared.pause_shortcut_capture_status();
+        assert_eq!(status.ended.as_deref(), Some("captured"));
+        assert_eq!(status.candidate.as_ref().map(|s| s.key.as_str()), Some("KeyJ"));
+        shared.clear_pause_shortcut_capture();
+
+        // Injected keys/clicks reported by the webview are ignored too.
+        shared.record_ui_key("KeyJ", true);
+        wait_paused(&shared, true);
+        shared.record_ui_key("KeyJ", false);
+        shared.note_injected_key(0x4A, true);
+        reset_hotkey_clock(&shared);
+        shared.record_ui_key("KeyJ", true);
+        thread::sleep(Duration::from_millis(20));
+        assert!(pause(&shared), "tecla injetada não pode acionar o atalho");
     }
 
     #[test]

@@ -82,7 +82,7 @@ window.MacritI18n["pt-BR"] = {
   "settings.sound.test": "Testar",
   "settings.sound.testDisabledZero": "Aumente o volume para testar o som.",
   "settings.sound.testPlaying": "Tocando...",
-  "settings.pauseShortcut.title": "Pausar / Retomar macros",
+  "settings.pauseShortcut.title": "Pausar/Retomar",
   "settings.pauseShortcut.desc": "Atalho global que pausa ou retoma todas as macros e interrompe as que estiverem em execução.",
   "settings.pauseShortcut.change": "Alterar",
   "settings.pauseShortcut.reset": "Restaurar padrão",

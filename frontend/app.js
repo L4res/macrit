@@ -5552,6 +5552,125 @@
     );
   });
 
+  function isTextInputElement(target) {
+    if (!(target instanceof Element)) return false;
+    if (target.isContentEditable) return true;
+    const tag = target.tagName;
+    if (tag === "TEXTAREA") return !target.disabled && !target.readOnly;
+    if (tag === "INPUT") {
+      const type = String(target.getAttribute("type") || "text").toLowerCase();
+      if (["text", "search", "number", "email", "url", "tel", "password"].indexOf(type) === -1) {
+        return false;
+      }
+      return !target.disabled && !target.readOnly;
+    }
+    return false;
+  }
+
+  // Foreground fallback for the normal Pause/Resume shortcut. The WebView2
+  // hook can consume a single key before the global hook sees it, so the page
+  // reports only the configured shortcut key/button; the backend deduplicates
+  // it with the hook via `pause_hotkey_down`. Capture and macro recording have
+  // their own listeners and keep the current shortcut suspended as before.
+  const SHORTCUT_MODIFIER_CODES = new Set([
+    "ControlLeft",
+    "ControlRight",
+    "ShiftLeft",
+    "ShiftRight",
+    "AltLeft",
+    "AltRight",
+    "MetaLeft",
+    "MetaRight",
+  ]);
+
+  window.addEventListener(
+    "keydown",
+    (event) => {
+      if (!PauseShortcut) return;
+      if (pauseShortcutUi.mode === "capturing" || S.editor?.recording) return;
+      const shortcut = normalizePauseShortcut(S.pauseShortcut);
+      if (PauseShortcut.isMouseButton(shortcut.key)) return;
+      if (shortcut.hasModifiers() && SHORTCUT_MODIFIER_CODES.has(event.code)) {
+        // Keeps the backend modifier state in sync even if the WebView2 hook
+        // preempts the global hook for these keys.
+        invoke("record_ui_key", { id: event.code, down: true }).catch(() => {});
+        return;
+      }
+      if (!PauseShortcut.eventModifiersMatch(shortcut, event)) return;
+      const action = PauseShortcut.classifyEvent(shortcut, {
+        id: event.code,
+        device: "keyboard",
+        repeat: event.repeat,
+        appFocused: true,
+        textFieldFocused:
+          isTextInputElement(event.target) || isTextInputElement(document.activeElement),
+      });
+      if (action !== "toggle") return;
+      if (shortcut.hasModifiers()) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+      }
+      invoke("record_ui_key", { id: event.code, down: true }).catch(() => {});
+    },
+    true,
+  );
+
+  window.addEventListener(
+    "keyup",
+    (event) => {
+      if (!PauseShortcut) return;
+      if (pauseShortcutUi.mode === "capturing" || S.editor?.recording) return;
+      const shortcut = normalizePauseShortcut(S.pauseShortcut);
+      if (PauseShortcut.isMouseButton(shortcut.key)) return;
+      if (shortcut.hasModifiers() && SHORTCUT_MODIFIER_CODES.has(event.code)) {
+        invoke("record_ui_key", { id: event.code, down: false }).catch(() => {});
+        return;
+      }
+      const action = PauseShortcut.classifyEvent(shortcut, {
+        id: event.code,
+        device: "keyboard",
+        appFocused: true,
+        textFieldFocused: false,
+      });
+      if (action !== "toggle") return;
+      if (shortcut.hasModifiers() && PauseShortcut.eventModifiersMatch(shortcut, event)) {
+        event.preventDefault();
+      }
+      invoke("record_ui_key", { id: event.code, down: false }).catch(() => {});
+    },
+    true,
+  );
+
+  function onPauseShortcutMouseFallback(event) {
+    if (!PauseShortcut) return;
+    if (pauseShortcutUi.mode === "capturing" || S.editor?.recording) return;
+    const shortcut = normalizePauseShortcut(S.pauseShortcut);
+    if (!PauseShortcut.isMouseButton(shortcut.key)) return;
+    const id = MOUSE_EVENT_BUTTONS[event.button];
+    if (!id) return;
+    const down = event.type === "mousedown";
+    if (down && !PauseShortcut.eventModifiersMatch(shortcut, event)) return;
+    const action = PauseShortcut.classifyEvent(shortcut, {
+      id,
+      device: "mouse",
+      appFocused: true,
+      textFieldFocused: false,
+    });
+    if (action !== "toggle") return;
+    if (shortcut.hasModifiers() && PauseShortcut.eventModifiersMatch(shortcut, event)) {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+    }
+    invoke("record_ui_mouse", {
+      button: id,
+      down,
+    }).catch(() => {});
+  }
+
+  ["mousedown", "mouseup"].forEach((type) => {
+    window.addEventListener(type, onPauseShortcutMouseFallback, true);
+  });
+
   window.addEventListener("blur", () => {
     if (pauseShortcutUi.mode === "capturing") cancelActivePauseShortcutCaptureFromUi();
   });

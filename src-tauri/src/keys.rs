@@ -275,6 +275,44 @@ pub fn is_known_keyboard_id(id: &str) -> bool {
     vk_from_id(id).is_some()
 }
 
+/// Keys that type a character/text while a text field has focus. Used by the
+/// pause shortcut exception: a single printable key in a text field of the
+/// focused Macrit window must type instead of toggling pause/resume.
+pub fn is_printable_key_id(id: &str) -> bool {
+    if let Some(rest) = id.strip_prefix("Key") {
+        let mut chars = rest.chars();
+        return matches!((chars.next(), chars.next()), (Some(c), None) if c.is_ascii_uppercase());
+    }
+    if let Some(rest) = id.strip_prefix("Digit") {
+        let mut chars = rest.chars();
+        return matches!((chars.next(), chars.next()), (Some(c), None) if c.is_ascii_digit());
+    }
+    if let Some(rest) = id.strip_prefix("Numpad") {
+        return matches!(
+            rest,
+            "0" | "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9"
+                | "Add" | "Subtract" | "Multiply" | "Divide" | "Decimal"
+        );
+    }
+    matches!(
+        id,
+        "Space"
+            | "Backquote"
+            | "Minus"
+            | "Equal"
+            | "BracketLeft"
+            | "BracketRight"
+            | "Backslash"
+            | "Semicolon"
+            | "Quote"
+            | "Comma"
+            | "Period"
+            | "Slash"
+            | "IntlBackslash"
+            | "IntlRo"
+    )
+}
+
 pub fn is_mouse_button(id: &str) -> bool {
     matches!(id, "M1" | "M2" | "M3" | "M4" | "M5")
 }
@@ -311,6 +349,39 @@ mod tests {
         assert_eq!(id_from_numpad_scan(0x35, true), Some("NumpadDivide"));
         assert_eq!(id_from_numpad_scan(0x35, false), None);
         assert_eq!(id_from_numpad_scan(0x1E, false), None);
+    }
+
+    #[test]
+    fn printable_keys_table() {
+        for id in [
+            "KeyA",
+            "KeyZ",
+            "Digit0",
+            "Digit9",
+            "Space",
+            "Minus",
+            "Comma",
+            "Period",
+            "Slash",
+            "Numpad5",
+            "NumpadDecimal",
+        ] {
+            assert!(is_printable_key_id(id), "{id} should be printable");
+        }
+        for id in [
+            "F1",
+            "F12",
+            "ArrowUp",
+            "Tab",
+            "Enter",
+            "Escape",
+            "Delete",
+            "Home",
+            "ControlLeft",
+            "M2",
+        ] {
+            assert!(!is_printable_key_id(id), "{id} should not be printable");
+        }
     }
 
     #[test]
