@@ -281,51 +281,6 @@ pub fn stop_macro_async() {
     thread::spawn(stop_now);
 }
 
-fn play_sequence_async(cues: &'static [Cue], volume: u8) {
-    if volume == 0 {
-        return;
-    }
-    let Some(first) = cues.first().copied() else {
-        return;
-    };
-    let extra_ms: u64 = cues
-        .iter()
-        .take(cues.len().saturating_sub(1))
-        .map(|cue| u64::from(cue.duration_ms()) + 80)
-        .sum();
-    let Some(generation) = reserve_playback(first, volume, extra_ms) else {
-        return;
-    };
-    thread::spawn(move || {
-        for (index, cue) in cues.iter().enumerate() {
-            if GENERATION.load(Ordering::SeqCst) != generation {
-                return;
-            }
-            if index > 0 {
-                let previous = cues[index - 1].duration_ms() as u64 + 80;
-                thread::sleep(Duration::from_millis(previous));
-                if GENERATION.load(Ordering::SeqCst) != generation {
-                    return;
-                }
-            }
-            play_wav(wav_bytes(*cue, volume));
-        }
-    });
-}
-
-const PAUSE_TEST_SEQUENCE: [Cue; 2] = [Cue::Resume, Cue::Pause];
-const MACRO_TEST_SEQUENCE: [Cue; 2] = [Cue::MacroActivate, Cue::MacroDeactivate];
-
-/// Toca Retomar e, logo depois, Pausar no volume pedido (botão "Testar").
-pub fn play_test_sequence_async(volume: u8) {
-    play_sequence_async(&PAUSE_TEST_SEQUENCE, volume);
-}
-
-/// Toca Ativar macro e, logo depois, Desligar macro no volume pedido.
-pub fn play_macro_test_sequence_async(volume: u8) {
-    play_sequence_async(&MACRO_TEST_SEQUENCE, volume);
-}
-
 /// Implementação real usada pelo motor.
 pub struct WindowsSound;
 

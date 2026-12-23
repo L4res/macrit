@@ -92,7 +92,7 @@ Comandos invocados no frontend:
 - `apply_pause_shortcut`
 - `reset_pause_shortcut`
 - `set_sound_settings`
-- `test_sound` (`kind`: `"pause"` ou `"macro"`)
+- `test_sound` (`kind`: `"resume"`, `"pause"`, `"macro_activate"` ou `"macro_deactivate"`)
 
 Ao modificar qualquer comando, conferir o uso em `frontend/app.js`, assinatura e registro em `src/lib.rs`, tipos em `src/model.rs` e serialização Serde. O frontend espera nomes camelCase nos campos serializados.
 

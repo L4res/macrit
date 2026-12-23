@@ -620,17 +620,16 @@ impl Engine {
         self.shared.paused.load(Ordering::Relaxed)
     }
 
-    /// Toca a sequência de teste (Retomar e depois Pausar) no volume atual.
-    pub fn play_test_sound(&self) {
-        let volume = self.shared.data.lock().unwrap().sound_volume;
-        sound::play_test_sequence_async(volume);
-    }
-
-    /// Toca a sequência de teste (Ativar e depois Desligar macro) no volume da
-    /// linha "Ativar macro".
-    pub fn play_test_macro_sound(&self) {
-        let volume = self.shared.data.lock().unwrap().macro_sound_volume;
-        sound::play_macro_test_sequence_async(volume);
+    /// Toca um som de teste (botão "Testar") no volume da linha correspondente.
+    pub fn play_test_sound(&self, cue: Cue) {
+        let volume = {
+            let data = self.shared.data.lock().unwrap();
+            match cue {
+                Cue::Resume | Cue::Pause => data.sound_volume,
+                Cue::MacroActivate | Cue::MacroDeactivate => data.macro_sound_volume,
+            }
+        };
+        sound::play_async(cue, volume);
     }
 
     /// Interrompe qualquer som de notificação em reprodução.

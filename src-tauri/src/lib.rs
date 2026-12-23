@@ -713,11 +713,14 @@ fn set_sound_settings(
 
 #[tauri::command]
 fn test_sound(state: tauri::State<'_, AppState>, kind: String) {
-    if kind == "macro" {
-        state.engine.play_test_macro_sound();
-    } else {
-        state.engine.play_test_sound();
-    }
+    let cue = match kind.as_str() {
+        "resume" => sound::Cue::Resume,
+        "pause" => sound::Cue::Pause,
+        "macro_activate" => sound::Cue::MacroActivate,
+        "macro_deactivate" => sound::Cue::MacroDeactivate,
+        _ => return,
+    };
+    state.engine.play_test_sound(cue);
 }
 
 #[tauri::command]

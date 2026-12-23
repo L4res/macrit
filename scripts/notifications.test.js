@@ -48,12 +48,54 @@ test("Notifications section and both independent lines exist in all languages", 
   }
 });
 
-test("both sound lines reuse the same component and test command kinds", () => {
+test("both sound lines reuse the same component and alternate between their two cues", () => {
   assert.match(appJs, /const SOUND_LINES = \[/);
   assert.match(appJs, /SOUND_LINES\.map\(soundLineMarkup\)/);
-  assert.match(appJs, /testKind: "pause"/);
-  assert.match(appJs, /testKind: "macro"/);
+  assert.match(appJs, /testKinds: \["resume", "pause"\]/);
+  assert.match(appJs, /testKinds: \["macro_activate", "macro_deactivate"\]/);
   assert.match(appJs, /macroSoundVolume: S\.macroSoundVolume/);
   assert.match(appJs, /macroSoundLastVolume: S\.macroSoundLastVolume/);
-  assert.match(appJs, /invoke\("test_sound", \{ kind: line\.testKind \}\)/);
+  assert.match(appJs, /const soundTestIndices = \{ pause: 0, macro: 0 \};/);
+  assert.match(appJs, /const index = soundTestIndices\[line\.id\];/);
+  assert.match(appJs, /const kind = line\.testKinds\[index\];/);
+  assert.match(
+    appJs,
+    /soundTestIndices\[line\.id\] = \(index \+ 1\) % line\.testKinds\.length;/,
+  );
+  assert.match(appJs, /invoke\("test_sound", \{ kind \}\)/);
+  // O clique bloqueado (volume 0 ou som em andamento) sai antes de avançar o índice.
+  const clickStart = appJs.indexOf('test.addEventListener("click"');
+  const guard = appJs.indexOf(
+    "if (S[line.volumeField] === 0 || soundTestTimers[line.id] !== null) return;",
+    clickStart,
+  );
+  const advance = appJs.indexOf("soundTestIndices[line.id] =", clickStart);
+  assert.ok(clickStart >= 0 && guard > clickStart && advance > guard);
+  // Fechar as Configurações volta cada linha ao primeiro som.
+  const cleanup = appJs.slice(
+    appJs.indexOf("function cleanupSoundUiOnClose()"),
+    appJs.indexOf("function settingsBodyMarkup()"),
+  );
+  assert.match(cleanup, /soundTestIndices\[line\.id\] = 0;/);
+});
+
+test("test_sound plays one cue at a time using the line volume", () => {
+  const libRs = fs.readFileSync(path.join(rootDir, "src-tauri/src/lib.rs"), "utf8");
+  const engineRs = fs.readFileSync(path.join(rootDir, "src-tauri/src/engine.rs"), "utf8");
+  const soundRs = fs.readFileSync(path.join(rootDir, "src-tauri/src/sound.rs"), "utf8");
+  for (const [kind, cue] of [
+    ["resume", "Cue::Resume"],
+    ["pause", "Cue::Pause"],
+    ["macro_activate", "Cue::MacroActivate"],
+    ["macro_deactivate", "Cue::MacroDeactivate"],
+  ]) {
+    assert.match(libRs, new RegExp(`"${kind}" => sound::${cue}`));
+  }
+  assert.match(engineRs, /Cue::Resume \| Cue::Pause => data\.sound_volume/);
+  assert.match(
+    engineRs,
+    /Cue::MacroActivate \| Cue::MacroDeactivate => data\.macro_sound_volume/,
+  );
+  assert.match(engineRs, /sound::play_async\(cue, volume\);/);
+  assert.doesNotMatch(soundRs, /play_test_sequence_async|play_macro_test_sequence_async/);
 });

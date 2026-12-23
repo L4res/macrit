@@ -768,6 +768,7 @@
   const SOUND_DEFAULT_VOLUME = 50;
   let soundSaveTimer = null;
   const soundTestTimers = { pause: null, macro: null };
+  const soundTestIndices = { pause: 0, macro: 0 };
 
   // As duas linhas independentes de Notificações usam o mesmo componente.
   const SOUND_LINES = [
@@ -777,7 +778,7 @@
       descKey: "settings.sound.pause.desc",
       volumeField: "soundVolume",
       lastField: "soundLastVolume",
-      testKind: "pause",
+      testKinds: ["resume", "pause"],
       testMs: 600,
     },
     {
@@ -786,7 +787,7 @@
       descKey: "settings.sound.macro.desc",
       volumeField: "macroSoundVolume",
       lastField: "macroSoundLastVolume",
-      testKind: "macro",
+      testKinds: ["macro_activate", "macro_deactivate"],
       testMs: 450,
     },
   ];
@@ -921,12 +922,15 @@
       if (test) {
         test.addEventListener("click", () => {
           if (S[line.volumeField] === 0 || soundTestTimers[line.id] !== null) return;
+          const index = soundTestIndices[line.id];
+          const kind = line.testKinds[index];
+          soundTestIndices[line.id] = (index + 1) % line.testKinds.length;
           syncSoundControls(modal);
           soundTestTimers[line.id] = setTimeout(() => {
             soundTestTimers[line.id] = null;
             if (modal.isConnected) syncSoundControls(modal);
           }, line.testMs);
-          invoke("test_sound", { kind: line.testKind }).catch(() => {});
+          invoke("test_sound", { kind }).catch(() => {});
           syncSoundControls(modal);
         });
       }
@@ -939,6 +943,7 @@
         clearTimeout(soundTestTimers[line.id]);
         soundTestTimers[line.id] = null;
       }
+      soundTestIndices[line.id] = 0;
     });
     if (soundSaveTimer !== null) saveSoundSettings();
   }
