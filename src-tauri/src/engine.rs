@@ -608,9 +608,21 @@ impl Engine {
         sound::play_test_sequence_async(volume);
     }
 
+    /// Toca a sequência de teste (Ativar e depois Desligar macro) no volume da
+    /// linha "Ativar macro".
+    pub fn play_test_macro_sound(&self) {
+        let volume = self.shared.data.lock().unwrap().macro_sound_volume;
+        sound::play_macro_test_sequence_async(volume);
+    }
+
     /// Interrompe qualquer som de notificação em reprodução.
     pub fn stop_sound(&self) {
         self.shared.sound.stop();
+    }
+
+    /// Interrompe apenas sons de macro; Pausar/Retomar tem prioridade.
+    pub fn stop_macro_sound(&self) {
+        sound::stop_macro_async();
     }
 
     pub fn start_recording(&self) {
@@ -1731,6 +1743,12 @@ impl EngineShared {
                     // toque; o autorrepeat já foi filtrado acima.
                     execution.cancel.cancel();
                     self.remove_execution(&execution);
+                    // Desligamento só existe no segundo aperto do Alternar;
+                    // pausar, trocar de perfil ou fechar não passa por aqui.
+                    let volume = self.data.lock().unwrap().macro_sound_volume;
+                    if volume > 0 {
+                        self.sound.play(Cue::MacroDeactivate, volume);
+                    }
                 }
             }
             return true;
@@ -1765,6 +1783,16 @@ impl EngineShared {
                 return true;
             }
             running.insert(macro_id.clone(), execution.clone());
+        }
+
+        // Ativação real: só depois de resolver a macro e registrar a execução,
+        // uma vez por disparo (nunca por volta do Repetir/Alternar nem no
+        // autorrepeat, que é filtrado antes de chegar aqui). Volume 0 não toca.
+        if !self.paused.load(Ordering::Relaxed) {
+            let volume = self.data.lock().unwrap().macro_sound_volume;
+            if volume > 0 {
+                self.sound.play(Cue::MacroActivate, volume);
+            }
         }
 
         let looping = matches!(macro_type, MacroType::WhilePressed | MacroType::Toggle);
@@ -4191,5 +4219,171 @@ mod tests {
             .events()
             .iter()
             .any(|event| matches!(event, SoundEvent::Play(..))));
+    }
+
+    fn macro_sound_plays(sound: &RecordingSound) -> Vec<SoundEvent> {
+        sound
+            .events()
+            .into_iter()
+            .filter(|event| {
+                matches!(
+                    event,
+                    SoundEvent::Play(Cue::MacroActivate, _)
+                        | SoundEvent::Play(Cue::MacroDeactivate, _)
+                )
+            })
+            .collect()
+    }
+
+    #[test]
+    fn som_de_ativacao_toca_uma_vez_por_disparo_em_cada_tipo() {
+        let (shared, data, _input, sound) = test_shared_with_sound();
+
+        // Uma única vez: cada aperto físico novo toca uma vez.
+        bind_key(&data, "KeyA", MacroType::Once);
+        press(&shared, 0x41, 0x1E, false);
+        assert_eq!(
+            macro_sound_plays(&sound),
+            vec![SoundEvent::Play(Cue::MacroActivate, 50)]
+        );
+        // Autorrepeat (pressionar de novo sem soltar) não toca de novo.
+        press(&shared, 0x41, 0x1E, false);
+        assert_eq!(macro_sound_plays(&sound).len(), 1);
+        release(&shared, 0x41, 0x1E, false);
+        shared.wait_until_idle(Duration::from_millis(500));
+        assert!(shared.running.lock().unwrap().is_empty());
+        press(&shared, 0x41, 0x1E, false);
+        assert_eq!(macro_sound_plays(&sound).len(), 2);
+        release(&shared, 0x41, 0x1E, false);
+        shared.wait_until_idle(Duration::from_millis(500));
+
+        // Repetir: só ao começar; as voltas e o autorrepeat não tocam.
+        bind_key(&data, "KeyB", MacroType::WhilePressed);
+        let before = macro_sound_plays(&sound).len();
+        press(&shared, 0x42, 0x30, false);
+        press(&shared, 0x42, 0x30, false);
+        thread::sleep(Duration::from_millis(30));
+        assert_eq!(
+            macro_sound_plays(&sound)[before..],
+            [SoundEvent::Play(Cue::MacroActivate, 50)]
+        );
+        release(&shared, 0x42, 0x30, false);
+        assert_eq!(macro_sound_plays(&sound).len(), before + 1);
+
+        // Alternar: ligar toca Ativar; soltar não toca; apertar de novo toca
+        // Desligar; o autorrepeat não desliga nem toca.
+        bind_key(&data, "KeyC", MacroType::Toggle);
+        let before = macro_sound_plays(&sound).len();
+        press(&shared, 0x43, 0x2E, false);
+        press(&shared, 0x43, 0x2E, false);
+        assert_eq!(
+            macro_sound_plays(&sound)[before..],
+            [SoundEvent::Play(Cue::MacroActivate, 50)]
+        );
+        release(&shared, 0x43, 0x2E, false);
+        assert_eq!(macro_sound_plays(&sound).len(), before + 1);
+        press(&shared, 0x43, 0x2E, false);
+        assert_eq!(
+            macro_sound_plays(&sound)[before..],
+            [
+                SoundEvent::Play(Cue::MacroActivate, 50),
+                SoundEvent::Play(Cue::MacroDeactivate, 50),
+            ]
+        );
+        release(&shared, 0x43, 0x2E, false);
+
+        // Mouse também toca Ativar ao acionar uma macro.
+        bind_mouse_actions(&data, "M2", MacroType::Once, vec![]);
+        let before = macro_sound_plays(&sound).len();
+        assert!(shared.handle_mouse("M2", true, false));
+        assert!(shared.handle_mouse("M2", false, false));
+        assert_eq!(
+            macro_sound_plays(&sound)[before..],
+            [SoundEvent::Play(Cue::MacroActivate, 50)]
+        );
+    }
+
+    #[test]
+    fn som_de_macro_nao_toca_quando_pausado_desativado_ou_sem_execucao() {
+        let (shared, data, _input, sound) = test_shared_with_sound();
+        bind_key(&data, "KeyA", MacroType::Toggle);
+        data.lock().unwrap().bindings[0].disabled = true;
+        press(&shared, 0x41, 0x1E, false);
+        release(&shared, 0x41, 0x1E, false);
+        assert!(macro_sound_plays(&sound).is_empty());
+
+        data.lock().unwrap().bindings[0].disabled = false;
+        shared.set_paused(true);
+        // O som de Pausar toca; o de ativar não.
+        press(&shared, 0x41, 0x1E, false);
+        release(&shared, 0x41, 0x1E, false);
+        assert_eq!(
+            sound.events(),
+            vec![SoundEvent::Play(Cue::Pause, 50)]
+        );
+
+        // Retomar e pausar uma macro Alternar em execução: só Pausar/Retomar.
+        shared.set_paused(false);
+        press(&shared, 0x41, 0x1E, false);
+        release(&shared, 0x41, 0x1E, false);
+        let before = sound.events().len();
+        shared.set_paused(true);
+        assert_eq!(
+            sound.events()[before..],
+            [SoundEvent::Play(Cue::Pause, 50)]
+        );
+        assert!(!sound.events()[before..]
+            .iter()
+            .any(|event| matches!(event, SoundEvent::Play(Cue::MacroDeactivate, _))));
+
+        // Vínculo apontando para macro inexistente não toca nada.
+        let (shared, data, _input, sound) = test_shared_with_sound();
+        bind_key(&data, "KeyA", MacroType::Once);
+        data.lock().unwrap().macros.clear();
+        press(&shared, 0x41, 0x1E, false);
+        release(&shared, 0x41, 0x1E, false);
+        assert!(sound.events().is_empty());
+    }
+
+    #[test]
+    fn volumes_das_duas_linhas_sao_independentes_e_zero_nao_toca() {
+        let (shared, data, _input, sound) = test_shared_with_sound();
+        data.lock().unwrap().sound_volume = 20;
+        data.lock().unwrap().macro_sound_volume = 80;
+        bind_key(&data, "KeyC", MacroType::Toggle);
+        press(&shared, 0x43, 0x2E, false);
+        release(&shared, 0x43, 0x2E, false);
+        press(&shared, 0x43, 0x2E, false);
+        release(&shared, 0x43, 0x2E, false);
+        assert_eq!(
+            sound.events(),
+            vec![
+                SoundEvent::Play(Cue::MacroActivate, 80),
+                SoundEvent::Play(Cue::MacroDeactivate, 80),
+            ]
+        );
+
+        shared.set_paused(true);
+        shared.set_paused(false);
+        assert_eq!(
+            sound.events()[2..],
+            vec![
+                SoundEvent::Play(Cue::Pause, 20),
+                SoundEvent::Play(Cue::Resume, 20),
+            ]
+        );
+
+        // Volume 0 da linha de macros: nenhum som de macro.
+        data.lock().unwrap().macro_sound_volume = 0;
+        let before = sound.events().len();
+        press(&shared, 0x43, 0x2E, false);
+        release(&shared, 0x43, 0x2E, false);
+        assert_eq!(sound.events().len(), before);
+
+        // Volume 0 de Pausar/Retomar continua interrompendo (Stop), sem tocar
+        // sons de macro.
+        data.lock().unwrap().sound_volume = 0;
+        shared.set_paused(true);
+        assert_eq!(sound.events().last(), Some(&SoundEvent::Stop));
     }
 }

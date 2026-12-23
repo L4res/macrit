@@ -183,6 +183,8 @@
     pauseShortcut: { ctrl: true, alt: false, shift: true, key: "KeyM" },
     soundVolume: 50,
     soundLastVolume: 50,
+    macroSoundVolume: 50,
+    macroSoundLastVolume: 50,
     shownWarnings: new Set(),
     appVersion: "",
     updateDialogOpen: false,
@@ -765,7 +767,29 @@
 
   const SOUND_DEFAULT_VOLUME = 50;
   let soundSaveTimer = null;
-  let soundTestTimer = null;
+  const soundTestTimers = { pause: null, macro: null };
+
+  // As duas linhas independentes de Notificações usam o mesmo componente.
+  const SOUND_LINES = [
+    {
+      id: "pause",
+      titleKey: "settings.sound.pause.title",
+      descKey: "settings.sound.pause.desc",
+      volumeField: "soundVolume",
+      lastField: "soundLastVolume",
+      testKind: "pause",
+      testMs: 600,
+    },
+    {
+      id: "macro",
+      titleKey: "settings.sound.macro.title",
+      descKey: "settings.sound.macro.desc",
+      volumeField: "macroSoundVolume",
+      lastField: "macroSoundLastVolume",
+      testKind: "macro",
+      testMs: 450,
+    },
+  ];
 
   function normalizeSoundVolume(value) {
     const n = Number(value);
@@ -777,24 +801,29 @@
     return Number.isInteger(n) && n >= 1 && n <= 100 ? n : SOUND_DEFAULT_VOLUME;
   }
 
-  function soundSettingMarkup() {
-    const volume = normalizeSoundVolume(S.soundVolume);
+  function soundLineMarkup(line) {
+    const volume = normalizeSoundVolume(S[line.volumeField]);
     const muted = volume === 0;
     const muteLabel = t(muted ? "settings.sound.unmute" : "settings.sound.mute");
+    const id = (suffix) => `sound-${line.id}-${suffix}`;
+    return `<div class="settings-shortcut-card" data-sound-line="${line.id}">
+      <div class="settings-shortcut-copy">
+        <span class="settings-toggle-title">${esc(t(line.titleKey))}</span>
+        <span class="settings-toggle-desc">${esc(t(line.descKey))}</span>
+      </div>
+      <div class="settings-sound-row">
+        <button type="button" class="btn btn-icon settings-sound-mute${muted ? " is-muted" : ""}" id="${id("mute")}" aria-label="${esc(muteLabel)}" aria-pressed="${muted ? "true" : "false"}" title="${esc(muteLabel)}">${icon(muted ? "volume_off" : "volume_up")}</button>
+        <input type="range" class="settings-sound-range" id="${id("volume")}" min="0" max="100" step="1" value="${volume}" aria-label="${esc(t("settings.sound.volume"))}" aria-valuetext="${volume}%">
+        <span class="settings-sound-value" id="${id("volume-value")}" aria-hidden="true">${volume}%</span>
+        <button type="button" class="btn btn-sm" id="${id("test")}" ${muted ? "disabled" : ""} title="${esc(muted ? t("settings.sound.testDisabledZero") : t("settings.sound.test"))}" aria-label="${esc(t("settings.sound.test"))}">${esc(t("settings.sound.test"))}</button>
+      </div>
+    </div>`;
+  }
+
+  function soundSettingMarkup() {
     return `<section class="settings-section" id="settings-sound-section">
       <h3 class="settings-section-title">${esc(t("settings.notification"))}</h3>
-      <div class="settings-shortcut-card">
-        <div class="settings-shortcut-copy">
-          <span class="settings-toggle-title">${esc(t("settings.sound.title"))}</span>
-          <span class="settings-toggle-desc">${esc(t("settings.sound.desc"))}</span>
-        </div>
-        <div class="settings-sound-row">
-          <button type="button" class="btn btn-icon settings-sound-mute${muted ? " is-muted" : ""}" id="sound-mute" aria-label="${esc(muteLabel)}" aria-pressed="${muted ? "true" : "false"}" title="${esc(muteLabel)}">${icon(muted ? "volume_off" : "volume_up")}</button>
-          <input type="range" class="settings-sound-range" id="sound-volume" min="0" max="100" step="1" value="${volume}" aria-label="${esc(t("settings.sound.volume"))}" aria-valuetext="${volume}%">
-          <span class="settings-sound-value" id="sound-volume-value" aria-hidden="true">${volume}%</span>
-          <button type="button" class="btn btn-sm" id="sound-test" ${muted ? "disabled" : ""} title="${esc(muted ? t("settings.sound.testDisabledZero") : t("settings.sound.test"))}" aria-label="${esc(t("settings.sound.test"))}">${esc(t("settings.sound.test"))}</button>
-        </div>
-      </div>
+      ${SOUND_LINES.map(soundLineMarkup).join("")}
     </section>`;
   }
 
@@ -806,6 +835,8 @@
     return invoke("set_sound_settings", {
       soundVolume: S.soundVolume,
       soundLastVolume: S.soundLastVolume,
+      macroSoundVolume: S.macroSoundVolume,
+      macroSoundLastVolume: S.macroSoundLastVolume,
     }).catch(() => {});
   }
 
@@ -818,89 +849,97 @@
   }
 
   function syncSoundControls(modal) {
-    const volume = normalizeSoundVolume(S.soundVolume);
-    const muted = volume === 0;
-    const range = modal.querySelector("#sound-volume");
-    if (range) {
-      if (Number(range.value) !== volume) range.value = String(volume);
-      range.setAttribute("aria-valuetext", `${volume}%`);
-    }
-    const value = modal.querySelector("#sound-volume-value");
-    if (value) value.textContent = `${volume}%`;
-    const mute = modal.querySelector("#sound-mute");
-    if (mute) {
-      const label = t(muted ? "settings.sound.unmute" : "settings.sound.mute");
-      mute.setAttribute("aria-label", label);
-      mute.setAttribute("title", label);
-      mute.setAttribute("aria-pressed", muted ? "true" : "false");
-      mute.classList.toggle("is-muted", muted);
-      mute.innerHTML = icon(muted ? "volume_off" : "volume_up");
-    }
-    const test = modal.querySelector("#sound-test");
-    if (test) {
-      const playing = soundTestTimer !== null;
-      test.disabled = muted || playing;
-      test.setAttribute(
-        "title",
-        muted
-          ? t("settings.sound.testDisabledZero")
-          : playing
-            ? t("settings.sound.testPlaying")
-            : t("settings.sound.test"),
-      );
-    }
+    SOUND_LINES.forEach((line) => {
+      const volume = normalizeSoundVolume(S[line.volumeField]);
+      const muted = volume === 0;
+      const id = (suffix) => `#sound-${line.id}-${suffix}`;
+      const range = modal.querySelector(id("volume"));
+      if (range) {
+        if (Number(range.value) !== volume) range.value = String(volume);
+        range.setAttribute("aria-valuetext", `${volume}%`);
+      }
+      const value = modal.querySelector(id("volume-value"));
+      if (value) value.textContent = `${volume}%`;
+      const mute = modal.querySelector(id("mute"));
+      if (mute) {
+        const label = t(muted ? "settings.sound.unmute" : "settings.sound.mute");
+        mute.setAttribute("aria-label", label);
+        mute.setAttribute("title", label);
+        mute.setAttribute("aria-pressed", muted ? "true" : "false");
+        mute.classList.toggle("is-muted", muted);
+        mute.innerHTML = icon(muted ? "volume_off" : "volume_up");
+      }
+      const test = modal.querySelector(id("test"));
+      if (test) {
+        const playing = soundTestTimers[line.id] !== null;
+        test.disabled = muted || playing;
+        test.setAttribute(
+          "title",
+          muted
+            ? t("settings.sound.testDisabledZero")
+            : playing
+              ? t("settings.sound.testPlaying")
+              : t("settings.sound.test"),
+        );
+      }
+    });
   }
 
-  function applySoundVolume(modal, volume, { persist = "debounce" } = {}) {
+  function applySoundVolume(modal, line, volume, { persist = "debounce" } = {}) {
     const next = normalizeSoundVolume(volume);
-    S.soundVolume = next;
-    if (next > 0) S.soundLastVolume = next;
+    S[line.volumeField] = next;
+    if (next > 0) S[line.lastField] = next;
     syncSoundControls(modal);
     if (persist === "now") saveSoundSettings();
     else if (persist === "debounce") scheduleSoundSave();
   }
 
   function bindSoundSettings(modal) {
-    const range = modal.querySelector("#sound-volume");
-    const mute = modal.querySelector("#sound-mute");
-    const test = modal.querySelector("#sound-test");
-    if (range) {
-      range.addEventListener("input", () => {
-        // Arrastar aplica na hora, sem tocar som.
-        applySoundVolume(modal, Number(range.value), { persist: "debounce" });
-      });
-    }
-    if (mute) {
-      mute.addEventListener("click", () => {
-        if (S.soundVolume > 0) {
-          S.soundLastVolume = S.soundVolume;
-          applySoundVolume(modal, 0, { persist: "now" });
-        } else {
-          applySoundVolume(modal, normalizeSoundLastVolume(S.soundLastVolume), {
-            persist: "now",
-          });
-        }
-      });
-    }
-    if (test) {
-      test.addEventListener("click", () => {
-        if (S.soundVolume === 0 || soundTestTimer !== null) return;
-        syncSoundControls(modal);
-        soundTestTimer = setTimeout(() => {
-          soundTestTimer = null;
-          if (modal.isConnected) syncSoundControls(modal);
-        }, 600);
-        invoke("test_sound").catch(() => {});
-        syncSoundControls(modal);
-      });
-    }
+    SOUND_LINES.forEach((line) => {
+      const id = (suffix) => `#sound-${line.id}-${suffix}`;
+      const range = modal.querySelector(id("volume"));
+      const mute = modal.querySelector(id("mute"));
+      const test = modal.querySelector(id("test"));
+      if (range) {
+        range.addEventListener("input", () => {
+          // Arrastar aplica na hora, sem tocar som.
+          applySoundVolume(modal, line, Number(range.value), { persist: "debounce" });
+        });
+      }
+      if (mute) {
+        mute.addEventListener("click", () => {
+          if (S[line.volumeField] > 0) {
+            S[line.lastField] = S[line.volumeField];
+            applySoundVolume(modal, line, 0, { persist: "now" });
+          } else {
+            applySoundVolume(modal, line, normalizeSoundLastVolume(S[line.lastField]), {
+              persist: "now",
+            });
+          }
+        });
+      }
+      if (test) {
+        test.addEventListener("click", () => {
+          if (S[line.volumeField] === 0 || soundTestTimers[line.id] !== null) return;
+          syncSoundControls(modal);
+          soundTestTimers[line.id] = setTimeout(() => {
+            soundTestTimers[line.id] = null;
+            if (modal.isConnected) syncSoundControls(modal);
+          }, line.testMs);
+          invoke("test_sound", { kind: line.testKind }).catch(() => {});
+          syncSoundControls(modal);
+        });
+      }
+    });
   }
 
   function cleanupSoundUiOnClose() {
-    if (soundTestTimer !== null) {
-      clearTimeout(soundTestTimer);
-      soundTestTimer = null;
-    }
+    SOUND_LINES.forEach((line) => {
+      if (soundTestTimers[line.id] !== null) {
+        clearTimeout(soundTestTimers[line.id]);
+        soundTestTimers[line.id] = null;
+      }
+    });
     if (soundSaveTimer !== null) saveSoundSettings();
   }
 
@@ -1523,6 +1562,8 @@
     S.pauseShortcut = normalizePauseShortcut(state.pauseShortcut);
     S.soundVolume = normalizeSoundVolume(state.soundVolume);
     S.soundLastVolume = normalizeSoundLastVolume(state.soundLastVolume);
+    S.macroSoundVolume = normalizeSoundVolume(state.macroSoundVolume);
+    S.macroSoundLastVolume = normalizeSoundLastVolume(state.macroSoundLastVolume);
     (state.warnings || []).forEach((warning) => {
       const key = `${warning.code}:${warning.name || ""}`;
       if (S.shownWarnings.has(key)) return;

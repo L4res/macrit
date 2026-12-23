@@ -462,6 +462,10 @@ pub struct AppData {
     pub sound_volume: u8,
     #[serde(default = "default_sound_volume")]
     pub sound_last_volume: u8,
+    #[serde(default = "default_sound_volume")]
+    pub macro_sound_volume: u8,
+    #[serde(default = "default_sound_volume")]
+    pub macro_sound_last_volume: u8,
 }
 
 /// Small index stored in `settings.json`. It deliberately does not duplicate
@@ -499,6 +503,18 @@ pub struct SettingsFile {
         skip_serializing_if = "Option::is_none"
     )]
     pub sound_last_volume: Option<u8>,
+    #[serde(
+        default,
+        deserialize_with = "deserialize_optional_sound_volume",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub macro_sound_volume: Option<u8>,
+    #[serde(
+        default,
+        deserialize_with = "deserialize_optional_sound_last_volume",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub macro_sound_last_volume: Option<u8>,
 }
 
 impl Default for SettingsFile {
@@ -514,6 +530,8 @@ impl Default for SettingsFile {
             pause_shortcut: None,
             sound_volume: None,
             sound_last_volume: None,
+            macro_sound_volume: None,
+            macro_sound_last_volume: None,
         }
     }
 }
@@ -584,6 +602,8 @@ impl Default for AppData {
             pause_shortcut: default_pause_shortcut(),
             sound_volume: DEFAULT_SOUND_VOLUME,
             sound_last_volume: DEFAULT_SOUND_VOLUME,
+            macro_sound_volume: DEFAULT_SOUND_VOLUME,
+            macro_sound_last_volume: DEFAULT_SOUND_VOLUME,
         }
     }
 }
@@ -773,6 +793,8 @@ pub struct PublicState {
     pub pause_shortcut: PauseShortcut,
     pub sound_volume: u8,
     pub sound_last_volume: u8,
+    pub macro_sound_volume: u8,
+    pub macro_sound_last_volume: u8,
     #[serde(default)]
     pub warnings: Vec<StartupWarning>,
 }

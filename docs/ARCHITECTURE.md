@@ -55,7 +55,7 @@ Macrit/
 - `src/keys.rs`: conversão entre IDs amigáveis e Windows Virtual-Key, além de rótulos.
 - `src/model.rs`: estruturas serializáveis de perfis, macros, bindings, ações e estado.
 - `src/store.rs`: carregamento e salvamento local de JSON.
-- `src/sound.rs`: geração em código e reprodução assíncrona via `PlaySoundW` das notificações sonoras de pausar/retomar.
+- `src/sound.rs`: geração em código e reprodução assíncrona via `PlaySoundW` das notificações sonoras de pausar/retomar (Retomar/Pausar, prioridade maior) e de ativar/desligar macros (Ativar macro/Desligar macro, mais curtas e discretas; um som de macro não interrompe Pausar/Retomar em andamento, e Pausar/Retomar sempre interrompe qualquer som).
 - `src/import.rs`: validação de perfis externos, resumo de ações sensíveis e nova identidade de importação.
 
 ## 3. Contrato frontend ↔ backend
@@ -92,7 +92,7 @@ Comandos invocados no frontend:
 - `apply_pause_shortcut`
 - `reset_pause_shortcut`
 - `set_sound_settings`
-- `test_sound`
+- `test_sound` (`kind`: `"pause"` ou `"macro"`)
 
 Ao modificar qualquer comando, conferir o uso em `frontend/app.js`, assinatura e registro em `src/lib.rs`, tipos em `src/model.rs` e serialização Serde. O frontend espera nomes camelCase nos campos serializados.
 
@@ -108,9 +108,9 @@ Ao modificar qualquer comando, conferir o uso em `frontend/app.js`, assinatura e
 - `Macro`: `id`, `profile_id`, `name`, `macro_type`, `actions`.
 - `Binding`: `profile_id`, `device`, `button_id`, `macro_id`, `disabled`.
 - `PauseShortcut`: `ctrl`, `alt`, `shift` (modificadores lógicos) e `key` (ID de tecla do teclado ou `M2`–`M5`; `M1` é recusado). Padrão: `Ctrl + Shift + M`.
-- `SettingsFile`: índice persistido (`version`, `active_profile_id`, `profile_order`, idioma, opções do sistema, `pause_shortcut` opcional e os opcionais `soundVolume`/`soundLastVolume`, 0–100, padrão 50).
+- `SettingsFile`: índice persistido (`version`, `active_profile_id`, `profile_order`, idioma, opções do sistema, `pause_shortcut` opcional e os opcionais `soundVolume`/`soundLastVolume` e `macroSoundVolume`/`macroSoundLastVolume`, 0–100, padrão 50; os dois primeiros para a linha Pausar/Retomar e os dois últimos para a linha Ativar macro).
 - `ProfileFile`: arquivo de um perfil (`version` + dados do `Profile` + macros + bindings).
-- `AppData`: agregado em memória (`version`, perfis, macros, bindings, idioma, opções, `pause_shortcut`, `sound_volume` e `sound_last_volume`).
+- `AppData`: agregado em memória (`version`, perfis, macros, bindings, idioma, opções, `pause_shortcut`, `sound_volume`, `sound_last_volume`, `macro_sound_volume` e `macro_sound_last_volume`).
 - Tipos de contrato do atalho: `PublicState.pause_shortcut`, `PauseShortcutCaptureStatus` (`active`, `pressed`, `error`, `candidate`, `ended`), `PauseShortcutApplyResult` (`saved`, `shortcut`, `warnings`, `conflicts`) e `PauseShortcutConflict` (`profileName`, `macroName`).
 
 `keyboard_size` aceita `100`, `80` ou `60`; `keyboard_layout` aceita `abnt2`, `usQwerty` ou `latinAmericanQwerty`. Perfis antigos recebem `100`/`abnt2` via `serde(default)` e normalização.
@@ -133,7 +133,7 @@ Macrit/
     └── duplicate-*.json       cópia de arquivo com ID duplicado
 ```
 
-`settings.json` (`SettingsFile.version = 1`) não duplica nomes de perfil: guarda apenas `activeProfileId`, `profileOrder`, idioma, opções e, opcionalmente, `pauseShortcut` (`ctrl`, `alt`, `shift`, `key`; ausente, inválido ou corrompido cai no padrão `Ctrl + Shift + M` em memória, sem invalidar o índice e sem mudar a versão) e `soundVolume`/`soundLastVolume` (0–100, padrão 50; ausente ou inválido cai no padrão sem invalidar o índice). Cada `profiles/<nome do perfil>.json` (`ProfileFile.version = 5`) tem `id`, `name`, `isDefault`, `keyboardSize`, `keyboardLayout`, `macroOrder`, `macros` e `bindings` daquele perfil. O `id` interno identifica o perfil; o nome do arquivo é apenas um rótulo legível derivado de `name`. O formato evolui de forma aditiva: a versão 2 adiciona a etapa `scroll`, a versão 3 adiciona `macroOrder`, a versão 4 adiciona a ação de sistema `screenshot` (Captura de tela) e a versão 5 adiciona o campo opcional `unit` nas etapas `delay` e a etapa `delayInfinite` (atraso infinito, só válido em macros `Toggle`). Arquivos das versões anteriores continuam legíveis. Ao carregar um perfil com `delayInfinite` fora de `Toggle`, a normalização em memória converte a etapa para `delay` de 50 ms e mostra um aviso, sem regravar o arquivo na abertura. Nomes repetidos são permitidos e a interface avisa antes de confirmar; cada perfil recebe seu próprio arquivo com sufixo ` (2)`, ` (3)` etc.
+`settings.json` (`SettingsFile.version = 1`) não duplica nomes de perfil: guarda apenas `activeProfileId`, `profileOrder`, idioma, opções e, opcionalmente, `pauseShortcut` (`ctrl`, `alt`, `shift`, `key`; ausente, inválido ou corrompido cai no padrão `Ctrl + Shift + M` em memória, sem invalidar o índice e sem mudar a versão) e `soundVolume`/`soundLastVolume` e `macroSoundVolume`/`macroSoundLastVolume` (0–100, padrão 50; ausente ou inválido cai no padrão sem invalidar o índice). Cada `profiles/<nome do perfil>.json` (`ProfileFile.version = 5`) tem `id`, `name`, `isDefault`, `keyboardSize`, `keyboardLayout`, `macroOrder`, `macros` e `bindings` daquele perfil. O `id` interno identifica o perfil; o nome do arquivo é apenas um rótulo legível derivado de `name`. O formato evolui de forma aditiva: a versão 2 adiciona a etapa `scroll`, a versão 3 adiciona `macroOrder`, a versão 4 adiciona a ação de sistema `screenshot` (Captura de tela) e a versão 5 adiciona o campo opcional `unit` nas etapas `delay` e a etapa `delayInfinite` (atraso infinito, só válido em macros `Toggle`). Arquivos das versões anteriores continuam legíveis. Ao carregar um perfil com `delayInfinite` fora de `Toggle`, a normalização em memória converte a etapa para `delay` de 50 ms e mostra um aviso, sem regravar o arquivo na abertura. Nomes repetidos são permitidos e a interface avisa antes de confirmar; cada perfil recebe seu próprio arquivo com sufixo ` (2)`, ` (3)` etc.
 
 **Nomes de arquivo:** ao gravar, o nome é gerado a partir de `name` removendo ou trocando `\ / : * ? " < > |` e caracteres de controle, tirando espaços e pontos das pontas, cortando em 100 caracteres e evitando nomes reservados do Windows (`CON`, `PRN`, `AUX`, `NUL`, `COM1`–`COM9`, `LPT1`–`LPT9`). Nome vazio vira `Perfil`. Conflitos são comparados sem diferenciar maiúsculas e recebem sufixo numérico. O perfil `default` usa sempre `default.json`. O nome exibido na interface nunca é ajustado. Um arquivo renomeado à mão continua válido pelo `id` e só é ajustado na próxima gravação. A abertura não renomeia arquivos, exceto a migração única dos nomes antigos `<id>.json`.
 

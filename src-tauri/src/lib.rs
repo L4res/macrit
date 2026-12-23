@@ -67,6 +67,8 @@ fn snapshot(state: &AppState) -> PublicState {
         pause_shortcut: data.pause_shortcut.clone(),
         sound_volume: data.sound_volume,
         sound_last_volume: data.sound_last_volume,
+        macro_sound_volume: data.macro_sound_volume,
+        macro_sound_last_volume: data.macro_sound_last_volume,
         warnings: state.warnings.lock().unwrap().clone(),
     }
 }
@@ -677,28 +679,45 @@ fn set_sound_settings(
     state: tauri::State<'_, AppState>,
     sound_volume: i64,
     sound_last_volume: i64,
+    macro_sound_volume: i64,
+    macro_sound_last_volume: i64,
 ) -> Result<PublicState, String> {
     let sound_volume = model::normalize_sound_volume(sound_volume);
     let sound_last_volume = model::normalize_sound_last_volume(sound_last_volume);
+    let macro_sound_volume = model::normalize_sound_volume(macro_sound_volume);
+    let macro_sound_last_volume = model::normalize_sound_last_volume(macro_sound_last_volume);
     {
         let mut data = state.data.lock().unwrap();
-        if data.sound_volume == sound_volume && data.sound_last_volume == sound_last_volume {
+        if data.sound_volume == sound_volume
+            && data.sound_last_volume == sound_last_volume
+            && data.macro_sound_volume == macro_sound_volume
+            && data.macro_sound_last_volume == macro_sound_last_volume
+        {
             return Ok(snapshot(&state));
         }
         data.sound_volume = sound_volume;
         data.sound_last_volume = sound_last_volume;
+        data.macro_sound_volume = macro_sound_volume;
+        data.macro_sound_last_volume = macro_sound_last_volume;
         save_locked(&state, &data)?;
     }
-    // Mutar (volume 0) interrompe na hora qualquer som em reprodução.
+    // Mutar (volume 0) interrompe na hora qualquer som em reprodução; mutar
+    // apenas a linha de macros não corta um som de Pausar/Retomar.
     if sound_volume == 0 {
         state.engine.stop_sound();
+    } else if macro_sound_volume == 0 {
+        state.engine.stop_macro_sound();
     }
     Ok(snapshot(&state))
 }
 
 #[tauri::command]
-fn test_sound(state: tauri::State<'_, AppState>) {
-    state.engine.play_test_sound();
+fn test_sound(state: tauri::State<'_, AppState>, kind: String) {
+    if kind == "macro" {
+        state.engine.play_test_macro_sound();
+    } else {
+        state.engine.play_test_sound();
+    }
 }
 
 #[tauri::command]

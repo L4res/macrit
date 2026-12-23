@@ -1,4 +1,4 @@
-//! Sons de notificação ao pausar e retomar as macros.
+//! Sons de notificação ao pausar/retomar e ao ativar/desligar macros.
 //!
 //! As amostras são geradas em código (PCM 16 bits, mono, 44,1 kHz) e tocadas
 //! pela API nativa `PlaySoundW` (`winmm.dll`) com `SND_MEMORY | SND_ASYNC`,
@@ -8,7 +8,7 @@
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use windows::Win32::Media::Audio::{PlaySoundW, SND_ASYNC, SND_MEMORY, SND_NODEFAULT};
 use windows::core::PCWSTR;
@@ -17,6 +17,14 @@ pub const SAMPLE_RATE: u32 = 44_100;
 /// Amplitude máxima (fração da escala) com o volume em 100%.
 pub const MAX_AMPLITUDE: f32 = 0.35;
 const ATTACK_SECONDS: f32 = 0.005;
+/// Sons de macro são um pouco mais discretos porque tocam com frequência.
+const MACRO_AMPLITUDE_FACTOR: f32 = 0.7;
+
+/// Prioridade de reprodução: pausar/retomar nunca é interrompido por um som de
+/// macro; sons de macro se interrompem entre si e não tocam durante um som de
+/// pausar/retomar ainda em andamento.
+const PRIORITY_MACRO: u8 = 1;
+const PRIORITY_CONTROL: u8 = 2;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Cue {
@@ -24,6 +32,35 @@ pub enum Cue {
     Resume,
     /// Pausar: nota descendente e mais grave.
     Pause,
+    /// Ativar macro: toque único e muito curto (990 Hz, 80 ms).
+    MacroActivate,
+    /// Desligar macro Alternar: toque curto e descendente (740 → 520 Hz, 90 ms).
+    MacroDeactivate,
+}
+
+impl Cue {
+    fn priority(self) -> u8 {
+        match self {
+            Cue::Resume | Cue::Pause => PRIORITY_CONTROL,
+            Cue::MacroActivate | Cue::MacroDeactivate => PRIORITY_MACRO,
+        }
+    }
+
+    fn amplitude_factor(self) -> f32 {
+        match self {
+            Cue::Resume | Cue::Pause => 1.0,
+            Cue::MacroActivate | Cue::MacroDeactivate => MACRO_AMPLITUDE_FACTOR,
+        }
+    }
+
+    fn duration_ms(self) -> u32 {
+        match self {
+            Cue::Resume => 140,
+            Cue::Pause => 180,
+            Cue::MacroActivate => 80,
+            Cue::MacroDeactivate => 90,
+        }
+    }
 }
 
 /// Destino de reprodução. Em produção é `WindowsSound`; nos testes, um sink
@@ -82,6 +119,10 @@ fn cue_wave(cue: Cue) -> Vec<f32> {
         }
         // 440 Hz → 330 Hz, 180 ms.
         Cue::Pause => tone(440.0, 330.0, 180, 40),
+        // 990 Hz fixo, 80 ms, com decaimento rápido no final.
+        Cue::MacroActivate => tone(990.0, 990.0, 80, 65),
+        // 740 Hz → 520 Hz, 90 ms, curto e mais grave.
+        Cue::MacroDeactivate => tone(740.0, 520.0, 90, 70),
     }
 }
 
@@ -91,7 +132,7 @@ pub fn samples(cue: Cue, volume: u8) -> Vec<i16> {
     if volume == 0 {
         return Vec::new();
     }
-    let amplitude = MAX_AMPLITUDE * gain(volume);
+    let amplitude = MAX_AMPLITUDE * cue.amplitude_factor() * gain(volume);
     cue_wave(cue)
         .into_iter()
         .map(|value| {
@@ -135,6 +176,49 @@ static PLAYBACK: Mutex<Option<Vec<u8>>> = Mutex::new(None);
 /// empilhem sons atrasados: só o pedido mais recente toca.
 static GENERATION: AtomicU64 = AtomicU64::new(0);
 
+#[derive(Clone, Copy, Debug)]
+struct PlaybackPriority {
+    priority: u8,
+    until: Instant,
+}
+
+static PRIORITY: Mutex<Option<PlaybackPriority>> = Mutex::new(None);
+
+/// Decide se um pedido de prioridade `new_priority` pode começar agora.
+/// Sons de prioridade menor são descartados enquanto um som de prioridade
+/// maior ainda está tocando; a mesma prioridade sempre substitui o anterior,
+/// e uma prioridade maior sempre interrompe o que estiver tocando.
+fn should_start(new_priority: u8, current: Option<PlaybackPriority>, now: Instant) -> bool {
+    match current {
+        Some(state) if state.priority > new_priority && now < state.until => false,
+        _ => true,
+    }
+}
+
+fn reserve_playback(cue: Cue, volume: u8, extra_ms: u64) -> Option<u64> {
+    let priority = cue.priority();
+    let now = Instant::now();
+    let mut current = PRIORITY.lock().unwrap_or_else(|error| error.into_inner());
+    if !should_start(priority, *current, now) {
+        return None;
+    }
+    if volume == 0 {
+        if priority == PRIORITY_CONTROL {
+            *current = None;
+            drop(current);
+            stop_async();
+        }
+        return None;
+    }
+    let generation = GENERATION.fetch_add(1, Ordering::SeqCst) + 1;
+    let duration = u64::from(cue.duration_ms()) + extra_ms;
+    *current = Some(PlaybackPriority {
+        priority,
+        until: now + Duration::from_millis(duration),
+    });
+    Some(generation)
+}
+
 fn play_wav(bytes: Vec<u8>) {
     let mut slot = PLAYBACK.lock().unwrap_or_else(|error| error.into_inner());
     if bytes.is_empty() {
@@ -160,13 +244,12 @@ fn stop_now() {
     *slot = None;
 }
 
-/// Toca a dica em uma thread própria. Volume 0 apenas interrompe o som atual.
+/// Toca a dica em uma thread própria. Volume 0 de Pausar/Retomar interrompe o
+/// som atual; volume 0 de macro apenas não toca nada.
 pub fn play_async(cue: Cue, volume: u8) {
-    if volume == 0 {
-        stop_async();
+    let Some(generation) = reserve_playback(cue, volume, 0) else {
         return;
-    }
-    let generation = GENERATION.fetch_add(1, Ordering::SeqCst) + 1;
+    };
     thread::spawn(move || {
         if GENERATION.load(Ordering::SeqCst) != generation {
             return;
@@ -177,27 +260,70 @@ pub fn play_async(cue: Cue, volume: u8) {
 
 /// Interrompe qualquer dica em reprodução (sem tocar nada).
 pub fn stop_async() {
+    *PRIORITY.lock().unwrap_or_else(|error| error.into_inner()) = None;
     GENERATION.fetch_add(1, Ordering::SeqCst);
     thread::spawn(stop_now);
 }
 
-/// Toca Retomar e, logo depois, Pausar no volume pedido (botão "Testar").
-pub fn play_test_sequence_async(volume: u8) {
+/// Interrompe apenas um som de macro em reprodução; um som de Pausar/Retomar
+/// em andamento é preservado.
+pub fn stop_macro_async() {
+    let mut current = PRIORITY.lock().unwrap_or_else(|error| error.into_inner());
+    let is_macro = current
+        .map(|state| state.priority == PRIORITY_MACRO)
+        .unwrap_or(false);
+    if !is_macro {
+        return;
+    }
+    *current = None;
+    drop(current);
+    GENERATION.fetch_add(1, Ordering::SeqCst);
+    thread::spawn(stop_now);
+}
+
+fn play_sequence_async(cues: &'static [Cue], volume: u8) {
     if volume == 0 {
         return;
     }
-    let generation = GENERATION.fetch_add(1, Ordering::SeqCst) + 1;
+    let Some(first) = cues.first().copied() else {
+        return;
+    };
+    let extra_ms: u64 = cues
+        .iter()
+        .take(cues.len().saturating_sub(1))
+        .map(|cue| u64::from(cue.duration_ms()) + 80)
+        .sum();
+    let Some(generation) = reserve_playback(first, volume, extra_ms) else {
+        return;
+    };
     thread::spawn(move || {
-        if GENERATION.load(Ordering::SeqCst) != generation {
-            return;
+        for (index, cue) in cues.iter().enumerate() {
+            if GENERATION.load(Ordering::SeqCst) != generation {
+                return;
+            }
+            if index > 0 {
+                let previous = cues[index - 1].duration_ms() as u64 + 80;
+                thread::sleep(Duration::from_millis(previous));
+                if GENERATION.load(Ordering::SeqCst) != generation {
+                    return;
+                }
+            }
+            play_wav(wav_bytes(*cue, volume));
         }
-        play_wav(wav_bytes(Cue::Resume, volume));
-        thread::sleep(Duration::from_millis(220));
-        if GENERATION.load(Ordering::SeqCst) != generation {
-            return;
-        }
-        play_wav(wav_bytes(Cue::Pause, volume));
     });
+}
+
+const PAUSE_TEST_SEQUENCE: [Cue; 2] = [Cue::Resume, Cue::Pause];
+const MACRO_TEST_SEQUENCE: [Cue; 2] = [Cue::MacroActivate, Cue::MacroDeactivate];
+
+/// Toca Retomar e, logo depois, Pausar no volume pedido (botão "Testar").
+pub fn play_test_sequence_async(volume: u8) {
+    play_sequence_async(&PAUSE_TEST_SEQUENCE, volume);
+}
+
+/// Toca Ativar macro e, logo depois, Desligar macro no volume pedido.
+pub fn play_macro_test_sequence_async(volume: u8) {
+    play_sequence_async(&MACRO_TEST_SEQUENCE, volume);
 }
 
 /// Implementação real usada pelo motor.
@@ -267,10 +393,66 @@ mod tests {
 
     #[test]
     fn volume_zero_is_silent() {
-        for cue in [Cue::Resume, Cue::Pause] {
+        for cue in [
+            Cue::Resume,
+            Cue::Pause,
+            Cue::MacroActivate,
+            Cue::MacroDeactivate,
+        ] {
             assert!(samples(cue, 0).is_empty());
             assert!(wav_bytes(cue, 0).len() == 44);
         }
+    }
+
+    #[test]
+    fn macro_cues_are_short_lower_and_distinct() {
+        let activate = samples(Cue::MacroActivate, 100);
+        let deactivate = samples(Cue::MacroDeactivate, 100);
+        let activate_ms = activate.len() as f32 * 1000.0 / SAMPLE_RATE as f32;
+        let deactivate_ms = deactivate.len() as f32 * 1000.0 / SAMPLE_RATE as f32;
+        assert!((75.0..=85.0).contains(&activate_ms), "{activate_ms}");
+        assert!((85.0..=95.0).contains(&deactivate_ms), "{deactivate_ms}");
+        assert_eq!(activate.first(), Some(&0));
+        assert_eq!(activate.last(), Some(&0));
+        assert_eq!(deactivate.first(), Some(&0));
+        assert_eq!(deactivate.last(), Some(&0));
+        assert_ne!(activate, deactivate);
+        for cue in [Cue::MacroActivate, Cue::MacroDeactivate] {
+            assert_ne!(samples(cue, 100), samples(Cue::Resume, 100));
+            assert_ne!(samples(cue, 100), samples(Cue::Pause, 100));
+        }
+    }
+
+    #[test]
+    fn macro_cues_are_more_discreet_than_pause_and_resume() {
+        let pause_peak = peak(&samples(Cue::Pause, 100));
+        for cue in [Cue::MacroActivate, Cue::MacroDeactivate] {
+            let macro_peak = peak(&samples(cue, 100));
+            assert!(macro_peak < pause_peak * 0.8, "{macro_peak} vs {pause_peak}");
+            assert!(macro_peak > pause_peak * 0.5, "{macro_peak} vs {pause_peak}");
+        }
+    }
+
+    #[test]
+    fn priority_blocks_macro_sounds_only_while_control_sound_plays() {
+        let now = Instant::now();
+        let control = Some(PlaybackPriority {
+            priority: PRIORITY_CONTROL,
+            until: now + Duration::from_millis(140),
+        });
+        let macro_state = Some(PlaybackPriority {
+            priority: PRIORITY_MACRO,
+            until: now + Duration::from_millis(80),
+        });
+        assert!(!should_start(PRIORITY_MACRO, control, now));
+        assert!(should_start(PRIORITY_CONTROL, control, now));
+        assert!(should_start(PRIORITY_CONTROL, macro_state, now));
+        assert!(should_start(PRIORITY_MACRO, macro_state, now));
+        assert!(should_start(
+            PRIORITY_MACRO,
+            control,
+            now + Duration::from_millis(200)
+        ));
     }
 
     #[test]
