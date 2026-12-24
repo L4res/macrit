@@ -19,15 +19,10 @@
   const DEFAULT_LANGUAGE = "pt-BR";
   const LANGUAGE_STORAGE_KEY = "macrit.language";
   const SUPPORTED_LANGUAGES = [
-    { id: "pt-BR", flag: "br" },
-    { id: "es", flag: "es" },
-    { id: "en", flag: "us" },
+    { id: "pt-BR", native: "Português" },
+    { id: "es", native: "Español" },
+    { id: "en", native: "English" },
   ];
-  const FLAG_SVGS = {
-    br: `<svg viewBox="0 0 28 20" role="img" aria-hidden="true"><rect width="28" height="20" fill="#009c3b"/><path d="M14 2 26 10 14 18 2 10Z" fill="#ffdf00"/><circle cx="14" cy="10" r="4.4" fill="#002776"/><path d="M9.8 10c2.7-1.4 5.7-1.4 8.4 0" fill="none" stroke="#fff" stroke-width="1.1"/></svg>`,
-    es: `<svg viewBox="0 0 28 20" role="img" aria-hidden="true"><rect width="28" height="20" fill="#aa151b"/><rect y="5" width="28" height="10" fill="#f1bf00"/><rect x="7" y="7.4" width="3.2" height="5.2" rx="0.6" fill="#aa151b" stroke="#f1bf00" stroke-width="0.5"/></svg>`,
-    us: `<svg viewBox="0 0 28 20" role="img" aria-hidden="true"><rect width="28" height="20" fill="#fff"/><g fill="#b22234"><rect width="28" height="1.54"/><rect y="3.08" width="28" height="1.54"/><rect y="6.16" width="28" height="1.54"/><rect y="9.24" width="28" height="1.54"/><rect y="12.32" width="28" height="1.54"/><rect y="15.4" width="28" height="1.54"/><rect y="18.48" width="28" height="1.52"/></g><rect width="12" height="10.78" fill="#3c3b6e"/><g fill="#fff"><circle cx="2" cy="2" r="0.55"/><circle cx="5" cy="2" r="0.55"/><circle cx="8" cy="2" r="0.55"/><circle cx="11" cy="2" r="0.55"/><circle cx="3.5" cy="4.3" r="0.55"/><circle cx="6.5" cy="4.3" r="0.55"/><circle cx="9.5" cy="4.3" r="0.55"/><circle cx="2" cy="6.6" r="0.55"/><circle cx="5" cy="6.6" r="0.55"/><circle cx="8" cy="6.6" r="0.55"/><circle cx="11" cy="6.6" r="0.55"/><circle cx="3.5" cy="8.9" r="0.55"/><circle cx="6.5" cy="8.9" r="0.55"/><circle cx="9.5" cy="8.9" r="0.55"/></g></svg>`,
-  };
 
   function readStoredLanguage() {
     try {
@@ -363,6 +358,13 @@
 
   const SVG_ICON_PATHS = {
     close: '<path d="M6 6l12 12M18 6L6 18"/>',
+    appearance:
+      '<path d="M12 3a9 9 0 1 0 0 18h1.4a2 2 0 0 0 1.4-3.4 2 2 0 0 1 1.4-3.4H18a3 3 0 0 0 3-3A9 9 0 0 0 12 3z"/><circle cx="7.5" cy="11" r="1"/><circle cx="10" cy="7.5" r="1"/><circle cx="14" cy="7.5" r="1"/><circle cx="16.5" cy="11" r="1"/>',
+    general:
+      '<path d="M4 7h10M18 7h2M4 12h4M12 12h8M4 17h12M20 17h0"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="17" r="2"/>',
+    shortcutSound:
+      '<rect x="3" y="6" width="18" height="12" rx="2"/><path d="M7 10h.01M10 10h.01M13 10h.01M16 10h.01M7 14h10"/>',
+    play: '<path d="M8 5l11 7-11 7z"/>',
     import_export: '<path d="M8 6v16M16 6v16M4 12h16M12 4l-4 4 4 4M20 12l-4 4 4 4"/>',
     export_profile:
       '<path d="M5.5 6V3a1 1 0 0 1 1-1h8l5 5v14a1 1 0 0 1-1 1h-12a1 1 0 0 1-1-1v-3"/><path d="M14.5 2v5h5"/><path d="M12.5 12H2.5M5.5 9l-3 3 3 3"/>',
@@ -792,7 +794,9 @@
       .querySelectorAll("[data-theme-name]")
       .forEach((el) => (el.textContent = themeLabel(theme)));
     document.querySelectorAll("[data-theme-id]").forEach((btn) => {
-      btn.classList.toggle("active", btn.dataset.themeId === theme.id);
+      const active = btn.dataset.themeId === theme.id;
+      btn.classList.toggle("active", active);
+      btn.setAttribute("aria-pressed", active ? "true" : "false");
     });
     if (!persist) return;
     try {
@@ -812,8 +816,7 @@
     const shortcut = normalizePauseShortcut(S.pauseShortcut);
     const isDefault = isDefaultPauseShortcut(shortcut);
     const valueLabel = formatPauseShortcut(shortcut);
-    return `<section class="settings-section" id="settings-shortcuts-section">
-      <h3 class="settings-section-title">${esc(t("settings.shortcuts"))}</h3>
+    return `<section class="settings-block" id="settings-shortcuts-section">
       <div class="settings-shortcut-card">
         <div class="settings-shortcut-copy">
           <span class="settings-toggle-title">${esc(t("settings.pauseShortcut.title"))}</span>
@@ -823,13 +826,20 @@
           <div class="settings-shortcut-value" id="pause-shortcut-value" aria-label="${esc(valueLabel)}">${shortcutKeycapsMarkup(pauseShortcutParts(shortcut))}</div>
           <div class="settings-shortcut-actions">
             <button type="button" class="btn btn-sm" id="pause-shortcut-change">${esc(t("settings.pauseShortcut.change"))}</button>
-            <button type="button" class="btn btn-sm btn-ghost" id="pause-shortcut-reset" ${isDefault ? "disabled" : ""}>${esc(t("settings.pauseShortcut.reset"))}</button>
+            <button type="button" class="btn btn-sm btn-ghost" id="pause-shortcut-reset" ${isDefault ? "hidden" : ""}>${esc(t("settings.pauseShortcut.reset"))}</button>
           </div>
         </div>
       </div>
       <div class="settings-shortcut-feedback" id="pause-shortcut-feedback" aria-live="polite" hidden></div>
     </section>`;
   }
+
+  const SETTINGS_AREAS = [
+    { id: "appearance", labelKey: "settings.appearance", icon: "appearance" },
+    { id: "general", labelKey: "settings.general", icon: "general" },
+    { id: "shortcutSound", labelKey: "settings.shortcutsAndSounds", icon: "shortcutSound" },
+  ];
+  let settingsArea = "appearance";
 
   const SOUND_DEFAULT_VOLUME = 50;
   let soundSaveTimer = null;
@@ -873,7 +883,7 @@
     const muted = volume === 0;
     const muteLabel = t(muted ? "settings.sound.unmute" : "settings.sound.mute");
     const id = (suffix) => `sound-${line.id}-${suffix}`;
-    return `<div class="settings-shortcut-card" data-sound-line="${line.id}">
+    return `<div class="settings-sound-line" data-sound-line="${line.id}">
       <div class="settings-shortcut-copy">
         <span class="settings-toggle-title">${esc(t(line.titleKey))}</span>
         <span class="settings-toggle-desc">${esc(t(line.descKey))}</span>
@@ -882,15 +892,15 @@
         <button type="button" class="btn btn-icon settings-sound-mute${muted ? " is-muted" : ""}" id="${id("mute")}" aria-label="${esc(muteLabel)}" aria-pressed="${muted ? "true" : "false"}" title="${esc(muteLabel)}">${icon(muted ? "volume_off" : "volume_up")}</button>
         <input type="range" class="settings-sound-range" id="${id("volume")}" min="0" max="100" step="1" value="${volume}" aria-label="${esc(t("settings.sound.volume"))}" aria-valuetext="${volume}%">
         <span class="settings-sound-value" id="${id("volume-value")}" aria-hidden="true">${volume}%</span>
-        <button type="button" class="btn btn-sm" id="${id("test")}" ${muted ? "disabled" : ""} title="${esc(muted ? t("settings.sound.testDisabledZero") : t("settings.sound.test"))}" aria-label="${esc(t("settings.sound.test"))}">${esc(t("settings.sound.test"))}</button>
+        <button type="button" class="btn btn-icon settings-sound-test" id="${id("test")}" ${muted ? "disabled" : ""} title="${esc(muted ? t("settings.sound.testDisabledZero") : t("settings.sound.test"))}" aria-label="${esc(t("settings.sound.test"))}">${iconSvg("play")}</button>
       </div>
     </div>`;
   }
 
   function soundSettingMarkup() {
-    return `<section class="settings-section" id="settings-sound-section">
-      <h3 class="settings-section-title">${esc(t("settings.notification"))}</h3>
-      ${SOUND_LINES.map(soundLineMarkup).join("")}
+    return `<section class="settings-block" id="settings-sound-section">
+      <h3 class="settings-block-title">${esc(t("settings.notification"))}</h3>
+      <div class="settings-sound-list">${SOUND_LINES.map(soundLineMarkup).join("")}</div>
     </section>`;
   }
 
@@ -1015,24 +1025,40 @@
   }
 
   function settingsBodyMarkup() {
+    const panel = (area, content) => `<div class="settings-area-panel" id="settings-panel-${area.id}" role="tabpanel" aria-labelledby="settings-tab-${area.id}" data-settings-panel="${area.id}"${area.id === settingsArea ? "" : " hidden"}>${content}</div>`;
+    return `<div class="settings-panel" id="settings-panels">
+      ${panel(SETTINGS_AREAS[0], appearanceSettingsMarkup())}
+      ${panel(SETTINGS_AREAS[1], generalSettingsMarkup())}
+      ${panel(SETTINGS_AREAS[2], pauseShortcutSettingMarkup() + soundSettingMarkup())}
+    </div>`;
+  }
+
+  function appearanceSettingsMarkup() {
     const activeTheme = themeById(S.theme);
-    const themeOptions = THEMES.map(
-      (theme) => `<button type="button" class="settings-theme-option ${theme.id === activeTheme.id ? "active" : ""}" data-theme-id="${theme.id}" title="${esc(themeLabel(theme))}">
-        <span class="theme-preview" data-theme="${theme.id}" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
-        <span class="theme-name">${esc(themeLabel(theme))}</span>
-        <span class="material-symbols-outlined theme-check" aria-hidden="true">check</span>
-      </button>`,
-    ).join("");
+    const themeOptions = THEMES.map((theme) => {
+      const active = theme.id === activeTheme.id;
+      const label = themeLabel(theme);
+      return `<button type="button" class="settings-theme-tile${active ? " active" : ""}" data-theme-id="${theme.id}" aria-pressed="${active ? "true" : "false"}" title="${esc(label)}">
+        <span class="settings-theme-swatch" data-theme="${theme.id}" aria-hidden="true"><span class="settings-theme-swatch-bar"></span></span>
+        <span class="theme-name">${esc(label)}</span>
+      </button>`;
+    }).join("");
 
     const activeLanguage = languageById(S.language);
     const languageOptions = SUPPORTED_LANGUAGES.map(
-      (language) => `<button type="button" class="settings-language-option ${language.id === activeLanguage.id ? "active" : ""}" data-language-id="${language.id}">
-        <span class="language-flag" aria-hidden="true">${FLAG_SVGS[language.flag]}</span>
-        <span class="language-name">${esc(t(`language.${language.id}`))}</span>
-        <span class="material-symbols-outlined language-check" aria-hidden="true">check</span>
-      </button>`,
+      (language) => `<button type="button" class="settings-segment${language.id === activeLanguage.id ? " active" : ""}" data-language-id="${language.id}" aria-pressed="${language.id === activeLanguage.id ? "true" : "false"}">${esc(language.native)}</button>`,
     ).join("");
 
+    return `<section class="settings-block" id="settings-appearance-section">
+        <div class="settings-theme-grid">${themeOptions}</div>
+      </section>
+      <section class="settings-block" id="settings-language-section">
+        <h3 class="settings-block-title">${esc(t("settings.language"))}</h3>
+        <div class="settings-segmented" role="group" aria-label="${esc(t("settings.language"))}">${languageOptions}</div>
+      </section>`;
+  }
+
+  function generalSettingsMarkup() {
     const toggle = (key, titleKey, descKey, enabled) => `<div class="settings-toggle">
       <div class="settings-toggle-copy">
         <span class="settings-toggle-title">${esc(t(titleKey))}</span>
@@ -1040,64 +1066,121 @@
       </div>
       <button type="button" class="switch" role="switch" aria-checked="${enabled ? "true" : "false"}" data-setting-toggle="${key}" aria-label="${esc(t(titleKey))}"></button>
     </div>`;
-
-    return `<div class="settings-panel">
-      <section class="settings-section">
-        <h3 class="settings-section-title">${esc(t("settings.appearance"))}</h3>
-        <div class="settings-theme-grid">${themeOptions}</div>
-      </section>
-      <section class="settings-section">
-        <h3 class="settings-section-title">${esc(t("settings.language"))}</h3>
-        <div class="settings-language-row">${languageOptions}</div>
-      </section>
-      <section class="settings-section">
-        <h3 class="settings-section-title">${esc(t("settings.system"))}</h3>
-        <div class="settings-toggle-list">
-          ${toggle("startWithWindows", "settings.startWithWindows.title", "settings.startWithWindows.desc", S.startWithWindows)}
-          ${toggle("closeToTray", "settings.closeToTray.title", "settings.closeToTray.desc", S.closeToTray)}
-        </div>
-      </section>
-      ${pauseShortcutSettingMarkup()}
-      ${soundSettingMarkup()}
-      <section class="settings-section">
-        <h3 class="settings-section-title">${esc(t("settings.data"))}</h3>
-        <div class="settings-toggle-list">
-          <div class="settings-toggle settings-action-row">
-            <div class="settings-toggle-copy">
-              <span class="settings-toggle-title">${esc(t("settings.openDataFolder.title"))}</span>
-              <span class="settings-toggle-desc">${esc(t("settings.openDataFolder.desc"))}</span>
-            </div>
-            <button type="button" class="btn btn-icon" id="settings-open-data-folder" title="${esc(t("settings.openDataFolder.title"))}" aria-label="${esc(t("settings.openDataFolder.title"))}">
-              ${iconSvg("folder_open")}
-            </button>
+    return `<section class="settings-block" id="settings-general-section">
+      <div class="settings-toggle-list">
+        ${toggle("startWithWindows", "settings.startWithWindows.title", "settings.startWithWindows.desc", S.startWithWindows)}
+        ${toggle("closeToTray", "settings.closeToTray.title", "settings.closeToTray.desc", S.closeToTray)}
+        <div class="settings-toggle settings-action-row">
+          <div class="settings-toggle-copy">
+            <span class="settings-toggle-title">${esc(t("settings.openDataFolder.title"))}</span>
+            <span class="settings-toggle-desc">${esc(t("settings.openDataFolder.desc"))}</span>
           </div>
+          <button type="button" class="btn btn-sm" id="settings-open-data-folder" title="${esc(t("settings.openDataFolder.title"))}">
+            ${iconSvg("folder_open")}<span>${esc(t("settings.openDataFolder.open"))}</span>
+          </button>
         </div>
-      </section>
-      <section class="settings-section settings-about">
-        <h3 class="settings-section-title">${esc(t("settings.about"))}</h3>
-        <button type="button" class="settings-version-row" id="settings-version-link" title="${esc(t("settings.version.tooltip"))}" aria-label="${esc(t("settings.version.tooltip"))}">
-          <span class="settings-version-label">${esc(t("settings.version"))}</span>
-          <span class="settings-version-value">${esc(versionLabel(S.appVersion))}</span>
-          <span class="material-symbols-outlined settings-version-icon" aria-hidden="true">open_in_new</span>
-        </button>
-      </section>
-    </div>`;
+      </div>
+    </section>`;
+  }
+
+  function settingsNavMarkup(activeId) {
+    return SETTINGS_AREAS.map((area) => {
+      const active = area.id === activeId;
+      return `<button type="button" class="settings-nav-item" role="tab" id="settings-tab-${area.id}" data-settings-area="${area.id}" aria-selected="${active ? "true" : "false"}" aria-controls="settings-panel-${area.id}" tabindex="${active ? "0" : "-1"}">${iconSvg(area.icon)}<span>${esc(t(area.labelKey))}</span></button>`;
+    }).join("");
+  }
+
+  function setSettingsArea(areaId, modal = modalRoot.querySelector(".modal.settings-modal"), { focusTab = false } = {}) {
+    const next = SETTINGS_AREAS.find((area) => area.id === areaId);
+    if (!next || !modal) return;
+    if (pauseShortcutUi.mode === "capturing") cancelActivePauseShortcutCaptureFromUi();
+    settingsArea = next.id;
+    modal.querySelectorAll("[data-settings-area]").forEach((tab) => {
+      const active = tab.dataset.settingsArea === next.id;
+      tab.setAttribute("aria-selected", active ? "true" : "false");
+      tab.tabIndex = active ? 0 : -1;
+      if (active && focusTab) tab.focus({ preventScroll: true });
+    });
+    modal.querySelectorAll("[data-settings-panel]").forEach((panel) => {
+      panel.hidden = panel.dataset.settingsPanel !== next.id;
+    });
+    const title = modal.querySelector("#settings-area-title");
+    if (title) title.textContent = t(next.labelKey);
+    const panels = modal.querySelector("#settings-panels");
+    if (panels) panels.scrollTop = 0;
+  }
+
+  function bindSettingsNav(modal) {
+    const nav = modal.querySelector(".settings-nav");
+    if (!nav) return;
+    nav.addEventListener("keydown", (event) => {
+      if (event.altKey || event.ctrlKey || event.metaKey) return;
+      const current = event.target.closest("[data-settings-area]");
+      if (!current) return;
+      const tabs = Array.from(nav.querySelectorAll("[data-settings-area]"));
+      const index = tabs.indexOf(current);
+      if (index < 0) return;
+      let next = null;
+      if (event.key === "ArrowDown" || event.key === "ArrowRight") {
+        next = tabs[(index + 1) % tabs.length];
+      } else if (event.key === "ArrowUp" || event.key === "ArrowLeft") {
+        next = tabs[(index - 1 + tabs.length) % tabs.length];
+      } else if (event.key === "Home") {
+        next = tabs[0];
+      } else if (event.key === "End") {
+        next = tabs[tabs.length - 1];
+      }
+      if (!next) return;
+      event.preventDefault();
+      setSettingsArea(next.dataset.settingsArea, modal, { focusTab: true });
+    });
+    nav.querySelectorAll("[data-settings-area]").forEach((tab) => {
+      tab.addEventListener("click", () => setSettingsArea(tab.dataset.settingsArea, modal));
+    });
   }
 
   function openSettingsDialog() {
     stopPauseShortcutPolling();
     cleanupSoundUiOnClose();
     resetPauseShortcutUi();
-    const modal = openDialog({
-      title: t("settings.title"),
-      subtitle: t("settings.subtitle"),
-      body: settingsBodyMarkup(),
-      footer: `<button type="button" class="btn" data-close-dialog>${esc(t("common.close"))}</button>`,
-      wide: true,
-      dialogClass: "settings-modal",
+    settingsArea = "appearance";
+    dialogReturnFocus = document.activeElement;
+    modalRoot.dataset.keepMenus = "false";
+    const activeArea = SETTINGS_AREAS.find((area) => area.id === settingsArea) || SETTINGS_AREAS[0];
+    modalRoot.innerHTML = `<div class="modal-backdrop" data-backdrop>
+      <div class="modal settings-modal" role="dialog" aria-modal="true" aria-labelledby="settings-title">
+        <div class="settings-layout">
+          <aside class="settings-sidebar">
+            <h2 class="settings-sidebar-title" id="settings-title">${esc(t("settings.title"))}</h2>
+            <div class="settings-nav" role="tablist" aria-orientation="vertical" aria-label="${esc(t("settings.title"))}">${settingsNavMarkup(settingsArea)}</div>
+            <button type="button" class="settings-version-row" id="settings-version-link" title="${esc(t("settings.version.tooltip"))}" aria-label="${esc(t("settings.version.tooltip"))}">
+              <span class="settings-version-label">${esc(t("settings.version"))}</span>
+              <span class="settings-version-value">${esc(versionLabel(S.appVersion))}</span>
+              <span class="material-symbols-outlined settings-version-icon" aria-hidden="true">open_in_new</span>
+            </button>
+          </aside>
+          <section class="settings-main" aria-labelledby="settings-area-title">
+            <div class="settings-main-head">
+              <h2 class="settings-area-title" id="settings-area-title">${esc(t(activeArea.labelKey))}</h2>
+              <button type="button" class="icon-btn modal-close settings-close" data-close-dialog aria-label="${esc(t("common.close"))}" title="${esc(t("common.close"))}">
+                ${iconSvg("close")}
+              </button>
+            </div>
+            ${settingsBodyMarkup()}
+          </section>
+        </div>
+      </div>
+    </div>`;
+    const backdrop = modalRoot.querySelector("[data-backdrop]");
+    backdrop.addEventListener("click", (event) => {
+      if (event.target === backdrop) closeDialog();
     });
+    modalRoot.querySelectorAll("[data-close-dialog]").forEach((el) => el.addEventListener("click", closeDialog));
+    const modal = modalRoot.querySelector(".modal.settings-modal");
     bindSettingsDialog(modal);
     refreshPauseHotkeyStatus({ toastOnFailure: false });
+    const activeTab = modal.querySelector('[data-settings-area][aria-selected="true"]');
+    if (activeTab) activeTab.focus({ preventScroll: true });
   }
 
   function bindSettingsButton() {
@@ -1106,6 +1189,7 @@
   }
 
   function bindSettingsDialog(modal) {
+    bindSettingsNav(modal);
     modal.querySelectorAll("[data-theme-id]").forEach((option) => {
       option.addEventListener("click", () => {
         const theme = themeById(option.dataset.themeId);
@@ -1254,7 +1338,10 @@
       setTextIfChanged(change, t(capturing ? "common.cancel" : "settings.pauseShortcut.change"));
       setAttrIfChanged(change, "aria-pressed", capturing ? "true" : "false");
     }
-    if (reset) reset.disabled = capturing || busy || confirming || isDefaultPauseShortcut(shortcut);
+    if (reset) {
+      reset.disabled = capturing || busy || confirming || isDefaultPauseShortcut(shortcut);
+      reset.hidden = isDefaultPauseShortcut(shortcut);
+    }
     const feedback = document.getElementById("pause-shortcut-feedback");
     if (!feedback) return;
     let html = "";
@@ -5576,6 +5663,14 @@
     );
   }
 
+  function isPauseShortcutAreaPointer(event) {
+    return (
+      event.button === 0 &&
+      event.target instanceof Element &&
+      Boolean(event.target.closest("[data-settings-area]"))
+    );
+  }
+
   function isPauseShortcutClosePointer(event) {
     return (
       event.button === 0 &&
@@ -5630,9 +5725,9 @@
       type,
       (event) => {
         if (pauseShortcutUi.mode !== "capturing") return;
-        if (isPauseShortcutClosePointer(event)) {
-          // Fechar o painel encerra a captura e o clique normal de fechar
-          // segue para o diálogo.
+        if (isPauseShortcutClosePointer(event) || isPauseShortcutAreaPointer(event)) {
+          // Fechar o painel ou trocar de área encerra a captura e o clique
+          // normal segue para o controle acionado.
           cancelActivePauseShortcutCaptureFromUi();
           return;
         }

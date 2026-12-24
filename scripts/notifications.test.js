@@ -23,18 +23,18 @@ const i18n = Object.fromEntries(
 test("Notifications section and both independent lines exist in all languages", () => {
   const expected = {
     "pt-BR": {
-      section: "Notificações",
-      pause: "Pausar / Retomar",
+      section: "Sons",
+      pause: "Pausar e retomar",
       macro: "Ativar macro",
     },
     es: {
-      section: "Notificaciones",
-      pause: "Pausar / Reanudar",
+      section: "Sonidos",
+      pause: "Pausar y reanudar",
       macro: "Activar macro",
     },
     en: {
-      section: "Notifications",
-      pause: "Pause / Resume",
+      section: "Sounds",
+      pause: "Pause and resume",
       macro: "Macro activation",
     },
   };
