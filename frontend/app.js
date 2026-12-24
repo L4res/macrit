@@ -364,6 +364,8 @@
   const SVG_ICON_PATHS = {
     close: '<path d="M6 6l12 12M18 6L6 18"/>',
     import_export: '<path d="M8 6v16M16 6v16M4 12h16M12 4l-4 4 4 4M20 12l-4 4 4 4"/>',
+    export_profile:
+      '<path d="M5.5 6V3a1 1 0 0 1 1-1h8l5 5v14a1 1 0 0 1-1 1h-12a1 1 0 0 1-1-1v-3"/><path d="M14.5 2v5h5"/><path d="M12.5 12H2.5M5.5 9l-3 3 3 3"/>',
     delete:
       '<path d="M5 7h14"/><path d="M9 7V5a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/><path d="M7 7l1 12a1 1 0 0 0 1 1h6a1 1 0 0 0 1-1l1-12"/><path d="M10 11v6M14 11v6"/>',
     edit: '<path d="M4 20l1-5L16 4l4 4L9 19l-5 1z"/><path d="M14 6l4 4"/>',
@@ -373,8 +375,8 @@
       '<path d="M9 15l6-6"/><path d="M10.5 6.5l1.8-1.8a3.5 3.5 0 0 1 5 5l-1.8 1.8"/><path d="M13.5 17.5l-1.8 1.8a3.5 3.5 0 0 1-5-5l1.8-1.8"/><path d="M4 4l16 16"/>',
   };
 
-  function iconSvg(name, cls = "") {
-    return `<svg class="icon-svg ${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">${SVG_ICON_PATHS[name]}</svg>`;
+  function iconSvg(name, cls = "", strokeWidth = "2") {
+    return `<svg class="icon-svg ${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${strokeWidth}" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">${SVG_ICON_PATHS[name]}</svg>`;
   }
 
   function infoIcon() {
@@ -2263,7 +2265,7 @@
       <button type="button" class="menu-item" style="color:var(--primary)" data-export-profile
         title="${esc(t("device.exportProfileTooltip", { name: activeProfile()?.name || "Default" }))}"
         aria-label="${esc(t("device.exportProfileTooltip", { name: activeProfile()?.name || "Default" }))}">
-        ${icon("import_export")}<span style="font-weight:600">${esc(t("device.exportProfile"))}</span>
+        ${iconSvg("export_profile", "", "1.8")}<span style="font-weight:600">${esc(t("device.exportProfile"))}</span>
       </button>`;
   }
 
