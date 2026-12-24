@@ -2591,6 +2591,14 @@
     return device === "keyboard" ? "keyboard" : "mouse";
   }
 
+  function isLockedKeyboardKey(id) {
+    return Boolean(KEYBOARD_LAYOUT_DATA && KEYBOARD_LAYOUT_DATA.isLockedKey && KEYBOARD_LAYOUT_DATA.isLockedKey(id));
+  }
+
+  function lockedKeyTooltip() {
+    return t("keyboard.fnLockedTooltip");
+  }
+
   function deviceButtonLabel(id) {
     return S.device === "mouse" ? mouseKeyLabel(id) : keyLabel(id);
   }
@@ -3050,9 +3058,12 @@
       const target = under ? under.closest("[data-device-key]") : null;
       const key = target ? target.dataset.deviceKey : null;
       const isMouse = S.device === "mouse";
-      const forbidden = isMouse && key === "M1";
+      const lockedKeyboard = S.device === "keyboard" && Boolean(key) && isLockedKeyboardKey(key);
+      const forbidden = (isMouse && key === "M1") || lockedKeyboard;
       const valid =
-        target && !(isMouse && (key === "M1" || !["M2", "M3", "M4", "M5"].includes(key)));
+        target &&
+        !forbidden &&
+        !(isMouse && !["M2", "M3", "M4", "M5"].includes(key));
       const next = valid ? target : null;
       if (next !== hovered || key !== dropKey) {
         clearHover();
@@ -3062,6 +3073,8 @@
       }
       if (isMouse) {
         setMouseDragUi(dropKey, forbidden, moveEvent.clientX, moveEvent.clientY);
+      } else {
+        document.body.style.cursor = lockedKeyboard ? "not-allowed" : "";
       }
     };
 
@@ -3403,10 +3416,6 @@
 
   function keyboardKeyMarkup(id, layout, style = "", extraClass = "") {
     const label = keyLabel(id, layout);
-    const state = bindingState("keyboard", id);
-    const cls = state.kind === "macro" ? "bound" : state.kind === "disabled" ? "disabled" : "";
-    const macroName = state.kind === "macro" ? state.macro.name : "";
-    const title = `${label}${macroName ? ` — ${macroName}` : state.kind === "disabled" ? ` — ${t("macro.infoDisabled")}` : ""}`;
     const compactLabel =
       label.length > 5 || ["ScrollLock", "PrintScreen", "Pause"].includes(id);
     // Só o layout espanhol ajusta a fonte ao espaço real da tecla. Assim os
@@ -3418,6 +3427,17 @@
     const fitStyle = fitLabel ? `--label-chars:${fit.chars};` : "";
     const mainClass = `key-main${compactLabel ? " key-compact" : ""}`;
     const buttonStyle = `${style}${style ? ";" : ""}${fitStyle}`;
+    if (isLockedKeyboardKey(id)) {
+      const tooltip = lockedKeyTooltip();
+      return `<button type="button" class="kb-key locked ${extraClass}${fitClass}" data-device-key="${esc(id)}" data-locked-key="true" aria-disabled="true" aria-label="${esc(`${label}: ${tooltip}`)}" data-tooltip="${esc(tooltip)}" style="${buttonStyle}">
+      <span class="${mainClass}">${esc(label)}</span>
+      <span class="key-lock" aria-hidden="true">${icon("lock")}</span>
+    </button>`;
+    }
+    const state = bindingState("keyboard", id);
+    const cls = state.kind === "macro" ? "bound" : state.kind === "disabled" ? "disabled" : "";
+    const macroName = state.kind === "macro" ? state.macro.name : "";
+    const title = `${label}${macroName ? ` — ${macroName}` : state.kind === "disabled" ? ` — ${t("macro.infoDisabled")}` : ""}`;
     return `<button type="button" class="kb-key ${cls} ${extraClass}${fitClass}" data-device-key="${esc(id)}" style="${buttonStyle}" title="${esc(title)}">
       <span class="${mainClass}">${esc(label)}</span>
       ${macroName ? `<span class="key-macro">${esc(macroName)}</span>` : ""}
@@ -3526,14 +3546,22 @@
       });
     }
     root.querySelectorAll("[data-device-key]").forEach((el) => {
+      const isLockedTarget = () =>
+        (S.device === "keyboard" && isLockedKeyboardKey(el.dataset.deviceKey)) ||
+        (S.device === "mouse" && el.dataset.deviceKey === "M1");
       el.addEventListener("dragover", (event) => {
-        if (S.device === "mouse" && el.dataset.deviceKey === "M1") return;
+        if (isLockedTarget()) return;
         event.preventDefault();
         event.dataTransfer.dropEffect = "copy";
         el.classList.add("dragover");
       });
       el.addEventListener("dragleave", () => el.classList.remove("dragover"));
       el.addEventListener("drop", async (event) => {
+        if (S.device === "keyboard" && isLockedKeyboardKey(el.dataset.deviceKey)) {
+          event.preventDefault();
+          el.classList.remove("dragover");
+          return;
+        }
         event.preventDefault();
         el.classList.remove("dragover");
         const macroId = event.dataTransfer.getData("text/plain") || S.dragMacroId;
@@ -3545,6 +3573,10 @@
           return;
         }
         const key = el.dataset.deviceKey;
+        if (S.device === "keyboard" && isLockedKeyboardKey(key)) {
+          toast(lockedKeyTooltip(), "error");
+          return;
+        }
         if (S.device === "mouse") {
           const callout = root.querySelector
             ? root.querySelector(`.callout[data-callout-key="${key}"]`)
@@ -3585,6 +3617,10 @@
       toast(t("device.m1CannotMacro"), "error");
       return;
     }
+    if (S.device === "keyboard" && isLockedKeyboardKey(buttonId)) {
+      toast(lockedKeyTooltip(), "error");
+      return;
+    }
     if (pauseShortcutBlocksBinding(S.device, buttonId)) {
       toast(t("pauseShortcut.errorBindingReserved"), "error");
       return;
@@ -3603,6 +3639,10 @@
   }
 
   function openButtonDialog(buttonId) {
+    if (S.device === "keyboard" && isLockedKeyboardKey(buttonId)) {
+      toast(lockedKeyTooltip(), "error");
+      return;
+    }
     const label = deviceButtonLabel(buttonId);
     const state = bindingState(S.device, buttonId);
     const current =
@@ -3672,6 +3712,10 @@
   function openMacroPicker(buttonId) {
     if (S.device === "mouse" && buttonId === "M1") {
       toast(t("device.m1CannotMacro"), "error");
+      return;
+    }
+    if (S.device === "keyboard" && isLockedKeyboardKey(buttonId)) {
+      toast(lockedKeyTooltip(), "error");
       return;
     }
     if (pauseShortcutBlocksBinding(S.device, buttonId)) {
@@ -4031,6 +4075,10 @@
   }
 
   function updateKeyboardKeyElement(el, key) {
+    if (isLockedKeyboardKey(key)) {
+      el.classList.add("locked");
+      return;
+    }
     const layout = keyboardSettings().layout;
     const label = keyLabel(key, layout);
     const state = bindingState("keyboard", key);

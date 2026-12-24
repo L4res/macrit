@@ -313,6 +313,8 @@ window.MacritI18n.es = {
   "keyboard.layoutAria": "Distribución del teclado",
   "keyboard.profileSize": "Tamaño del teclado",
   "keyboard.profileLayout": "Distribución del teclado",
+  "keyboard.fnLockedTooltip": "La tecla Fn la gestiona el propio teclado y no llega a Windows",
+  "keyboard.metaRightUnavailable": "La tecla Win derecha no puede recibir nuevos vínculos.",
 
   "profileDialog.title": "Crear nuevo perfil",
   "profileDialog.subtitle": "Cada perfil guarda sus propias macros y asignaciones.",

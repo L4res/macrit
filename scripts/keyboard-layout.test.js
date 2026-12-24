@@ -154,7 +154,7 @@ test("rótulos do layout latino batem tecla por tecla", () => {
     AltLeft: "Alt",
     Space: "Espacio",
     AltRight: "Alt Gr",
-    MetaRight: "Win",
+    Fn: "Fn",
     ContextMenu: "Menu",
     ControlRight: "Ctrl",
     PrintScreen: "Impr Pant",
@@ -195,6 +195,10 @@ test("rótulos do layout latino batem tecla por tecla", () => {
   for (const id of visibleIds("latinAmericanQwerty")) {
     assert.ok(Object.prototype.hasOwnProperty.call(expected, id), `sem rótulo previsto: ${id}`);
   }
+  // A Win direita continua resolvível para vínculos antigos e gravação.
+  assert.equal(labelOf("MetaRight", "latinAmericanQwerty"), "Win D");
+  assert.equal(labelOf("MetaRight", "abnt2"), "Win D");
+  assert.equal(labelOf("MetaRight", "usQwerty"), "Win D");
 });
 
 test("ABNT2 e US QWERTY mantêm os rótulos atuais", () => {
@@ -274,6 +278,65 @@ test("o Enter tem o mesmo button_id e a geometria correta nos três layouts", ()
   const us = kb.keyRowsForLayout("usQwerty");
   assert.deepEqual(us[3].at(-1), ["Enter", 2.25]);
   assert.equal(kb.hasTallEnter("usQwerty"), false);
+});
+
+test("Fn ocupa o lugar da Win direita nos três layouts e tamanhos, bloqueada e com as fileiras intactas", () => {
+  for (const layout of LAYOUTS) {
+    const rows = kb.keyRowsForLayout(layout);
+    assert.deepEqual(rows[5].at(-3), ["Fn", 1.25], `${layout}: posição/largura da Fn`);
+    assert.ok(
+      !visibleIds(layout).includes("MetaRight"),
+      `${layout}: MetaRight não deve mais aparecer como tecla do mapa`,
+    );
+    assert.equal(kb.keyLabel("Fn", layout, translate), "Fn");
+    assert.equal(kb.keyBadgeLabel("Fn", layout, translate), "Fn");
+    assert.equal(kb.isLockedKey("Fn"), true);
+    assert.equal(kb.isLockedKey("MetaLeft"), false);
+    assert.equal(kb.isLockedKey("MetaRight"), false);
+
+    // A mesma fileira inferior aparece nos tamanhos 100%, 80% e 60%.
+    for (const size of ["100", "80", "60"]) {
+      const visibleRows = size === "60" ? rows.slice(1) : rows;
+      const flat = visibleRows.flat();
+      assert.deepEqual(
+        flat.find(([id]) => id === "Fn"),
+        ["Fn", 1.25],
+        `${layout} ${size}%: Fn deve estar presente e bloqueada`,
+      );
+      assert.ok(
+        !flat.some(([id]) => id === "MetaRight"),
+        `${layout} ${size}%: MetaRight não deve aparecer no mapa`,
+      );
+      visibleRows.forEach((row, index) => {
+        assert.ok(
+          Math.abs(rowUnits(row) - 15) < EPSILON,
+          `${layout} ${size}%: fileira ${index} alterou a largura`,
+        );
+      });
+    }
+  }
+});
+
+test("vínculo antigo em MetaRight é preservado e rótulos usam Win D", () => {
+  const binding = {
+    profileId: "default",
+    device: "keyboard",
+    buttonId: "MetaRight",
+    macroId: "m1",
+    disabled: false,
+  };
+  const snapshot = JSON.stringify(binding);
+
+  for (const layout of LAYOUTS) {
+    assert.equal(kb.keyLabel("MetaRight", layout, translate), "Win D");
+    assert.equal(kb.keyBadgeLabel("MetaRight", layout, translate), "Win D");
+    // O ID antigo continua conhecido e fora da lista de teclas bloqueadas.
+    assert.equal(kb.isLockedKey(binding.buttonId), false);
+  }
+
+  assert.equal(JSON.stringify(binding), snapshot);
+  assert.ok(kb.LOCKED_KEY_IDS.includes("Fn"));
+  assert.ok(!kb.LOCKED_KEY_IDS.includes("MetaRight"));
 });
 
 test("trocar de layout não altera vínculos e mantém tecla ausente resolvível", () => {

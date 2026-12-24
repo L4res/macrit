@@ -266,6 +266,12 @@ pub fn pause_shortcut_blocks_binding(
     shortcut_device(&shortcut.key) == *device && shortcut.key == button_id
 }
 
+/// O Fn é tratado pelo próprio teclado e a Win direita não recebe vínculos
+/// novos; vínculos antigos de MetaRight continuam carregados e executáveis.
+pub fn keyboard_binding_forbidden(button_id: &str) -> bool {
+    matches!(button_id, "Fn" | "MetaRight")
+}
+
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct PauseShortcutConflict {
@@ -1446,5 +1452,24 @@ mod tests {
         data.pause_shortcut = shortcut(false, false, false, "M1");
         data.normalize();
         assert_eq!(data.pause_shortcut, default_pause_shortcut());
+    }
+
+    #[test]
+    fn fn_and_new_right_windows_bindings_are_forbidden_but_legacy_meta_right_stays_valid() {
+        assert!(keyboard_binding_forbidden("Fn"));
+        assert!(keyboard_binding_forbidden("MetaRight"));
+        assert!(!keyboard_binding_forbidden("MetaLeft"));
+        assert!(!keyboard_binding_forbidden("KeyA"));
+
+        // Um arquivo antigo com vínculo em MetaRight continua desserializando
+        // e o ID permanece reconhecido pelo mapeamento de teclas.
+        let binding: Binding = serde_json::from_str(
+            r#"{"profileId":"default","device":"keyboard","buttonId":"MetaRight","macroId":"m1","disabled":false}"#,
+        )
+        .unwrap();
+        assert_eq!(binding.button_id, "MetaRight");
+        assert!(keys::is_known_keyboard_id(&binding.button_id));
+        assert_eq!(keys::vk_from_id("MetaRight"), Some(0x5C));
+        assert_eq!(keys::id_from_vk(0x5C), "MetaRight");
     }
 }

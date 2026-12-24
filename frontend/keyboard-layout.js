@@ -56,7 +56,10 @@
     Pause: "Pause",
     NumLock: "Num",
     MetaLeft: "Win",
-    MetaRight: "Win",
+    // A Win direita continua existindo para gravar/executar macros e para
+    // vínculos antigos, mas a posição no mapa passou a ser a tecla Fn.
+    MetaRight: "Win D",
+    Fn: "Fn",
     ContextMenu: "Menu",
     NumpadAdd: "+",
     NumpadSubtract: "-",
@@ -104,7 +107,7 @@
       Pause: "Pausa",
       NumLock: "Bloq Num",
       MetaLeft: "Win",
-      MetaRight: "Win",
+      MetaRight: "Win D",
       ContextMenu: "Menu",
       Backquote: "º",
       Minus: "'",
@@ -210,7 +213,7 @@
       ["AltLeft", 1.25],
       ["Space", 6.25],
       ["AltRight", 1.25],
-      ["MetaRight", 1.25],
+      ["Fn", 1.25],
       ["ContextMenu", 1.25],
       ["ControlRight", 1.25],
     ],
@@ -374,8 +377,19 @@
     ShiftRight: "Shft",
     ScrollLock: "Scrl",
     PrintScreen: "PrtS",
+    // Vínculos antigos salvos em MetaRight continuam visíveis e desvinculáveis.
+    MetaRight: "Win D",
+    Fn: "Fn",
     ContextMenu: "Menu",
   };
+
+  // Teclas desenhadas no mapa que são tratadas pelo próprio teclado e não
+  // recebem macros nem vínculos novos.
+  const LOCKED_KEY_IDS = ["Fn"];
+
+  function isLockedKey(id) {
+    return LOCKED_KEY_IDS.includes(id);
+  }
 
   const BADGE_LAYOUT_LABELS = {
     latinAmericanQwerty: {
@@ -461,6 +475,8 @@
     NUMPAD_KEYS,
     BADGE_KEY_LABELS,
     BADGE_LAYOUT_LABELS,
+    LOCKED_KEY_IDS,
+    isLockedKey,
     keyRowsForLayout,
     hasTallEnter,
     keyLabel,

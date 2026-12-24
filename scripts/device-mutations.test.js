@@ -501,6 +501,66 @@ test(
       await waitForApp(cdp);
       await evaluate(cdp, PAGE_HELPERS);
 
+      // Fn replaces MetaRight visually, is locked like mouse M1 and cannot be
+      // opened or receive a drag/drop binding.
+      const fnCheck = await evaluate(
+        cdp,
+        `(async () => {
+          const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+          const fn = document.querySelector('.keyboard-wrap [data-device-key="Fn"]');
+          const before = window.__MACRIT_TEST__.state.bindings.length;
+          const tooltip = fn?.dataset.tooltip || "";
+          const dragover = new Event("dragover", { bubbles: true, cancelable: true });
+          fn.dispatchEvent(dragover);
+          const drop = new Event("drop", { bubbles: true, cancelable: true });
+          drop.dataTransfer = { getData: () => "m2" };
+          fn.dispatchEvent(drop);
+          await wait(50);
+          fn.click();
+          await wait(30);
+          const result = {
+            exists: Boolean(fn),
+            label: fn?.querySelector(".key-main")?.textContent || "",
+            locked: Boolean(fn?.classList.contains("locked")),
+            ariaDisabled: fn?.getAttribute("aria-disabled"),
+            tooltip,
+            hasLockIcon: Boolean(fn?.querySelector(".key-lock")),
+            cursor: fn ? getComputedStyle(fn).cursor : "",
+            flexGrow: fn ? fn.style.flexGrow : "",
+            dragoverPrevented: dragover.defaultPrevented,
+            bindingsBefore: before,
+            bindingsAfter: window.__MACRIT_TEST__.state.bindings.length,
+            fnBound: Boolean(fn?.classList.contains("bound")),
+            modalOpen: Boolean(document.querySelector("#modal-root .modal")),
+            toast: (document.querySelector("#toast-root")?.textContent || "").trim(),
+            metaRightVisible: Boolean(document.querySelector('.keyboard-wrap [data-device-key="MetaRight"]')),
+          };
+          document.getElementById("toast-root").innerHTML = "";
+          return result;
+        })()`,
+      );
+      assert.equal(
+        fnCheck.toast.includes("O Fn é tratado pelo próprio teclado e não chega ao Windows"),
+        true,
+      );
+      delete fnCheck.toast;
+      assert.deepEqual(fnCheck, {
+        exists: true,
+        label: "Fn",
+        locked: true,
+        ariaDisabled: "true",
+        tooltip: "O Fn é tratado pelo próprio teclado e não chega ao Windows",
+        hasLockIcon: true,
+        cursor: "not-allowed",
+        flexGrow: "1.25",
+        dragoverPrevented: false,
+        bindingsBefore: 1,
+        bindingsAfter: 1,
+        fnBound: false,
+        modalOpen: false,
+        metaRightVisible: false,
+      });
+
       // Prepare search and sidebar scroll so every later step can verify that
       // they survive the incremental updates.
       await evaluate(

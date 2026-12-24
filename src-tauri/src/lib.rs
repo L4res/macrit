@@ -12,8 +12,9 @@ mod updater;
 use engine::Engine;
 use crate::export::export_profile;
 use model::{
-    default_pause_shortcut, normalize_keyboard_layout, normalize_keyboard_size, normalize_language,
-    pause_shortcut_blocks_binding, pause_shortcut_conflicts, pause_shortcut_warnings,
+    default_pause_shortcut, keyboard_binding_forbidden, normalize_keyboard_layout,
+    normalize_keyboard_size, normalize_language, pause_shortcut_blocks_binding,
+    pause_shortcut_conflicts, pause_shortcut_warnings,
     validate_actions_for_type, validate_pause_shortcut, Action, AppData, Binding, Device, Macro,
     MacroType, PauseShortcut, PauseShortcutApplyResult, PauseShortcutCaptureStatus, Profile,
     PublicState, RecordingStatus, StartupWarning, DEFAULT_KEYBOARD_LAYOUT, DEFAULT_KEYBOARD_SIZE,
@@ -363,6 +364,12 @@ fn set_binding(
 ) -> Result<(), String> {
     if device == Device::Mouse && button_id == "M1" {
         return Err("O clique primário (M1) não pode receber macros.".into());
+    }
+    if device == Device::Keyboard && keyboard_binding_forbidden(&button_id) {
+        if button_id == "Fn" {
+            return Err("i18n:keyboard.fnLockedTooltip".into());
+        }
+        return Err("i18n:keyboard.metaRightUnavailable".into());
     }
     let mut data = state.data.lock().unwrap();
     if pause_shortcut_blocks_binding(&data.pause_shortcut, &device, &button_id) {

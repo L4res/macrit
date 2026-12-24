@@ -229,7 +229,7 @@ pub fn label_for_id(id: &str) -> String {
         "Pause" => Some("Pause"),
         "NumLock" => Some("Num"),
         "MetaLeft" => Some("Win"),
-        "MetaRight" => Some("Win"),
+        "MetaRight" => Some("Win D"),
         "ContextMenu" => Some("Menu"),
         "NumpadAdd" => Some("Num +"),
         "NumpadSubtract" => Some("Num -"),
@@ -338,6 +338,15 @@ mod tests {
         assert_eq!(vk_from_id("PrintScreen"), Some(0x2C));
         assert_eq!(id_from_vk(0x2C), "PrintScreen");
         assert_eq!(label_for_id("PrintScreen"), "Print");
+    }
+
+    #[test]
+    fn right_windows_keeps_its_legacy_id_and_distinct_label() {
+        assert_eq!(vk_from_id("MetaRight"), Some(0x5C));
+        assert_eq!(id_from_vk(0x5C), "MetaRight");
+        assert_eq!(label_for_id("MetaRight"), "Win D");
+        assert_eq!(vk_from_id("Fn"), None);
+        assert!(!is_known_keyboard_id("Fn"));
     }
 
     #[test]
