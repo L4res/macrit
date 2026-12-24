@@ -833,6 +833,19 @@ pub struct PauseShortcutApplyResult {
     pub conflicts: Vec<PauseShortcutConflict>,
 }
 
+/// Result of the last `RegisterHotKey` attempt for the pause/resume shortcut.
+/// `error` is an i18n key and `shortcut` is the shortcut that failed, so the
+/// frontend can show a translated warning and ask the user to choose another.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct PauseHotkeyStatus {
+    pub failed: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub shortcut: Option<PauseShortcut>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RecordingStatus {

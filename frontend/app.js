@@ -181,6 +181,8 @@
     closeToTray: false,
     startWithWindows: false,
     pauseShortcut: { ctrl: true, alt: false, shift: true, key: "KeyM" },
+    pauseHotkeyStatus: { failed: false, shortcut: null, error: null, signature: "" },
+    pauseHotkeyToastSignature: "",
     soundVolume: 50,
     soundLastVolume: 50,
     macroSoundVolume: 50,
@@ -622,6 +624,68 @@
     });
   }
 
+  function pauseHotkeyStatusFromBackend(status) {
+    if (status && status.failed && status.shortcut) {
+      const shortcut = normalizePauseShortcut(status.shortcut);
+      return {
+        failed: true,
+        shortcut,
+        error: status.error || "pauseShortcut.errorRegisterFailed",
+        signature: `${shortcut.ctrl ? 1 : 0}${shortcut.alt ? 1 : 0}${shortcut.shift ? 1 : 0}:${shortcut.key}`,
+      };
+    }
+    return { failed: false, shortcut: null, error: null, signature: "" };
+  }
+
+  function pauseHotkeyFailureMessage(status) {
+    return t(status.error || "pauseShortcut.errorRegisterFailed", {
+      shortcut: formatPauseShortcut(status.shortcut),
+    });
+  }
+
+  function applyPauseHotkeyStatus(status, toastOnFailure) {
+    const next = pauseHotkeyStatusFromBackend(status);
+    S.pauseHotkeyStatus = next;
+    if (next.failed && toastOnFailure && next.signature !== S.pauseHotkeyToastSignature) {
+      S.pauseHotkeyToastSignature = next.signature;
+      toast(pauseHotkeyFailureMessage(next), "error");
+    } else if (!next.failed) {
+      S.pauseHotkeyToastSignature = "";
+    }
+    renderPauseShortcutUi();
+  }
+
+  async function fetchPauseHotkeyStatus() {
+    try {
+      return await invoke("pause_hotkey_status");
+    } catch {
+      return null;
+    }
+  }
+
+  async function refreshPauseHotkeyStatus(options = {}) {
+    const status = await fetchPauseHotkeyStatus();
+    if (!status) return;
+    applyPauseHotkeyStatus(status, Boolean(options.toastOnFailure));
+  }
+
+  function schedulePauseHotkeyStatusRefresh(attempts = 6) {
+    const check = async (remaining) => {
+      const status = await fetchPauseHotkeyStatus();
+      if (!status) return;
+      if (status.failed) {
+        applyPauseHotkeyStatus(status, true);
+        return;
+      }
+      if (remaining > 1) {
+        setTimeout(() => check(remaining - 1), 50);
+        return;
+      }
+      applyPauseHotkeyStatus(status, false);
+    };
+    setTimeout(() => check(attempts), 50);
+  }
+
   function basename(path) {
     if (!path) return "";
     const parts = String(path).split(/[\\/]/);
@@ -1031,6 +1095,7 @@
       dialogClass: "settings-modal",
     });
     bindSettingsDialog(modal);
+    refreshPauseHotkeyStatus({ toastOnFailure: false });
   }
 
   function bindSettingsButton() {
@@ -1195,6 +1260,8 @@
       html = pauseShortcutConfirmationMarkup();
     } else if (!busy && pauseShortcutUi.error) {
       html = `<p class="shortcut-inline-error" role="alert">${esc(translatePauseShortcutMessage(pauseShortcutUi.error))}</p>`;
+    } else if (!busy && S.pauseHotkeyStatus?.failed) {
+      html = `<p class="shortcut-inline-error" role="alert">${esc(pauseHotkeyFailureMessage(S.pauseHotkeyStatus))}</p>`;
     }
     feedback.hidden = !html;
     if (feedback.dataset.pauseHtml !== html) {
@@ -1311,6 +1378,8 @@
     }
     if (result && result.saved) {
       S.pauseShortcut = normalizePauseShortcut(result.shortcut);
+      S.pauseHotkeyStatus = { failed: false, shortcut: null, error: null, signature: "" };
+      S.pauseHotkeyToastSignature = "";
       refreshPauseShortcutLabels();
     }
     if (token !== pauseShortcutUiToken) return;
@@ -1333,6 +1402,7 @@
     resetPauseShortcutUi();
     renderPauseShortcutUi();
     toast(t(isReset ? "settings.pauseShortcut.resetSaved" : "settings.pauseShortcut.saved"));
+    schedulePauseHotkeyStatusRefresh();
   }
 
   async function resetPauseShortcut() {
@@ -1621,6 +1691,7 @@
     if (target && target.isConnected && typeof target.focus === "function") {
       target.focus({ preventScroll: true });
     }
+    setTimeout(reportPauseShortcutFocus, 0);
   }
 
   function errorBox(el, message) {
@@ -5572,112 +5643,30 @@
     return false;
   }
 
-  // Foreground fallback for the normal Pause/Resume shortcut. The WebView2
-  // hook can consume a single key before the global hook sees it, so the page
-  // reports only the configured shortcut key/button; the backend deduplicates
-  // it with the hook via `pause_hotkey_down`. Capture and macro recording have
-  // their own listeners and keep the current shortcut suspended as before.
-  const SHORTCUT_MODIFIER_CODES = new Set([
-    "ControlLeft",
-    "ControlRight",
-    "ShiftLeft",
-    "ShiftRight",
-    "AltLeft",
-    "AltRight",
-    "MetaLeft",
-    "MetaRight",
-  ]);
-
-  window.addEventListener(
-    "keydown",
-    (event) => {
-      if (!PauseShortcut) return;
-      if (pauseShortcutUi.mode === "capturing" || S.editor?.recording) return;
-      const shortcut = normalizePauseShortcut(S.pauseShortcut);
-      if (PauseShortcut.isMouseButton(shortcut.key)) return;
-      if (shortcut.hasModifiers() && SHORTCUT_MODIFIER_CODES.has(event.code)) {
-        // Keeps the backend modifier state in sync even if the WebView2 hook
-        // preempts the global hook for these keys.
-        invoke("record_ui_key", { id: event.code, down: true }).catch(() => {});
-        return;
-      }
-      if (!PauseShortcut.eventModifiersMatch(shortcut, event)) return;
-      const action = PauseShortcut.classifyEvent(shortcut, {
-        id: event.code,
-        device: "keyboard",
-        repeat: event.repeat,
-        appFocused: true,
-        textFieldFocused:
-          isTextInputElement(event.target) || isTextInputElement(document.activeElement),
-      });
-      if (action !== "toggle") return;
-      if (shortcut.hasModifiers()) {
-        event.preventDefault();
-        event.stopImmediatePropagation();
-      }
-      invoke("record_ui_key", { id: event.code, down: true }).catch(() => {});
-    },
-    true,
-  );
-
-  window.addEventListener(
-    "keyup",
-    (event) => {
-      if (!PauseShortcut) return;
-      if (pauseShortcutUi.mode === "capturing" || S.editor?.recording) return;
-      const shortcut = normalizePauseShortcut(S.pauseShortcut);
-      if (PauseShortcut.isMouseButton(shortcut.key)) return;
-      if (shortcut.hasModifiers() && SHORTCUT_MODIFIER_CODES.has(event.code)) {
-        invoke("record_ui_key", { id: event.code, down: false }).catch(() => {});
-        return;
-      }
-      const action = PauseShortcut.classifyEvent(shortcut, {
-        id: event.code,
-        device: "keyboard",
-        appFocused: true,
-        textFieldFocused: false,
-      });
-      if (action !== "toggle") return;
-      if (shortcut.hasModifiers() && PauseShortcut.eventModifiersMatch(shortcut, event)) {
-        event.preventDefault();
-      }
-      invoke("record_ui_key", { id: event.code, down: false }).catch(() => {});
-    },
-    true,
-  );
-
-  function onPauseShortcutMouseFallback(event) {
-    if (!PauseShortcut) return;
-    if (pauseShortcutUi.mode === "capturing" || S.editor?.recording) return;
-    const shortcut = normalizePauseShortcut(S.pauseShortcut);
-    if (!PauseShortcut.isMouseButton(shortcut.key)) return;
-    const id = MOUSE_EVENT_BUTTONS[event.button];
-    if (!id) return;
-    const down = event.type === "mousedown";
-    if (down && !PauseShortcut.eventModifiersMatch(shortcut, event)) return;
-    const action = PauseShortcut.classifyEvent(shortcut, {
-      id,
-      device: "mouse",
-      appFocused: true,
-      textFieldFocused: false,
-    });
-    if (action !== "toggle") return;
-    if (shortcut.hasModifiers() && PauseShortcut.eventModifiersMatch(shortcut, event)) {
-      event.preventDefault();
-      event.stopImmediatePropagation();
-    }
-    invoke("record_ui_mouse", {
-      button: id,
-      down,
-    }).catch(() => {});
+  // Report whether focus is inside an editable text field so the backend can
+  // unregister a single-key RegisterHotKey while the user is typing. Window
+  // focus/blur also triggers a sync so the registration is removed as soon as
+  // Macrit stops being the foreground window.
+  function reportPauseShortcutFocus(forceOutside = false) {
+    const textFieldFocused =
+      !forceOutside &&
+      document.hasFocus() &&
+      isTextInputElement(document.activeElement);
+    invoke("set_pause_shortcut_focus", { textFieldFocused }).catch(() => {});
   }
 
-  ["mousedown", "mouseup"].forEach((type) => {
-    window.addEventListener(type, onPauseShortcutMouseFallback, true);
+  window.addEventListener("focus", () => {
+    reportPauseShortcutFocus();
+    schedulePauseHotkeyStatusRefresh();
+  });
+  document.addEventListener("focusin", () => reportPauseShortcutFocus());
+  document.addEventListener("focusout", () => {
+    setTimeout(() => reportPauseShortcutFocus(), 0);
   });
 
   window.addEventListener("blur", () => {
     if (pauseShortcutUi.mode === "capturing") cancelActivePauseShortcutCaptureFromUi();
+    reportPauseShortcutFocus(true);
   });
 
   document.addEventListener("visibilitychange", () => {

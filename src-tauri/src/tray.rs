@@ -23,9 +23,9 @@ const TRAY_QUIT_ID: &str = "tray-quit";
 
 fn labels(language: &str) -> (&'static str, &'static str, &'static str) {
     match language {
-        "en" => ("Open Macrit", "Pause/Resume macros", "Quit"),
-        "es" => ("Abrir Macrit", "Pausar/Reanudar macros", "Salir"),
-        _ => ("Abrir Macrit", "Pausar/Retomar macros", "Sair"),
+        "en" => ("Open Macrit", "Pause / Resume macros", "Quit"),
+        "es" => ("Abrir Macrit", "Pausar / Reanudar macros", "Salir"),
+        _ => ("Abrir Macrit", "Pausar / Retomar macros", "Sair"),
     }
 }
 

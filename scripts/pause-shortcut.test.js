@@ -85,81 +85,6 @@ test("pressed parts show modifiers and the main key in real time", () => {
   );
 });
 
-test("printable key table matches the backend typing rule", () => {
-  for (const id of [
-    "KeyA",
-    "KeyZ",
-    "Digit0",
-    "Digit9",
-    "Space",
-    "Minus",
-    "Comma",
-    "Period",
-    "Slash",
-    "Numpad5",
-    "NumpadDecimal",
-  ]) {
-    assert.equal(PauseShortcut.isPrintableKey(id), true, id);
-  }
-  for (const id of [
-    "F1",
-    "F12",
-    "ArrowUp",
-    "Tab",
-    "Enter",
-    "Escape",
-    "Delete",
-    "Home",
-    "ControlLeft",
-    "M2",
-  ]) {
-    assert.equal(PauseShortcut.isPrintableKey(id), false, id);
-  }
-});
-
-test("shortcut event policy table covers single key, combo and mouse in foreground, background and text fields", () => {
-  const single = shortcut(false, false, false, "KeyJ");
-  const fkey = shortcut(false, false, false, "F2");
-  const combo = shortcut(true, false, true, "KeyM");
-  const mouse = shortcut(false, false, false, "M3");
-  const table = [
-    // [shortcut, options, expected]
-    [single, { id: "KeyJ", device: "keyboard", appFocused: true, textFieldFocused: false }, "toggle"],
-    [single, { id: "KeyJ", device: "keyboard", appFocused: true, textFieldFocused: true }, "passthrough"],
-    [single, { id: "KeyJ", device: "keyboard", appFocused: false, textFieldFocused: true }, "toggle"],
-    [single, { id: "KeyJ", device: "keyboard", appFocused: true, textFieldFocused: false, repeat: true }, "ignore"],
-    [fkey, { id: "F2", device: "keyboard", appFocused: true, textFieldFocused: true }, "toggle"],
-    [combo, { id: "KeyM", device: "keyboard", appFocused: true, textFieldFocused: false }, "toggle"],
-    [combo, { id: "KeyM", device: "keyboard", appFocused: true, textFieldFocused: true }, "toggle"],
-    [combo, { id: "KeyM", device: "keyboard", appFocused: false, textFieldFocused: true }, "toggle"],
-    [mouse, { id: "M3", device: "mouse", appFocused: true, textFieldFocused: false }, "toggle"],
-    [mouse, { id: "M3", device: "mouse", appFocused: true, textFieldFocused: true }, "toggle"],
-    [mouse, { id: "M3", device: "mouse", appFocused: false, textFieldFocused: true }, "toggle"],
-    [single, { id: "KeyK", device: "keyboard", appFocused: true, textFieldFocused: false }, "ignore"],
-    [single, { id: "KeyJ", device: "mouse", appFocused: true, textFieldFocused: false }, "ignore"],
-    [combo, { id: "KeyM", device: "keyboard", appFocused: true, textFieldFocused: false, repeat: true }, "ignore"],
-  ];
-  for (const [value, options, expected] of table) {
-    assert.equal(
-      PauseShortcut.classifyEvent(value, options),
-      expected,
-      `${JSON.stringify(value)} ${JSON.stringify(options)}`,
-    );
-  }
-  assert.equal(
-    PauseShortcut.eventModifiersMatch(combo, { ctrlKey: true, altKey: false, shiftKey: true, metaKey: false }),
-    true,
-  );
-  assert.equal(
-    PauseShortcut.eventModifiersMatch(combo, { ctrlKey: true, altKey: false, shiftKey: false, metaKey: false }),
-    false,
-  );
-  assert.equal(
-    PauseShortcut.eventModifiersMatch(combo, { ctrlKey: true, altKey: false, shiftKey: true, metaKey: true }),
-    false,
-  );
-});
-
 test("device and reserved binding rules match the backend contract", () => {
   assert.equal(PauseShortcut.deviceForKey("KeyM"), "keyboard");
   assert.equal(PauseShortcut.deviceForKey("M2"), "mouse");
@@ -192,6 +117,7 @@ test("all interface languages define the shortcut strings and dynamic placeholde
     "pauseShortcut.errorM2NeedsModifier",
     "pauseShortcut.errorUnknownKey",
     "pauseShortcut.errorBindingReserved",
+    "pauseShortcut.errorRegisterFailed",
     "pauseShortcut.warningPrintable",
     "pauseShortcut.warningSystemCombo",
     "pauseShortcut.conflictIntro",
@@ -215,9 +141,24 @@ test("all interface languages define the shortcut strings and dynamic placeholde
   assert.equal(i18n["pt-BR"]["settings.shortcuts"], "Atalho");
   assert.equal(i18n.es["settings.shortcuts"], "Atajo");
   assert.equal(i18n.en["settings.shortcuts"], "Shortcut");
-  assert.equal(i18n["pt-BR"]["settings.pauseShortcut.title"], "Pausar/Retomar");
-  assert.equal(i18n.es["settings.pauseShortcut.title"], "Pausar/Reanudar");
-  assert.equal(i18n.en["settings.pauseShortcut.title"], "Pause/Resume");
+  assert.equal(i18n["pt-BR"]["settings.pauseShortcut.title"], "Pausar / Retomar");
+  assert.equal(i18n.es["settings.pauseShortcut.title"], "Pausar / Reanudar");
+  assert.equal(i18n.en["settings.pauseShortcut.title"], "Pause / Resume");
+  assert.equal(
+    i18n["pt-BR"]["device.pauseTooltip"],
+    "Pausar / Retomar todas as macros ({shortcut})",
+  );
+  assert.equal(
+    i18n.es["device.pauseTooltip"],
+    "Pausar / Reanudar todas las macros ({shortcut})",
+  );
+  assert.equal(
+    i18n.en["device.pauseTooltip"],
+    "Pause / Resume all macros ({shortcut})",
+  );
+  for (const language of languages) {
+    assert.match(i18n[language]["pauseShortcut.errorRegisterFailed"], /\{shortcut\}/);
+  }
   assert.doesNotMatch(appJs, /Ctrl\+Shift\+M/);
   assert.doesNotMatch(
     [i18n["pt-BR"], i18n.es, i18n.en]
@@ -240,10 +181,16 @@ test("settings load the helper before app.js and wire the Atalho section", () =>
   assert.ok(appJs.includes("reset_pause_shortcut"));
   assert.ok(appJs.includes("pauseShortcutBlocksBinding"));
   assert.ok(appJs.includes("refreshPauseShortcutLabels"));
-  // Foreground fallback for the normal shortcut (single key/combo/mouse).
-  assert.ok(appJs.includes("PauseShortcut.classifyEvent"));
-  assert.ok(appJs.includes("onPauseShortcutMouseFallback"));
+  // Focus/text-field reporting and registration-failure warning replace the
+  // old normal-shortcut webview fallback.
+  assert.ok(appJs.includes('invoke("set_pause_shortcut_focus"'));
+  assert.ok(appJs.includes('invoke("pause_hotkey_status"'));
+  assert.ok(appJs.includes("reportPauseShortcutFocus"));
+  assert.ok(appJs.includes("schedulePauseHotkeyStatusRefresh"));
   assert.ok(appJs.includes("isTextInputElement"));
+  assert.ok(!appJs.includes("PauseShortcut.classifyEvent"));
+  assert.ok(!appJs.includes("onPauseShortcutMouseFallback"));
+  assert.ok(!appJs.includes("SHORTCUT_MODIFIER_CODES"));
 });
 
 test("Atalho uses a single card with separate keycaps and aligned actions", () => {
@@ -258,7 +205,7 @@ test("Atalho uses a single card with separate keycaps and aligned actions", () =
   assert.ok(stylesCss.includes("@media (prefers-reduced-motion: reduce)"));
 });
 
-test("pause shortcut capture reuses the webview fallback and ends on blur/cancel", () => {
+test("pause shortcut capture listeners report keys, mouse and blur cancellation", () => {
   assert.ok(appJs.includes('invoke("record_ui_key", { id: event.code, down: true })'));
   assert.ok(appJs.includes('invoke("record_ui_key", { id: event.code, down: false })'));
   assert.ok(appJs.includes('invoke("record_ui_mouse"'));

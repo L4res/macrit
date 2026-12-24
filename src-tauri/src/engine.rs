@@ -27,10 +27,11 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CallNextHookEx, DispatchMessageW, GetAncestor, GetForegroundWindow, GetMessageW,
-    GetWindowThreadProcessId, PostThreadMessageW, SetWindowsHookExW, TranslateMessage,
-    UnhookWindowsHookEx, WindowFromPoint, GA_ROOT, KBDLLHOOKSTRUCT,
+    GetWindowThreadProcessId, PeekMessageW, PostThreadMessageW, SetWindowsHookExW,
+    TranslateMessage, UnhookWindowsHookEx, WindowFromPoint, GA_ROOT, KBDLLHOOKSTRUCT,
     LLKHF_EXTENDED, LLKHF_INJECTED,
-    LLMHF_INJECTED, MSG, MSLLHOOKSTRUCT, WH_KEYBOARD_LL, WH_MOUSE_LL, WM_APP, WM_HOTKEY,
+    LLMHF_INJECTED, MSG, MSLLHOOKSTRUCT, PM_NOREMOVE, WH_KEYBOARD_LL, WH_MOUSE_LL, WM_APP,
+    WM_HOTKEY,
     WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP,
     WM_MOUSEWHEEL, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SYSKEYDOWN, WM_SYSKEYUP, WM_XBUTTONDOWN,
     WM_XBUTTONUP,
@@ -109,20 +110,69 @@ fn mouse_physical_id(button: &str) -> String {
     format!("mouse:{button}")
 }
 
-/// A single printable key while the Macrit window is focused must be handled
-/// by the webview fallback so a focused text field can still receive typing
-/// (and the same key always toggles once the webview has the event). Modifier
-/// combos, mouse buttons and non-printable keys (F1-F12 etc.) stay on the hook.
-fn pause_shortcut_defers_to_webview(
+/// A single printable key while a text field of the Macrit window is focused
+/// must type instead of toggling pause/resume. The hotkey is unregistered in
+/// that state, and the low-level hook also lets the event pass through so an
+/// already-focused field never swallows the character.
+fn pause_shortcut_passes_through_text_field(
     shortcut: &PauseShortcut,
     id: &str,
     app_foreground: bool,
+    text_field_focused: bool,
 ) -> bool {
     app_foreground
+        && text_field_focused
         && !shortcut.has_modifiers()
         && !keys::is_mouse_button(&shortcut.key)
         && shortcut.key == id
         && keys::is_printable_key_id(id)
+}
+
+/// How the configured pause/resume shortcut is registered with Windows.
+/// Mouse buttons are hook-only; modifier combos are global; single keyboard
+/// keys are registered only while needed to get ahead of WebView2's hook.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PauseHotkeyKind {
+    None,
+    ModifierCombo,
+    SingleKey,
+}
+
+fn pause_hotkey_kind(shortcut: &PauseShortcut) -> PauseHotkeyKind {
+    if keys::is_mouse_button(&shortcut.key) || keys::vk_from_id(&shortcut.key).is_none() {
+        return PauseHotkeyKind::None;
+    }
+    if shortcut.has_modifiers() {
+        PauseHotkeyKind::ModifierCombo
+    } else {
+        PauseHotkeyKind::SingleKey
+    }
+}
+
+/// Single-key shortcuts use `RegisterHotKey` only while the Macrit window is
+/// foreground and focus is outside text fields. When Macrit loses focus the
+/// event must reach the other application (the global hook still toggles);
+/// in a text field it must type; during capture the new shortcut must reach
+/// the page. Modifier combos stay registered globally, but are also suspended
+/// during capture so the captured chord is not consumed by the old hotkey.
+fn pause_hotkey_should_register(
+    shortcut: &PauseShortcut,
+    app_foreground: bool,
+    text_field_focused: bool,
+    capture_active: bool,
+) -> bool {
+    if capture_active {
+        return false;
+    }
+    match pause_hotkey_kind(shortcut) {
+        PauseHotkeyKind::None => false,
+        PauseHotkeyKind::ModifierCombo => true,
+        PauseHotkeyKind::SingleKey => app_foreground && !text_field_focused,
+    }
+}
+
+struct PauseHotkeyFailure {
+    shortcut: PauseShortcut,
 }
 
 /// Saída de injeção de teclado/mouse. Em produção usa `SendInput`; nos testes
@@ -530,6 +580,8 @@ pub struct EngineShared {
     pause_hotkey_down: AtomicBool,
     pause_shortcut: Mutex<PauseShortcut>,
     pause_capture: Mutex<ShortcutCaptureState>,
+    text_field_focused: AtomicBool,
+    pause_hotkey_failure: Mutex<Option<PauseHotkeyFailure>>,
     // Modificadores do atalho rastreados pelo próprio hook. Complementam
     // GetAsyncKeyState, que em alguns drivers não reflete o estado durante o
     // callback de baixo nível.
@@ -581,6 +633,8 @@ impl Engine {
             pause_hotkey_down: AtomicBool::new(false),
             pause_shortcut: Mutex::new(initial_shortcut),
             pause_capture: Mutex::new(ShortcutCaptureState::default()),
+            text_field_focused: AtomicBool::new(false),
+            pause_hotkey_failure: Mutex::new(None),
             hotkey_ctrl_left: AtomicBool::new(false),
             hotkey_ctrl_right: AtomicBool::new(false),
             hotkey_shift_left: AtomicBool::new(false),
@@ -699,6 +753,18 @@ impl Engine {
 
     pub fn set_pause_shortcut(&self, shortcut: PauseShortcut) {
         self.shared.set_pause_shortcut(shortcut);
+    }
+
+    pub fn set_pause_shortcut_focus(&self, text_field_focused: bool) {
+        self.shared.set_text_field_focused(text_field_focused);
+    }
+
+    pub fn refresh_pause_hotkey(&self) {
+        self.shared.request_pause_hotkey_sync();
+    }
+
+    pub fn pause_hotkey_status(&self) -> crate::model::PauseHotkeyStatus {
+        self.shared.pause_hotkey_status()
     }
 
     pub fn start_pause_shortcut_capture(&self) -> PauseShortcutCaptureStatus {
@@ -823,15 +889,23 @@ impl EngineShared {
         self.pause_shortcut.lock().unwrap().clone()
     }
 
-    fn set_pause_shortcut(&self, shortcut: PauseShortcut) {
-        {
-            let mut current = self.pause_shortcut.lock().unwrap();
-            if *current == shortcut {
-                return;
-            }
-            *current = shortcut;
+    fn pause_hotkey_status(&self) -> crate::model::PauseHotkeyStatus {
+        let failure = self.pause_hotkey_failure.lock().unwrap();
+        match failure.as_ref() {
+            Some(failure) => crate::model::PauseHotkeyStatus {
+                failed: true,
+                shortcut: Some(failure.shortcut.clone()),
+                error: Some("pauseShortcut.errorRegisterFailed".to_string()),
+            },
+            None => crate::model::PauseHotkeyStatus {
+                failed: false,
+                shortcut: None,
+                error: None,
+            },
         }
-        self.pause_hotkey_down.store(false, Ordering::Relaxed);
+    }
+
+    fn request_pause_hotkey_sync(&self) {
         let thread_id = self.hook_thread_id.load(Ordering::Relaxed);
         if thread_id != 0 {
             unsafe {
@@ -845,14 +919,37 @@ impl EngineShared {
         }
     }
 
+    fn set_text_field_focused(&self, focused: bool) {
+        self.text_field_focused.store(focused, Ordering::Relaxed);
+        // Window focus/blur also calls this with the same text-field value:
+        // the actual foreground state is read when the hook thread syncs.
+        self.request_pause_hotkey_sync();
+    }
+
+    fn set_pause_shortcut(&self, shortcut: PauseShortcut) {
+        {
+            let mut current = self.pause_shortcut.lock().unwrap();
+            if *current == shortcut {
+                return;
+            }
+            *current = shortcut;
+        }
+        self.pause_hotkey_failure.lock().unwrap().take();
+        self.pause_hotkey_down.store(false, Ordering::Relaxed);
+        self.request_pause_hotkey_sync();
+    }
+
     fn capture_active(&self) -> bool {
         self.pause_capture.lock().unwrap().active
     }
 
-    /// The foreground webview fallback is the only reliable path for a single
-    /// printable key while Macrit is focused (the WebView2 hook can consume it
-    /// before ours). In that case the hook lets the event pass and the webview
-    /// decides, using the focused text-field rule, whether to toggle or type.
+    /// A single printable key while a text field of the Macrit window is
+    /// focused must type instead of toggling pause/resume. The hotkey is
+    /// unregistered in that state, and the low-level hook also lets the event
+    /// pass through so the field receives the character. When another hook
+    /// (e.g. WebView2) consumes the key first, `RegisterHotKey` delivers
+    /// `WM_HOTKEY` instead; a focused text field is unregistered precisely so
+    /// that does not happen there.
     fn handle_pause_shortcut_key(
         &self,
         vk: u16,
@@ -866,7 +963,12 @@ impl EngineShared {
             return None;
         }
         if from_hook
-            && pause_shortcut_defers_to_webview(&shortcut, id, self.app_is_foreground())
+            && pause_shortcut_passes_through_text_field(
+                &shortcut,
+                id,
+                self.app_is_foreground(),
+                self.text_field_focused.load(Ordering::Relaxed),
+            )
         {
             if !down {
                 self.pause_hotkey_down.store(false, Ordering::Relaxed);
@@ -1017,7 +1119,10 @@ impl EngineShared {
             ..ShortcutCaptureState::default()
         };
         self.pause_hotkey_down.store(false, Ordering::Relaxed);
-        self.capture_status_locked(&cap)
+        let status = self.capture_status_locked(&cap);
+        drop(cap);
+        self.request_pause_hotkey_sync();
+        status
     }
 
     fn cancel_pause_shortcut_capture(&self) -> PauseShortcutCaptureStatus {
@@ -1035,11 +1140,15 @@ impl EngineShared {
             cap.modifiers = RecordingModifiers::default();
             cap.swallow_escape_release = false;
         }
-        self.capture_status_locked(&cap)
+        let status = self.capture_status_locked(&cap);
+        drop(cap);
+        self.request_pause_hotkey_sync();
+        status
     }
 
     fn clear_pause_shortcut_capture(&self) {
         *self.pause_capture.lock().unwrap() = ShortcutCaptureState::default();
+        self.request_pause_hotkey_sync();
     }
 
     fn pause_shortcut_capture_status(&self) -> PauseShortcutCaptureStatus {
@@ -1094,6 +1203,7 @@ impl EngineShared {
                 cap.candidate = Some(shortcut);
                 cap.error = None;
                 cap.ended = Some("captured".into());
+                self.request_pause_hotkey_sync();
             }
             Err(code) => {
                 cap.candidate = None;
@@ -1146,6 +1256,7 @@ impl EngineShared {
             cap.attempt_started = false;
             cap.attempt_win = false;
             cap.swallow_escape_release = true;
+            self.request_pause_hotkey_sync();
             return true;
         } else if down {
             cap.error = None;
@@ -2344,13 +2455,20 @@ fn shortcut_debug_label(shortcut: &PauseShortcut) -> String {
     parts.join(" + ")
 }
 
-/// Updates the system hotkey registration to match the configured shortcut.
-/// The low-level hook remains the primary path; `RegisterHotKey` is only a
-/// fallback for modifier combos on keyboard keys. Single keys and mouse
-/// buttons are never registered because they must not be blocked globally.
-unsafe fn register_pause_hotkey(shortcut: &PauseShortcut) {
+/// Updates the system hotkey registration to match the configured shortcut
+/// and current focus/capture state. Called only on the hook thread, where the
+/// message queue receives `WM_HOTKEY`.
+unsafe fn sync_pause_hotkey(shared: &EngineShared, shortcut: &PauseShortcut) {
     let _ = UnregisterHotKey(None, PAUSE_HOTKEY_ID);
-    if !shortcut.has_modifiers() || keys::is_mouse_button(&shortcut.key) {
+    let app_foreground = shared.app_is_foreground();
+    let text_field_focused = shared.text_field_focused.load(Ordering::Relaxed);
+    let capture_active = shared.capture_active();
+    if !pause_hotkey_should_register(
+        shortcut,
+        app_foreground,
+        text_field_focused,
+        capture_active,
+    ) {
         return;
     }
     let Some(vk) = keys::vk_from_id(&shortcut.key) else {
@@ -2366,26 +2484,38 @@ unsafe fn register_pause_hotkey(shortcut: &PauseShortcut) {
     if shortcut.shift {
         modifiers |= MOD_SHIFT;
     }
-    if let Err(err) = RegisterHotKey(None, PAUSE_HOTKEY_ID, modifiers, vk as u32) {
-        let message = format!(
-            "[macrit] não foi possível registrar o atalho {}: {err}",
-            shortcut_debug_label(shortcut)
-        );
-        eprintln!("{message}");
-        log_hotkey_failure(&message);
+    match RegisterHotKey(None, PAUSE_HOTKEY_ID, modifiers, vk as u32) {
+        Ok(()) => {
+            shared.pause_hotkey_failure.lock().unwrap().take();
+        }
+        Err(err) => {
+            let message = format!(
+                "[macrit] nao foi possivel registrar o atalho {}: {err}",
+                shortcut_debug_label(shortcut)
+            );
+            eprintln!("{message}");
+            log_hotkey_failure(&message);
+            *shared.pause_hotkey_failure.lock().unwrap() = Some(PauseHotkeyFailure {
+                shortcut: shortcut.clone(),
+            });
+        }
     }
 }
 
 fn run_hooks(shared: Arc<EngineShared>) {
     unsafe {
+        // Forces creation of this thread's message queue before other threads
+        // can post shortcut registration sync requests to it.
+        let mut queue_msg = MSG::default();
+        let _ = PeekMessageW(&mut queue_msg, None, 0, 0, PM_NOREMOVE);
         // Registers the configured pause/resume shortcut on the same thread
-        // as the message queue. The low-level hook remains the main path, but
-        // RegisterHotKey helps when another hook (e.g. WebView2) consumes the
-        // chord before ours.
-        register_pause_hotkey(&shared.pause_shortcut_value());
+        // as the message queue. The low-level hook remains the main path;
+        // RegisterHotKey helps when another hook (e.g. WebView2) consumes a
+        // focused single key or modifier chord before ours.
         shared
             .hook_thread_id
             .store(GetCurrentThreadId(), Ordering::Relaxed);
+        sync_pause_hotkey(&shared, &shared.pause_shortcut_value());
         let mut keyboard = SetWindowsHookExW(WH_KEYBOARD_LL, Some(keyboard_proc), None, 0);
         let mouse = SetWindowsHookExW(WH_MOUSE_LL, Some(mouse_proc), None, 0);
         match (&keyboard, &mouse) {
@@ -2413,7 +2543,7 @@ fn run_hooks(shared: Arc<EngineShared>) {
                 continue;
             }
             if msg.message == PAUSE_HOTKEY_CHANGED_MSG {
-                register_pause_hotkey(&shared.pause_shortcut_value());
+                sync_pause_hotkey(&shared, &shared.pause_shortcut_value());
                 continue;
             }
             if msg.message == WM_HOTKEY && msg.wParam.0 as i32 == PAUSE_HOTKEY_ID {
@@ -3195,6 +3325,8 @@ mod tests {
             pause_hotkey_down: AtomicBool::new(false),
             pause_shortcut: Mutex::new(data.lock().unwrap().pause_shortcut.clone()),
             pause_capture: Mutex::new(ShortcutCaptureState::default()),
+            text_field_focused: AtomicBool::new(false),
+            pause_hotkey_failure: Mutex::new(None),
             hotkey_ctrl_left: AtomicBool::new(false),
             hotkey_ctrl_right: AtomicBool::new(false),
             hotkey_shift_left: AtomicBool::new(false),
@@ -3965,7 +4097,7 @@ mod tests {
     }
 
     #[test]
-    fn atalho_tecla_unica_imprimivel_em_foco_vai_para_o_fallback_do_webview() {
+    fn politica_de_registro_do_atalho_depende_de_foco_campo_e_captura() {
         let single = PauseShortcut {
             ctrl: false,
             alt: false,
@@ -3985,22 +4117,90 @@ mod tests {
             shift: false,
             key: "M3".to_string(),
         };
+        // (shortcut, app foreground, text field focused, capture active, register)
         let table = [
-            (&single, "KeyJ", true, true),
-            (&single, "KeyJ", false, false),
-            (&function_key, "F2", true, false),
-            (&combo, "KeyM", true, false),
-            (&combo, "KeyM", false, false),
-            (&mouse, "M3", true, false),
-            (&mouse, "M3", false, false),
+            (&single, true, false, false, true),
+            (&single, true, true, false, false),
+            (&single, false, false, false, false),
+            (&single, true, false, true, false),
+            (&single, false, true, true, false),
+            (&function_key, true, false, false, true),
+            (&function_key, true, true, false, false),
+            (&combo, true, false, false, true),
+            (&combo, false, false, false, true),
+            (&combo, false, true, false, true),
+            (&combo, true, false, true, false),
+            (&combo, false, false, true, false),
+            (&mouse, true, false, false, false),
+            (&mouse, false, false, false, false),
+            (&mouse, true, true, false, false),
         ];
-        for (shortcut, id, foreground, expected) in table {
+        for (shortcut, foreground, text_field, capture, expected) in table {
             assert_eq!(
-                pause_shortcut_defers_to_webview(shortcut, id, foreground),
+                pause_hotkey_should_register(shortcut, foreground, text_field, capture),
                 expected,
-                "{shortcut:?} {id} foreground={foreground}"
+                "{shortcut:?} foreground={foreground} text_field={text_field} capture={capture}"
             );
         }
+        assert_eq!(pause_hotkey_kind(&single), PauseHotkeyKind::SingleKey);
+        assert_eq!(pause_hotkey_kind(&combo), PauseHotkeyKind::ModifierCombo);
+        assert_eq!(pause_hotkey_kind(&mouse), PauseHotkeyKind::None);
+
+        // A focused text field inside the foreground Macrit lets a printable
+        // single key type instead of toggling; everything else still toggles.
+        let pass = [
+            (&single, "KeyJ", true, true, true),
+            (&single, "KeyJ", false, true, false),
+            (&single, "KeyJ", true, false, false),
+            (&single, "KeyK", true, true, false),
+            (&function_key, "F2", true, true, false),
+            (&combo, "KeyM", true, true, false),
+            (&mouse, "M3", true, true, false),
+        ];
+        for (shortcut, id, foreground, text_field, expected) in pass {
+            assert_eq!(
+                pause_shortcut_passes_through_text_field(shortcut, id, foreground, text_field),
+                expected,
+                "{shortcut:?} {id} foreground={foreground} text_field={text_field}"
+            );
+        }
+    }
+
+    #[test]
+    fn status_do_atalho_mostra_falha_de_registro_e_limpa_ao_trocar() {
+        let (shared, data) = test_shared();
+        let failed = PauseShortcut {
+            ctrl: false,
+            alt: false,
+            shift: false,
+            key: "F12".to_string(),
+        };
+        *shared.pause_hotkey_failure.lock().unwrap() = Some(PauseHotkeyFailure {
+            shortcut: failed.clone(),
+        });
+        let status = shared.pause_hotkey_status();
+        assert!(status.failed);
+        assert_eq!(status.shortcut, Some(failed));
+        assert_eq!(
+            status.error.as_deref(),
+            Some("pauseShortcut.errorRegisterFailed")
+        );
+
+        // Changing the shortcut clears the previous failure; the hook thread
+        // will attempt the new registration and report a fresh failure if
+        // needed.
+        let next = PauseShortcut {
+            ctrl: true,
+            alt: true,
+            shift: false,
+            key: "KeyJ".to_string(),
+        };
+        data.lock().unwrap().pause_shortcut = next.clone();
+        shared.set_pause_shortcut(next);
+        let status = shared.pause_hotkey_status();
+        assert!(!status.failed);
+        assert!(status.shortcut.is_none());
+        assert!(status.error.is_none());
     }
 
     #[test]

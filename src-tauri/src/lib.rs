@@ -470,6 +470,16 @@ fn cancel_pause_shortcut_capture(
     state.engine.cancel_pause_shortcut_capture()
 }
 
+#[tauri::command]
+fn set_pause_shortcut_focus(state: tauri::State<'_, AppState>, text_field_focused: bool) {
+    state.engine.set_pause_shortcut_focus(text_field_focused);
+}
+
+#[tauri::command]
+fn pause_hotkey_status(state: tauri::State<'_, AppState>) -> model::PauseHotkeyStatus {
+    state.engine.pause_hotkey_status()
+}
+
 fn apply_pause_shortcut_locked(
     state: &AppState,
     shortcut: PauseShortcut,
@@ -886,6 +896,11 @@ pub fn run() {
             if window.label() != "main" {
                 return;
             }
+            if let tauri::WindowEvent::Focused(_) = event {
+                let state = window.app_handle().state::<AppState>();
+                state.engine.refresh_pause_hotkey();
+                return;
+            }
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                 if tray::exit_allowed() {
                     return;
@@ -928,6 +943,8 @@ pub fn run() {
             cancel_pause_shortcut_capture,
             apply_pause_shortcut,
             reset_pause_shortcut,
+            set_pause_shortcut_focus,
+            pause_hotkey_status,
             record_ui_key,
             record_ui_mouse,
             pick_executable,
