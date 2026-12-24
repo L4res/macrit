@@ -46,7 +46,7 @@ window.MacritI18n["pt-BR"] = {
   "themes.floresta": "Floresta",
   "themes.night": "Noite",
   "themes.pistache": "Pistache",
-  "themes.doce": "Doce",
+  "themes.doce": "Ana",
   "themes.madrugada": "Madrugada",
   "themes.deserto": "Deserto",
   "themes.oceano": "Oceano",

@@ -163,7 +163,7 @@ test("every theme has a name in all three languages", () => {
   }
   const expected = {
     pistache: ["Pistache", "Pistacho", "Pistachio"],
-    doce: ["Doce", "Dulce", "Sweet"],
+    doce: ["Ana", "Ana", "Ana"],
     madrugada: ["Madrugada", "Madrugada", "Dawn"],
     deserto: ["Deserto", "Desierto", "Desert"],
     oceano: ["Oceano", "Océano", "Ocean"],

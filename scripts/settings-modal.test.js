@@ -371,7 +371,7 @@ test("settings dialog uses the two-column layout with fixed height, tiles, segme
     assert.equal(initial.themeCount, 15);
     assert.deepEqual(initial.names, [
       "Padrão", "Rubro-negro", "Brasa", "Madrugada", "Oceano",
-      "Noite", "Floresta", "Deserto", "Celta", "Doce",
+      "Noite", "Floresta", "Deserto", "Celta", "Ana",
       "Pastel", "Rosa", "Pêssego", "Pistache", "Flashbang",
     ]);
     assert.equal(initial.fiveColumns, true, "theme tiles must form a 5-column grid");
