@@ -2324,7 +2324,7 @@
           : `<button type="button" class="icon-btn danger profile-delete" data-delete-profile="${esc(profile.id)}" title="${esc(t("profile.deleteTooltip"))}" aria-label="${esc(t("profile.deleteTooltip"))}">
               ${iconSvg("delete")}
             </button>`;
-        return `<div class="profile-row">
+        return `<div class="profile-row${active ? " active" : ""}">
           <button type="button" class="menu-item profile-select ${active ? "active" : ""}" data-profile-id="${esc(profile.id)}">
             ${icon("person")}
             <span style="flex:1;min-width:0">

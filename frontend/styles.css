@@ -596,7 +596,7 @@ button:disabled {
   gap: 2px;
 }
 
-.profile-row:hover {
+.profile-row:not(.active):hover {
   background: var(--surface-highest);
 }
 
