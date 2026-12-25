@@ -417,6 +417,17 @@ mod tests {
             name: "Scroll e sistema".to_string(),
             macro_type: MacroType::Toggle,
             actions: vec![
+                Action::Key {
+                    id: "F13".to_string(),
+                    label: "F13".to_string(),
+                    down: true,
+                },
+                Action::Delay { ms: 50, unit: DelayUnit::Ms },
+                Action::Key {
+                    id: "F13".to_string(),
+                    label: "F13".to_string(),
+                    down: false,
+                },
                 Action::Delay { ms: 90000, unit: DelayUnit::Min },
                 Action::DelayInfinite,
                 Action::System {
@@ -457,10 +468,26 @@ mod tests {
         // A macro com atraso infinito só existe no Alternar.
         let toggle = &parsed["macros"][1];
         assert_eq!(toggle["macroType"], "toggle");
-        let infinite = toggle["actions"][1].clone();
+        let infinite = toggle["actions"][4].clone();
         assert_eq!(infinite["kind"], "delayInfinite");
-        // Atraso com unidade preservado.
-        assert_eq!(toggle["actions"][0]["unit"], "min");
+        assert_eq!(toggle["actions"][3]["unit"], "min");
+        assert_eq!(toggle["actions"][0]["kind"], "key");
+        assert_eq!(toggle["actions"][0]["id"], "F13");
+        assert_eq!(toggle["actions"][0]["down"], true);
+        assert_eq!(toggle["actions"][2]["id"], "F13");
+        assert_eq!(toggle["actions"][2]["down"], false);
+
+        let reimported = crate::import::parse_profile_json(&json).unwrap();
+        let actions = &reimported.macros[1].actions;
+        assert!(matches!(
+            &actions[0],
+            Action::Key { id, down: true, .. } if id == "F13"
+        ));
+        assert!(matches!(
+            &actions[2],
+            Action::Key { id, down: false, .. } if id == "F13"
+        ));
+        assert!(matches!(actions[4], Action::DelayInfinite));
     }
 
     #[test]

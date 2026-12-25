@@ -4227,6 +4227,21 @@ body.step-dragging {
   opacity: 0.4;
 }
 
+.special-key-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.special-key-grid .special-key-btn {
+  justify-content: center;
+  padding: 10px 6px;
+  text-align: center;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 600;
+}
+
 /* ---------------- Toasts ---------------- */
 
 .toast-root {

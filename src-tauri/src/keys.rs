@@ -394,6 +394,20 @@ mod tests {
     }
 
     #[test]
+    fn special_keys_map_to_vk_f13_through_vk_f24() {
+        for (offset, expected_vk) in (0x7C..=0x87).enumerate() {
+            let id = format!("F{}", 13 + offset);
+            assert_eq!(vk_from_id(&id), Some(expected_vk), "{id}");
+            assert_eq!(id_from_vk(expected_vk), id);
+            assert!(is_known_keyboard_id(&id), "{id}");
+            assert!(!is_printable_key_id(&id), "{id}");
+        }
+        assert_eq!(vk_from_id("F12"), Some(0x7B));
+        assert_eq!(vk_from_id("F25"), None);
+        assert_eq!(vk_from_id("F13x"), None);
+    }
+
+    #[test]
     fn abnt2_extra_keys_round_trip() {
         assert_eq!(vk_from_id("IntlBackslash"), Some(0xE2));
         assert_eq!(vk_from_id("IntlRo"), Some(0xC1));

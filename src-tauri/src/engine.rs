@@ -2237,36 +2237,52 @@ fn is_extended_key(vk: u16) -> bool {
     )
 }
 
-fn send_key(id: &str, down: bool) {
-    let Some(vk) = keys::vk_from_id(id) else {
-        return;
-    };
-    // Print Screen é uma tecla especial: o caminho confiável no Windows é
-    // enviar o VK (VK_SNAPSHOT) em vez de apenas o scan code.
-    let is_print_screen = vk == VK_SNAPSHOT.0;
-    let scan = if is_print_screen {
+/// Teclas cujo caminho confiável no Windows é enviar o código virtual (VK)
+/// diretamente, sem scan code: Print Screen e as teclas especiais F13–F24.
+fn is_direct_vk_key(vk: u16) -> bool {
+    vk == VK_SNAPSHOT.0 || (0x7C..=0x87).contains(&vk)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct KeyEventSpec {
+    vk: u16,
+    scan: u16,
+    flags: u32,
+}
+
+fn key_event_spec(vk: u16, down: bool) -> KeyEventSpec {
+    let direct = is_direct_vk_key(vk);
+    let scan = if direct {
         0
     } else {
         (unsafe { MapVirtualKeyW(vk as u32, MAPVK_VK_TO_VSC) }) as u16
     };
-    let mut flags = if is_print_screen {
-        KEYBD_EVENT_FLAGS(0)
-    } else {
-        KEYEVENTF_SCANCODE
-    };
+    let mut flags: u32 = if direct { 0 } else { KEYEVENTF_SCANCODE.0 };
     if !down {
-        flags |= KEYEVENTF_KEYUP;
+        flags |= KEYEVENTF_KEYUP.0;
     }
-    if !is_print_screen && is_extended_key(vk) {
-        flags |= KEYEVENTF_EXTENDEDKEY;
+    if !direct && is_extended_key(vk) {
+        flags |= KEYEVENTF_EXTENDEDKEY.0;
     }
+    KeyEventSpec {
+        vk: if direct { vk } else { 0 },
+        scan,
+        flags,
+    }
+}
+
+fn send_key(id: &str, down: bool) {
+    let Some(vk) = keys::vk_from_id(id) else {
+        return;
+    };
+    let spec = key_event_spec(vk, down);
     let input = INPUT {
         r#type: INPUT_KEYBOARD,
         Anonymous: INPUT_0 {
             ki: KEYBDINPUT {
-                wVk: VIRTUAL_KEY(if is_print_screen { vk } else { 0 }),
-                wScan: scan,
-                dwFlags: flags,
+                wVk: VIRTUAL_KEY(spec.vk),
+                wScan: spec.scan,
+                dwFlags: KEYBD_EVENT_FLAGS(spec.flags),
                 time: 0,
                 dwExtraInfo: 0,
             },
@@ -4820,5 +4836,152 @@ mod tests {
         data.lock().unwrap().sound_volume = 0;
         shared.set_paused(true);
         assert_eq!(sound.events().last(), Some(&SoundEvent::Stop));
+    }
+
+    #[test]
+    fn f13_a_f24_sao_enviadas_como_vk_f13_a_vk_f24() {
+        for (offset, id) in (13..=24).map(|n| format!("F{n}")).enumerate() {
+            let vk = keys::vk_from_id(&id).expect("tecla especial conhecida");
+            assert_eq!(vk, 0x7C + offset as u16, "{id}");
+            assert!(is_direct_vk_key(vk), "{id}");
+            assert_eq!(
+                key_event_spec(vk, true),
+                KeyEventSpec {
+                    vk,
+                    scan: 0,
+                    flags: 0,
+                },
+                "{id} pressionar"
+            );
+            assert_eq!(
+                key_event_spec(vk, false),
+                KeyEventSpec {
+                    vk,
+                    scan: 0,
+                    flags: KEYEVENTF_KEYUP.0,
+                },
+                "{id} soltar"
+            );
+        }
+        // Print Screen continua usando o VK direto.
+        assert_eq!(
+            key_event_spec(VK_SNAPSHOT.0, true),
+            KeyEventSpec {
+                vk: VK_SNAPSHOT.0,
+                scan: 0,
+                flags: 0,
+            }
+        );
+    }
+
+    #[test]
+    fn teclas_especiais_executam_nos_tres_tipos_de_macro() {
+        for macro_type in [
+            MacroType::Once,
+            MacroType::WhilePressed,
+            MacroType::Toggle,
+        ] {
+            for key in ["F13", "F24"] {
+                let (shared, data, input) = test_shared_with_input();
+                bind_key_actions(
+                    &data,
+                    "KeyA",
+                    macro_type.clone(),
+                    vec![
+                        Action::Key {
+                            id: key.into(),
+                            label: key.into(),
+                            down: true,
+                        },
+                        Action::Delay {
+                            ms: 50,
+                            unit: crate::model::DelayUnit::Ms,
+                        },
+                        Action::Key {
+                            id: key.into(),
+                            label: key.into(),
+                            down: false,
+                        },
+                        Action::Delay {
+                            ms: 10_000,
+                            unit: crate::model::DelayUnit::Ms,
+                        },
+                    ],
+                );
+                press(&shared, 0x41, 0x1E, false);
+                let esperado = vec![
+                    InputEvent::Key(key.into(), true),
+                    InputEvent::Key(key.into(), false),
+                ];
+                let deadline = Instant::now() + Duration::from_millis(800);
+                loop {
+                    if input.events() == esperado {
+                        break;
+                    }
+                    assert!(
+                        Instant::now() < deadline,
+                        "{key} ({macro_type:?}) não enviou as duas etapas: {:?}",
+                        input.events()
+                    );
+                    thread::sleep(Duration::from_millis(2));
+                }
+                shared.stop_all();
+                shared.wait_until_idle(Duration::from_millis(500));
+                assert_eq!(input.events(), esperado, "{key} ({macro_type:?})");
+                assert!(shared.pressed.lock().unwrap().is_empty());
+            }
+        }
+    }
+
+    #[test]
+    fn parar_com_tecla_especial_pressionada_solta_a_tecla() {
+        let (shared, data, input) = test_shared_with_input();
+        bind_key_actions(
+            &data,
+            "KeyA",
+            MacroType::Toggle,
+            vec![
+                Action::Key {
+                    id: "F20".into(),
+                    label: "F20".into(),
+                    down: true,
+                },
+                Action::Delay {
+                    ms: 10_000,
+                    unit: crate::model::DelayUnit::Ms,
+                },
+                Action::Key {
+                    id: "F20".into(),
+                    label: "F20".into(),
+                    down: false,
+                },
+            ],
+        );
+        press(&shared, 0x41, 0x1E, false);
+        let deadline = Instant::now() + Duration::from_millis(500);
+        loop {
+            if input
+                .events()
+                .contains(&InputEvent::Key("F20".into(), true))
+            {
+                break;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "F20 não foi pressionada: {:?}",
+                input.events()
+            );
+            thread::sleep(Duration::from_millis(2));
+        }
+        shared.stop_all();
+        shared.wait_until_idle(Duration::from_millis(500));
+        assert_eq!(
+            input.events(),
+            vec![
+                InputEvent::Key("F20".into(), true),
+                InputEvent::Key("F20".into(), false),
+            ]
+        );
+        assert!(shared.pressed.lock().unwrap().is_empty());
     }
 }

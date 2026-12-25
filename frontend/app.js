@@ -16,6 +16,7 @@
   const HomeCards = window.MacritHomeCards;
   const ExportProfile = window.MacritExportProfile || {};
   const PauseShortcut = window.MacritPauseShortcut || null;
+  const SpecialKeys = window.MacritSpecialKeys;
   const DEFAULT_LANGUAGE = "pt-BR";
   const LANGUAGE_STORAGE_KEY = "macrit.language";
   const SUPPORTED_LANGUAGES = [
@@ -4917,7 +4918,15 @@
     );
 
     timeline.querySelectorAll("[data-edit-key]").forEach((btn) =>
-      btn.addEventListener("click", () => startKeyCapture(Number(btn.dataset.editKey))),
+      btn.addEventListener("click", () => {
+        const index = Number(btn.dataset.editKey);
+        const action = editor.actions[index];
+        if (action && action.kind === "key" && SpecialKeys.isSpecialKey(action.id)) {
+          openSpecialKeyDialog(index);
+        } else {
+          startKeyCapture(index);
+        }
+      }),
     );
 
     timeline.querySelectorAll(".step").forEach((row) => {
@@ -5110,6 +5119,7 @@
                       <button type="button" class="menu-item" data-add="record">${icon("fiber_manual_record")}<span>${esc(t("editor.addRecord"))}</span></button>
                       <button type="button" class="menu-item" data-add="launch">${icon("launch")}<span>${esc(t("editor.addLaunch"))}</span></button>
                       <button type="button" class="menu-item" data-add="system">${icon("settings_power")}<span style="flex:1">${esc(t("editor.addSystem"))}</span>${icon("chevron_right")}</button>
+                      <button type="button" class="menu-item" data-add="specialKey">${icon("keyboard")}<span style="flex:1">${esc(t("editor.addSpecialKey"))}</span>${icon("chevron_right")}</button>
                       <button type="button" class="menu-item" data-add="delay">${icon("timer")}<span style="flex:1">${esc(t("editor.addDelay"))}</span><span class="mono" style="font-size:10px;color:var(--on-surface-variant)">50ms</span></button>
                       <button type="button" class="menu-item" data-add="scroll" title="${esc(t("editor.scrollDistanceHint"))}">${icon("swap_vert")}<span style="flex:1">${esc(t("editor.addScroll"))}</span>${icon("unfold_more")}</button>
                     </div>
@@ -5203,6 +5213,8 @@
           renderSteps();
         } else if (kind === "system") {
           openSystemDialog();
+        } else if (kind === "specialKey") {
+          openSpecialKeyDialog();
         } else if (kind === "record") {
           startRecording();
         }
@@ -5319,6 +5331,45 @@
       btn.addEventListener("click", () => {
         S.editor.actions.push({ kind: "system", action: btn.dataset.system });
         S.editor.dirty = true;
+        closeDialog();
+        renderSteps();
+      }),
+    );
+  }
+
+  function openSpecialKeyDialog(replaceIndex = null) {
+    const current = replaceIndex !== null ? S.editor?.actions[replaceIndex] : null;
+    const modal = openDialog({
+      title: t("editor.specialKeyTitle"),
+      subtitle: t("editor.specialKeySubtitle"),
+      body: `<div class="special-key-grid">
+        ${SpecialKeys.grid()
+          .flat()
+          .map(
+            (key) => `<button type="button" class="choice special-key-btn${current && current.kind === "key" && current.id === key ? " selected" : ""}" data-special-key="${key}">${esc(key)}</button>`,
+          )
+          .join("")}
+      </div>`,
+      footer: `<button type="button" class="btn btn-secondary" data-close-dialog>${esc(t("common.cancel"))}</button>`,
+    });
+    modal.querySelector("[data-close-dialog]").addEventListener("click", closeDialog);
+    modal.querySelectorAll("[data-special-key]").forEach((btn) =>
+      btn.addEventListener("click", () => {
+        const editor = S.editor;
+        if (!editor) return;
+        const key = btn.dataset.specialKey;
+        if (replaceIndex !== null) {
+          if (SpecialKeys.replaceKey(editor.actions, replaceIndex, key)) editor.dirty = true;
+        } else {
+          const steps = SpecialKeys.buildSteps(key);
+          if (editor.fixedDelay && steps[1]) {
+            editor.fixedDelayOriginal.set(steps[1], { ms: steps[1].ms, unit: steps[1].unit });
+            steps[1].ms = editor.fixedDelayMs;
+            steps[1].unit = editor.fixedDelayUnit;
+          }
+          editor.actions.push(...steps);
+          editor.dirty = true;
+        }
         closeDialog();
         renderSteps();
       }),

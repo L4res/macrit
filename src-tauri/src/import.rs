@@ -1238,6 +1238,90 @@ mod tests {
     }
 
     #[test]
+    fn imports_special_key_actions_for_f13_through_f24() {
+        let actions: Vec<String> = (13..=24)
+            .flat_map(|n| {
+                [
+                    format!(
+                        r#"{{"kind":"key","id":"F{n}","label":"F{n}","down":true}}"#
+                    ),
+                    r#"{"kind":"delay","ms":50,"unit":"ms"}"#.to_string(),
+                    format!(
+                        r#"{{"kind":"key","id":"F{n}","label":"F{n}","down":false}}"#
+                    ),
+                ]
+            })
+            .collect();
+        let raw = format!(
+            r#"{{
+                "version":5,"id":"p","name":"P","isDefault":false,
+                "macros":[{{"id":"m","profileId":"p","name":"Especiais","macroType":"toggle",
+                    "actions":[{}]}}],
+                "bindings":[]
+            }}"#,
+            actions.join(",")
+        );
+        let parsed = parse_profile_json(&raw).unwrap();
+        assert!(parsed.normalized.is_empty());
+        assert_eq!(parsed.macros[0].actions.len(), 12 * 3);
+        for (index, n) in (13..=24).enumerate() {
+            let base = index * 3;
+            match (&parsed.macros[0].actions[base], &parsed.macros[0].actions[base + 2]) {
+                (
+                    Action::Key {
+                        id: down_id,
+                        label: down_label,
+                        down: true,
+                    },
+                    Action::Key {
+                        id: up_id,
+                        label: up_label,
+                        down: false,
+                    },
+                ) => {
+                    let expected = format!("F{n}");
+                    assert_eq!(down_id, &expected);
+                    assert_eq!(down_label, &expected);
+                    assert_eq!(up_id, &expected);
+                    assert_eq!(up_label, &expected);
+                }
+                _ => panic!("F{n} deveria ter pressionar e soltar"),
+            }
+            assert!(matches!(
+                parsed.macros[0].actions[base + 1],
+                Action::Delay {
+                    ms: 50,
+                    unit: DelayUnit::Ms
+                }
+            ));
+        }
+        assert_eq!(
+            keys::vk_from_id("F13"),
+            Some(0x7C),
+            "código virtual de F13"
+        );
+        assert_eq!(
+            keys::vk_from_id("F24"),
+            Some(0x87),
+            "código virtual de F24"
+        );
+    }
+
+    #[test]
+    fn rejects_special_key_outside_the_f13_f24_range() {
+        let raw = r#"{
+            "version":5,"id":"p","name":"P","isDefault":false,
+            "macros":[{"id":"m","profileId":"p","name":"M","macroType":"once",
+                "actions":[{"kind":"key","id":"F25","label":"F25","down":true}]}],
+            "bindings":[]
+        }"#;
+        assert_eq!(
+            parse_profile_json(raw).unwrap_err()[0].code,
+            "import.invalidKey"
+        );
+    }
+
+    #[test]
     fn import_normalizes_infinite_outside_toggle_and_reports_count() {
         let raw = r#"{
             "version":5,"id":"p","name":"P","isDefault":false,

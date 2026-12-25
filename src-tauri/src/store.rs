@@ -1165,6 +1165,76 @@ mod tests {
     }
 
     #[test]
+    fn saves_and_loads_special_key_steps_in_profiles() {
+        let root = temp_root();
+        let mut data = AppData::default();
+        data.macros.push(Macro {
+            id: "especiais".into(),
+            profile_id: DEFAULT_PROFILE_ID.into(),
+            name: "Teclas especiais".into(),
+            macro_type: MacroType::Toggle,
+            actions: vec![
+                Action::Key {
+                    id: "F13".into(),
+                    label: "F13".into(),
+                    down: true,
+                },
+                Action::Delay {
+                    ms: 50,
+                    unit: DelayUnit::Ms,
+                },
+                Action::Key {
+                    id: "F13".into(),
+                    label: "F13".into(),
+                    down: false,
+                },
+                Action::Key {
+                    id: "F24".into(),
+                    label: "F24".into(),
+                    down: true,
+                },
+                Action::Delay {
+                    ms: 50,
+                    unit: DelayUnit::Ms,
+                },
+                Action::Key {
+                    id: "F24".into(),
+                    label: "F24".into(),
+                    down: false,
+                },
+            ],
+        });
+        save_to(&root, &data, true).unwrap();
+        let path = profile_path(&root, DEFAULT_PROFILE_ID);
+        let raw = fs::read_to_string(&path).unwrap();
+        assert!(raw.contains("\"id\": \"F13\""), "{raw}");
+        assert!(raw.contains("\"id\": \"F24\""), "{raw}");
+        assert!(raw.contains("\"version\": 5"), "{raw}");
+
+        let (loaded, warnings) = load_from(&root);
+        assert!(warnings.is_empty());
+        let actions = &loaded.macros[0].actions;
+        assert_eq!(actions.len(), 6);
+        assert!(matches!(
+            &actions[0],
+            Action::Key { id, down: true, .. } if id == "F13"
+        ));
+        assert!(matches!(
+            &actions[2],
+            Action::Key { id, down: false, .. } if id == "F13"
+        ));
+        assert!(matches!(
+            &actions[3],
+            Action::Key { id, down: true, .. } if id == "F24"
+        ));
+        assert!(matches!(
+            &actions[5],
+            Action::Key { id, down: false, .. } if id == "F24"
+        ));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn applies_saved_macro_order_and_ignores_unknown_ids() {
         let root = temp_root();
         let mut data = AppData::default();
