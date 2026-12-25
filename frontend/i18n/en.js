@@ -316,7 +316,7 @@ window.MacritI18n.en = {
   "keyboard.layoutAria": "Keyboard layout",
   "keyboard.profileSize": "Keyboard size",
   "keyboard.profileLayout": "Keyboard layout",
-  "keyboard.fnLockedTooltip": "Fn is handled by the keyboard itself and never reaches Windows",
+  "keyboard.fnLockedTooltip": "The Fn key can't receive macros.",
   "keyboard.metaRightUnavailable": "The right Windows key cannot receive new bindings.",
 
   "profileDialog.title": "Create new profile",

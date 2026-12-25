@@ -540,7 +540,7 @@ test(
         })()`,
       );
       assert.equal(
-        fnCheck.toast.includes("O Fn é tratado pelo próprio teclado e não chega ao Windows"),
+        fnCheck.toast.includes("A tecla Fn não recebe macros."),
         true,
       );
       delete fnCheck.toast;
@@ -549,7 +549,7 @@ test(
         label: "Fn",
         locked: true,
         ariaDisabled: "true",
-        tooltip: "O Fn é tratado pelo próprio teclado e não chega ao Windows",
+        tooltip: "A tecla Fn não recebe macros.",
         hasLockIcon: true,
         cursor: "not-allowed",
         flexGrow: "1.25",
