@@ -4700,7 +4700,7 @@
     return t("editor.delayUnitAriaLabel", { unit: delayUnitFullLabel(unit) });
   }
 
-  function stepMarkup(action, index) {
+  function stepMarkup(action, index, blocked = false) {
     let content = "";
     const capturing = S.editor?.capture?.index === index;
     if (action.kind === "key") {
@@ -4745,7 +4745,7 @@
         : `<input class="step-delay-input" type="text" inputmode="decimal" autocomplete="off" spellcheck="false" value="${esc(delayFormat(displayMs, unit))}" data-delay-index="${index}" aria-label="${esc(t("editor.delayAria"))}" ${locked ? "disabled" : ""} />`;
       const notes = [];
       if (isInfinite) {
-        notes.push(`<span class="step-note">${esc(t("editor.infiniteNextSteps"))}</span>`);
+        notes.push(`<span class="step-note step-note-infinite">${esc(t("editor.infiniteNextSteps"))}</span>`);
         if (editor.fixedDelay) {
           notes.push(`<span class="step-note">${esc(t("editor.infiniteFixedDelayNote"))}</span>`);
         }
@@ -4772,7 +4772,7 @@
         <input class="step-delay-input" type="number" min="1" max="100000" value="${clicks}" data-scroll-index="${index}" aria-label="${esc(t("editor.scrollCountAria"))}" title="${esc(t("editor.scrollDistanceHint"))}" />
         <span class="step-unit">${esc(scrollClicksLabel(clicks))}</span>`;
     }
-    return `<div class="step" draggable="false" data-step-index="${index}">
+    return `<div class="step${blocked ? " step-blocked" : ""}" draggable="false" data-step-index="${index}">
       <span class="step-no">${index + 1}</span>
       <span class="drag-handle" title="${esc(t("editor.dragReorder"))}">${reorderArrowsIcon()}</span>
       <span class="step-content">${content}</span>
@@ -4813,7 +4813,16 @@
       timeline.innerHTML = `<div class="timeline-empty">${icon("playlist_add")}${t("editor.emptyTimeline")}</div>`;
       return;
     }
-    timeline.innerHTML = editor.actions.map(stepMarkup).join("");
+    const firstInfinite = editor.actions.findIndex((action) => action && action.kind === "delayInfinite");
+    timeline.innerHTML = editor.actions
+      .map((action, index) =>
+        stepMarkup(
+          action,
+          index,
+          firstInfinite !== -1 && index > firstInfinite && action.kind !== "delayInfinite",
+        ),
+      )
+      .join("");
     timeline.querySelectorAll("[data-remove-step]").forEach((btn) =>
       btn.addEventListener("click", () => {
         editor.actions.splice(Number(btn.dataset.removeStep), 1);

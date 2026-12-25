@@ -3764,6 +3764,10 @@ body.step-dragging {
   opacity: 0.4;
 }
 
+.step.step-blocked {
+  opacity: 0.45;
+}
+
 .step-no {
   width: 20px;
   flex: 0 0 auto;
@@ -3974,6 +3978,10 @@ body.step-dragging {
   line-height: 1.3;
   color: var(--on-surface-variant);
   white-space: normal;
+}
+
+.step-note-infinite {
+  font-size: 11px;
 }
 
 .step-actions {

@@ -435,7 +435,7 @@ window.MacritI18n.en = {
   "editor.delayInvalid": "Invalid delay value. Use only numbers, with a comma or dot for decimals.",
   "editor.infiniteOnlyToggle": "Infinite is only available in Toggle macros",
   "editor.infiniteTooltip": "The macro waits here until stopped (by pressing the macro button again or {shortcut})",
-  "editor.infiniteNextSteps": "The following steps will not run until the macro is stopped",
+  "editor.infiniteNextSteps": "The following steps won't run.",
   "editor.infiniteFixedDelayNote": "not affected by the fixed delay",
   "editor.infiniteConverted.one": "Infinite delay is only available in the Toggle type: 1 delay was changed to 50 ms.",
   "editor.infiniteConverted.many": "Infinite delay is only available in the Toggle type: {count} delays were changed to 50 ms.",

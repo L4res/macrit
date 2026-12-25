@@ -132,6 +132,17 @@ test("all new translation keys exist in pt-BR, es and en", () => {
   }
 });
 
+test("infinite delay next-steps message matches each language", () => {
+  const expected = {
+    "pt-BR.js": "As etapas seguintes não serão executadas.",
+    "es.js": "Los pasos siguientes no se ejecutarán.",
+    "en.js": "The following steps won't run.",
+  };
+  for (const [file, message] of Object.entries(expected)) {
+    assert.equal(loadTranslations(file)["editor.infiniteNextSteps"], message, file);
+  }
+});
+
 test("delay unit labels and full names match each language", () => {
   const expected = {
     "pt-BR.js": {

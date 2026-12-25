@@ -435,7 +435,7 @@ window.MacritI18n.es = {
   "editor.delayInvalid": "Valor de retardo no válido. Usa solo números, con coma o punto para decimales.",
   "editor.infiniteOnlyToggle": "Infinito solo está disponible en macros de tipo Alternar",
   "editor.infiniteTooltip": "La macro espera aquí hasta ser interrumpida (pulsando el botón de la macro de nuevo o {shortcut})",
-  "editor.infiniteNextSteps": "Los pasos siguientes no se ejecutarán hasta que la macro se interrumpa",
+  "editor.infiniteNextSteps": "Los pasos siguientes no se ejecutarán.",
   "editor.infiniteFixedDelayNote": "no se ve afectado por el retardo fijo",
   "editor.infiniteConverted.one": "El retardo infinito solo existe en el tipo Alternar: 1 retardo se cambió a 50 ms.",
   "editor.infiniteConverted.many": "El retardo infinito solo existe en el tipo Alternar: {count} retardos se cambiaron a 50 ms.",
