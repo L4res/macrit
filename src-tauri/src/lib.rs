@@ -8,6 +8,7 @@ mod sound;
 mod store;
 mod tray;
 mod updater;
+mod window_state;
 
 use engine::Engine;
 use crate::export::export_profile;
@@ -856,9 +857,15 @@ pub fn run() {
         create_show_event()
     };
 
-    tauri::Builder::default()
+    let app = tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
+        .plugin(
+            tauri_plugin_window_state::Builder::new()
+                .with_state_flags(window_state::STATE_FLAGS)
+                .skip_initial_state("main")
+                .build(),
+        )
         .manage(updater::PendingUpdate::default())
         .setup(move |app| {
             let (mut loaded, warnings) = store::load();
@@ -887,6 +894,12 @@ pub fn run() {
                 warnings: Mutex::new(warnings),
                 pending_imports: Mutex::new(HashMap::new()),
             });
+            // Posiciona a janela antes de qualquer show(): restaura o estado
+            // salvo válido ou aplica o padrão centralizado no monitor principal.
+            app.manage(window_state::PlacementTracker::default());
+            if let Err(error) = window_state::apply_startup_placement(app.handle()) {
+                eprintln!("[macrit] estado da janela: {error}");
+            }
             tray::create(app.handle(), &language)?;
             #[cfg(windows)]
             if let Some(event) = show_event {
@@ -901,6 +914,25 @@ pub fn run() {
         })
         .on_window_event(|window, event| {
             if window.label() != "main" {
+                return;
+            }
+            if matches!(
+                event,
+                tauri::WindowEvent::Moved(_) | tauri::WindowEvent::Resized(_)
+            ) && !window.is_minimized().unwrap_or(false)
+                && !window.is_maximized().unwrap_or(false)
+            {
+                if let (Ok(position), Ok(size)) =
+                    (window.outer_position(), window.inner_size())
+                {
+                    window_state::track(
+                        window.app_handle(),
+                        position.x,
+                        position.y,
+                        size.width,
+                        size.height,
+                    );
+                }
                 return;
             }
             if let tauri::WindowEvent::Focused(_) = event {
@@ -920,6 +952,9 @@ pub fn run() {
                     // Ir para a bandeja também é uma parada: nenhuma macro
                     // pode continuar injetando eventos com a janela fechada.
                     state.engine.stop_all_and_wait();
+                    // Persiste já o estado ao ir para a bandeja, sem gravar
+                    // visibilidade/estado minimizado.
+                    window_state::save(app);
                     let _ = window.hide();
                     maybe_show_tray_notice(app, &state);
                 } else {
@@ -967,8 +1002,13 @@ pub fn run() {
             updater::check_for_update,
             updater::install_update
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running Macrit");
+        .build(tauri::generate_context!())
+        .expect("error while building Macrit");
+    app.run(|app_handle, event| {
+        if let tauri::RunEvent::Exit = event {
+            window_state::save(app_handle);
+        }
+    });
 }
 
 fn maybe_show_tray_notice(app: &tauri::AppHandle, state: &AppState) {

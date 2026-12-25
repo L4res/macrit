@@ -64,6 +64,7 @@ pub fn quit(app: &AppHandle) {
     if let Some(state) = app.try_state::<AppState>() {
         state.engine.stop_all_and_wait();
     }
+    crate::window_state::save(app);
     app.exit(0);
 }
 

@@ -11,8 +11,8 @@
     "windows": [
       {
         "title": "Macrit",
-        "width": 1280,
-        "height": 800,
+        "width": 1440,
+        "height": 820,
         "minWidth": 1024,
         "minHeight": 680,
         "resizable": true,

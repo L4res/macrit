@@ -118,6 +118,9 @@ pub async fn install_update(
     // while the download was in progress.
     state.engine.stop_all_and_wait();
 
+    // O updater encerra o processo sem passar pelo evento de saída normal do
+    // Tauri; grava a posição/tamanho antes de entregar ao instalador.
+    crate::window_state::save(&app);
     update
         .install(bytes)
         .map_err(|_| "update-install-failed".to_string())?;
