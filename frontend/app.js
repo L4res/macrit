@@ -2714,14 +2714,33 @@
         const binding = byDevice[device];
         const fullLabel =
           device === "mouse" ? mouseKeyLabel(binding.buttonId) : keyFullLabel(binding.buttonId);
-        return `<span class="macro-badge assigned" title="${esc(fullLabel)}" aria-label="${esc(fullLabel)}">${esc(
+        return `<span class="macro-badge assigned" title="${esc(fullLabel)}" aria-label="${esc(fullLabel)}"><span class="macro-badge-label">${esc(
           macroBadgeText(device, binding.buttonId),
-        )}</span>`;
+        )}</span></span>`;
       });
     if (!badges.length) {
-      return `<span class="macro-badges"><span class="macro-badge empty" aria-hidden="true"></span></span>`;
+      return `<span class="macro-badges"><span class="macro-badge empty" aria-hidden="true">—</span></span>`;
     }
     return `<span class="macro-badges">${badges.join("")}</span>`;
+  }
+
+  function fitMacroBadgeLabels(root) {
+    if (!root) return;
+    root.querySelectorAll(".macro-badge.assigned").forEach((badge) => {
+      const label = badge.querySelector(".macro-badge-label");
+      if (!label || label.dataset.fitDone === "1") return;
+      if (!badge.isConnected || badge.clientWidth === 0) return;
+      label.style.fontSize = "";
+      let size = parseFloat(getComputedStyle(label).fontSize) || 9.5;
+      const minSize = 5.5;
+      let guard = 0;
+      while (label.scrollWidth > label.clientWidth && size > minSize && guard < 40) {
+        size = Math.max(minSize, size - 0.5);
+        label.style.fontSize = `${size}px`;
+        guard += 1;
+      }
+      label.dataset.fitDone = "1";
+    });
   }
 
   function macroHasBindings(macro) {
@@ -2735,20 +2754,22 @@
 
   function macroItemMarkup(macro, reorderDisabled) {
     const type = MACRO_TYPES[macro.macroType] || MACRO_TYPES.once;
+    const typeLabel = t(type.labelKey);
     const stepLabel = t(
       macro.actions.length === 1 ? "macro.steps.one" : "macro.steps.many",
       { count: macro.actions.length },
     );
+    const metaLabel = `${typeLabel} — ${stepLabel}`;
     const linked = macroHasBindings(macro);
     const reorderLabel = reorderDisabled
       ? t("macro.reorderDisabled")
       : t("macro.reorderHandle");
-    return `<div class="macro-item" role="button" tabindex="0" draggable="false" data-macro-id="${esc(macro.id)}" title="${esc(t("macro.dragHint"))}" aria-label="${esc(`${macro.name} — ${t("macro.dragHint")}`)}">
+    return `<div class="macro-item" role="button" tabindex="0" draggable="false" data-macro-id="${esc(macro.id)}" title="${esc(t("macro.dragHint"))}" aria-label="${esc(`${macro.name} — ${metaLabel} — ${t("macro.dragHint")}`)}">
       <button type="button" class="macro-grip ${reorderDisabled ? "disabled" : ""}" data-reorder-handle="${esc(macro.id)}" title="${esc(reorderLabel)}" aria-label="${esc(reorderLabel)}" ${reorderDisabled ? 'aria-disabled="true" disabled' : ""}>${reorderArrowsIcon()}</button>
       ${macroBadgesMarkup(macro)}
       <span class="macro-info">
         <span class="macro-name" title="${esc(macro.name)}">${esc(macro.name)}</span>
-        <span class="macro-meta">${esc(t(type.shortKey))} • ${esc(stepLabel)}</span>
+        <span class="macro-meta" title="${esc(metaLabel)}" aria-label="${esc(metaLabel)}">${icon(type.icon, "macro-type-icon")}<span class="macro-meta-text">${esc(stepLabel)}</span></span>
       </span>
       <span class="macro-actions">
         ${linked ? `<button type="button" class="icon-btn" data-unbind-macro="${esc(macro.id)}" title="${esc(t("macro.unbind"))}" aria-label="${esc(t("macro.unbind"))}">${iconSvg("link_off")}</button>` : ""}
@@ -2880,10 +2901,12 @@
 
   function updateMacroItemElement(item, macro, reorderDisabled) {
     const type = MACRO_TYPES[macro.macroType] || MACRO_TYPES.once;
+    const typeLabel = t(type.labelKey);
     const stepLabel = t(
       macro.actions.length === 1 ? "macro.steps.one" : "macro.steps.many",
       { count: macro.actions.length },
     );
+    const metaLabel = `${typeLabel} — ${stepLabel}`;
     const linked = macroHasBindings(macro);
 
     const badges = item.querySelector(".macro-badges");
@@ -2893,6 +2916,7 @@
       const nextBadges = holder.firstElementChild;
       if (nextBadges && nextBadges.outerHTML !== badges.outerHTML) {
         badges.replaceWith(nextBadges);
+        fitMacroBadgeLabels(item);
       }
     }
 
@@ -2902,9 +2926,16 @@
       setAttrIfChanged(name, "title", macro.name);
     }
     const meta = item.querySelector(".macro-meta");
-    setTextIfChanged(meta, `${t(type.shortKey)} • ${stepLabel}`);
+    if (meta) {
+      setAttrIfChanged(meta, "title", metaLabel);
+      setAttrIfChanged(meta, "aria-label", metaLabel);
+      const typeIcon = meta.querySelector(".macro-type-icon");
+      if (typeIcon) setTextIfChanged(typeIcon, type.icon);
+      const metaText = meta.querySelector(".macro-meta-text");
+      if (metaText) setTextIfChanged(metaText, stepLabel);
+    }
 
-    const ariaLabel = `${macro.name} — ${t("macro.dragHint")}`;
+    const ariaLabel = `${macro.name} — ${metaLabel} — ${t("macro.dragHint")}`;
     setAttrIfChanged(item, "aria-label", ariaLabel);
 
     const handle = item.querySelector("[data-reorder-handle]");
@@ -2980,6 +3011,18 @@
       }
       const currentAt = list.children[index] || null;
       if (currentAt !== item) list.insertBefore(item, currentAt);
+    });
+    fitMacroBadgeLabels(list);
+  }
+
+  if (document.fonts && document.fonts.ready) {
+    document.fonts.ready.then(() => {
+      const list = document.getElementById("macro-list");
+      if (!list) return;
+      list.querySelectorAll(".macro-badge-label").forEach((label) => {
+        delete label.dataset.fitDone;
+      });
+      fitMacroBadgeLabels(list);
     });
   }
 
@@ -4474,7 +4517,7 @@
 
       <main class="device-layout">
         <aside class="device-sidebar">
-          <button type="button" class="btn btn-primary" id="create-macro-btn" style="width:100%;text-transform:uppercase;letter-spacing:0.04em">
+          <button type="button" class="btn btn-primary" id="create-macro-btn">
             ${icon("add")} ${esc(t("device.createMacro"))}
           </button>
 

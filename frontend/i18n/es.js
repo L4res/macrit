@@ -227,7 +227,7 @@ window.MacritI18n.es = {
   "device.profileChip": "Perfil: {name}",
   "device.backHome": "Volver al inicio",
   "device.createMacro": "Crear nueva macro",
-  "device.searchPlaceholder": "Buscar una macro",
+  "device.searchPlaceholder": "Buscar",
   "device.sidebarHint": "Arrastra una macro hasta un botón del {device} o haz clic en el botón para elegir la asignación.",
   "device.pauseTooltip": "Pausar / Reanudar todas las macros ({shortcut})",
   "panel.resizeAria": "Cambiar tamaño del panel de macros",
