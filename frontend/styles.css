@@ -2152,9 +2152,10 @@ body.panel-resizing * {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 7px 10px;
+  width: 100%;
+  padding: 8px 10px;
   border: 1px solid var(--outline-variant);
-  border-radius: 7px;
+  border-radius: var(--radius);
   background: var(--surface-lowest);
   transition:
     border-color 120ms ease-out,
@@ -2180,6 +2181,7 @@ body.panel-resizing * {
   outline: none;
   padding: 0;
   font-size: 12.5px;
+  line-height: 18px;
   color: var(--on-surface);
 }
 
@@ -2202,7 +2204,7 @@ body.panel-resizing * {
   padding: 8px 6px;
   position: relative;
   border: 0;
-  border-radius: 7px;
+  border-radius: var(--radius);
   background: transparent;
   text-align: left;
   color: var(--on-surface);
