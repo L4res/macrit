@@ -227,7 +227,33 @@ test("rótulos latinos não são vazios, não têm reticências e cabem no quadr
 
     const badge = kb.keyBadgeLabel(id, "latinAmericanQwerty", translate);
     assert.ok(!badge.includes("…") && !badge.includes("..."), `${id}: badge truncado (${badge})`);
-    assert.ok(badge.length <= 4, `${id}: badge largo demais (${badge})`);
+    const full = [...label];
+    if (full.length <= 6) {
+      assert.equal(badge, label, `${id}: nome curto deveria aparecer inteiro`);
+    }
+    assert.ok([...badge].length <= 6, `${id}: badge largo demais (${badge})`);
+  }
+});
+
+test("selos usam o nome inteiro quando cabe a 9 px e abreviação compacta quando não cabe", () => {
+  assert.equal(kb.keyBadgeLabel("AltRight", "abnt2", translate), "Alt Gr");
+  assert.equal(kb.keyBadgeLabel("AltRight", "latinAmericanQwerty", translate), "Alt Gr");
+  assert.equal(kb.keyBadgeLabel("ScrollLock", "abnt2", translate), "ScrLk");
+  assert.equal(kb.keyBadgeLabel("ScrollLock", "latinAmericanQwerty", translate), "Bloq");
+  assert.equal(kb.keyBadgeLabel("Backspace", "latinAmericanQwerty", translate), "Bksp");
+  assert.equal(kb.keyBadgeLabel("CapsLock", "latinAmericanQwerty", translate), "May");
+  assert.equal(kb.keyBadgeLabel("PrintScreen", "latinAmericanQwerty", translate), "Impr");
+  assert.equal(kb.keyBadgeLabel("Space", "abnt2", translate), "Space");
+  assert.equal(kb.keyBadgeLabel("Space", "latinAmericanQwerty", translate), "Spc");
+  assert.equal(kb.keyBadgeLabel("PageUp", "latinAmericanQwerty", translate), "Re Pág");
+
+  for (const layout of LAYOUTS) {
+    for (const id of visibleIds(layout)) {
+      const badge = kb.keyBadgeLabel(id, layout, translate);
+      assert.ok(badge.length > 0, `${layout}/${id}: selo vazio`);
+      assert.ok(!badge.includes("…") && !badge.includes("..."), `${layout}/${id}: selo com reticências`);
+      assert.ok([...badge].length <= 6, `${layout}/${id}: selo longo demais (${badge})`);
+    }
   }
 });
 

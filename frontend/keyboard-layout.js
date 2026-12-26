@@ -365,18 +365,13 @@
     return id;
   }
 
-  // O quadradinho da macro tem 20px. Abreviações fixas preservam o desenho
-  // atual do ABNT2/US; o layout espanhol ganha rótulos próprios para nunca
-  // depender de reticências. O tooltip sempre usa o rótulo completo.
+  // O selo da macro tem 44px fixos e a fonte mínima é 9px, então cabem até
+  // 6 caracteres sem reticências. Nomes que não cabem usam uma abreviação
+  // fixa; o tooltip do selo sempre mostra o rótulo completo.
+  const BADGE_MAX_FULL_CHARS = 6;
   const BADGE_KEY_LABELS = {
     Space: "Spc",
     Backspace: "Bksp",
-    Enter: "Ent",
-    Insert: "Ins",
-    ShiftLeft: "Shft",
-    ShiftRight: "Shft",
-    ScrollLock: "Scrl",
-    PrintScreen: "PrtS",
     // Vínculos antigos salvos em MetaRight continuam visíveis e desvinculáveis.
     MetaRight: "Win D",
     Fn: "Fn",
@@ -393,20 +388,18 @@
 
   const BADGE_LAYOUT_LABELS = {
     latinAmericanQwerty: {
-      Enter: "Intr",
       CapsLock: "May",
       ScrollLock: "Bloq",
       PrintScreen: "Impr",
-      Pause: "Paus",
-      Home: "Ini",
-      PageUp: "ReP",
-      PageDown: "AvP",
-      AltRight: "AltG",
       NumLock: "Num",
     },
   };
 
   function keyBadgeLabel(id, layout, translate) {
+    const label = keyLabel(id, layout, translate);
+    if ([...label].length <= BADGE_MAX_FULL_CHARS) {
+      return label;
+    }
     const layoutBadges = BADGE_LAYOUT_LABELS[layout];
     if (layoutBadges && hasOwn(layoutBadges, id)) {
       return layoutBadges[id];
@@ -414,8 +407,7 @@
     if (hasOwn(BADGE_KEY_LABELS, id)) {
       return BADGE_KEY_LABELS[id];
     }
-    const label = keyLabel(id, layout, translate);
-    return label.length <= 4 ? label : `${label.slice(0, 3)}…`;
+    return [...label].slice(0, BADGE_MAX_FULL_CHARS).join("");
   }
 
   // Maior palavra do rótulo, usada para ajustar a fonte ao espaço da tecla.
