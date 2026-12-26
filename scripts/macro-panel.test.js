@@ -162,6 +162,22 @@ test("macro panel CSS uses only theme variables and the requested shape", () => 
   assert.match(block, /\.macro-badge\.empty\s*\{[^}]*border:\s*1px dashed var\(--outline\)/);
 });
 
+test("macro actions show only on hover or keyboard focus and dragging releases focus", () => {
+  const actionsRule = stylesCss.match(
+    /\.macro-item:hover \.macro-actions,[\s\S]*?\.macro-item:has\(:focus-visible\) \.macro-actions\s*\{[^}]*opacity:\s*1/,
+  );
+  assert.ok(actionsRule, "actions must be revealed by hover and keyboard focus rules");
+  assert.ok(actionsRule[0].includes(".macro-item:focus-visible .macro-actions"));
+  assert.equal(/\.macro-item:focus-within/.test(stylesCss), false);
+  const finishStart = appJs.indexOf("const finish = () => {");
+  assert.ok(finishStart >= 0, "macro drag finish handler must exist");
+  const finishBlock = appJs.slice(finishStart, appJs.indexOf("const onMove = ", finishStart));
+  assert.ok(
+    finishBlock.includes("if (document.activeElement === item) item.blur();"),
+    "finishing or cancelling a drag must release focus from the dragged item",
+  );
+});
+
 test("macro panel text and borders stay legible in all 15 themes", () => {
   const themes = themeVars();
   for (const id of ORDERED_THEMES) {

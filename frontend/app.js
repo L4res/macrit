@@ -3279,6 +3279,7 @@
       if (ghost) ghost.remove();
       ghost = null;
       item.classList.remove("dragging");
+      if (document.activeElement === item) item.blur();
       document.body.classList.remove("macro-dragging");
       S.dragMacroId = null;
       dragging = false;

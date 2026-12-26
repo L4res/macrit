@@ -2404,7 +2404,8 @@ body.step-dragging {
 }
 
 .macro-item:hover .macro-actions,
-.macro-item:focus-within .macro-actions {
+.macro-item:focus-visible .macro-actions,
+.macro-item:has(:focus-visible) .macro-actions {
   opacity: 1;
 }
 
