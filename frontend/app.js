@@ -2789,6 +2789,16 @@
       </div>`;
   }
 
+  async function resetButtonBinding(device, buttonId) {
+    try {
+      await api("reset_binding", { device, buttonId });
+      await loadState();
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
   async function unbindMacroBindings(macroId) {
     const bindings = S.bindings.filter(
       (binding) =>
@@ -3632,8 +3642,13 @@
         if (!unbindButton) return;
         event.preventDefault();
         event.stopPropagation();
-        const state = bindingState("mouse", unbindButton.dataset.unbindMouse);
-        if (state.kind === "macro") await unbindMacroBindings(state.macro.id);
+        const key = unbindButton.dataset.unbindMouse;
+        const state = bindingState("mouse", key);
+        if (state.kind !== "macro") return;
+        if (await resetButtonBinding("mouse", key)) {
+          toast(t("macro.unboundToast"));
+          refreshDeviceView();
+        }
       });
     }
     root.querySelectorAll("[data-device-key]").forEach((el) => {
@@ -3775,15 +3790,10 @@
       openMacroPicker(buttonId);
     });
     modal.querySelector("#choice-reset").addEventListener("click", async () => {
-      try {
-        await api("reset_binding", { device: S.device, buttonId });
-        await loadState();
-        closeDialog();
-        toast(t("device.resetToast", { label }));
-        refreshDeviceView();
-      } catch {
-        /* toast já exibido */
-      }
+      if (!(await resetButtonBinding(S.device, buttonId))) return;
+      closeDialog();
+      toast(t("device.resetToast", { label }));
+      refreshDeviceView();
     });
     const disable = modal.querySelector("#choice-disable");
     disable.addEventListener("click", async () => {

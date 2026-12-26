@@ -1611,6 +1611,89 @@ test(
       assert.equal(mouseA11y.m1Cursor, "not-allowed");
       assert.equal(mouseA11y.m2Cursor, "pointer");
 
+      // Chip unbind only removes the clicked mouse button binding; another
+      // binding of the same macro on the keyboard stays linked.
+      const chipUnbindSetup = await evaluate(
+        cdp,
+        `(async () => {
+          const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+          document.querySelector('[data-device-tab="keyboard"]').click();
+          await wait(300);
+          const key = document.querySelector('.keyboard-wrap [data-device-key="KeyU"]');
+          const keyDrop = new Event("drop", { bubbles: true, cancelable: true });
+          keyDrop.dataTransfer = { getData: () => "m6" };
+          key.dispatchEvent(keyDrop);
+          await wait(80);
+          const keyState = {
+            bound: key.classList.contains("bound"),
+            macro: key.querySelector(".key-macro")?.textContent || "",
+          };
+          document.querySelector('[data-device-tab="mouse"]').click();
+          await wait(300);
+          const callout = document.querySelector('.callout[data-callout-key="M3"]');
+          const mouseDrop = new Event("drop", { bubbles: true, cancelable: true });
+          mouseDrop.dataTransfer = { getData: () => "m6" };
+          callout.dispatchEvent(mouseDrop);
+          await wait(80);
+          const mouseCallout = document.querySelector('.callout[data-callout-key="M3"]');
+          return {
+            keyState,
+            mouseBound: mouseCallout.classList.contains("bound"),
+            chip: mouseCallout.querySelector(".callout-chip-name")?.textContent || "",
+          };
+        })()`,
+      );
+      assert.deepEqual(chipUnbindSetup, {
+        keyState: { bound: true, macro: "Macro 06" },
+        mouseBound: true,
+        chip: "Macro 06",
+      });
+
+      const unbindChipKeepsKeyboard = await measure(
+        cdp,
+        "(m7) chip unbind keeps keyboard link",
+        `
+          document.querySelector('.callout[data-callout-key="M3"] [data-unbind-mouse]').click();
+          await __T.wait(80);
+        `,
+      );
+      summary.push(unbindChipKeepsKeyboard);
+      assertContainers(unbindChipKeepsKeyboard, { body: true, map: true });
+      const afterChipUnbind = await evaluate(
+        cdp,
+        `(() => {
+          const callout = document.querySelector('.callout[data-callout-key="M3"]');
+          return {
+            mouseBound: callout.classList.contains("bound"),
+            bindings: window.__MACRIT_TEST__.state.bindings
+              .filter((binding) => binding.macroId === "m6")
+              .map((binding) => ({
+                device: binding.device,
+                buttonId: binding.buttonId,
+                macroId: binding.macroId,
+              })),
+          };
+        })()`,
+      );
+      assert.equal(afterChipUnbind.mouseBound, false);
+      assert.deepEqual(afterChipUnbind.bindings, [
+        { device: "keyboard", buttonId: "KeyU", macroId: "m6" },
+      ]);
+      const keyboardAfterChip = await evaluate(
+        cdp,
+        `(async () => {
+          const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+          document.querySelector('[data-device-tab="keyboard"]').click();
+          await wait(300);
+          const key = document.querySelector('.keyboard-wrap [data-device-key="KeyU"]');
+          return {
+            bound: key.classList.contains("bound"),
+            macro: key.querySelector(".key-macro")?.textContent || "",
+          };
+        })()`,
+      );
+      assert.deepEqual(keyboardAfterChip, { bound: true, macro: "Macro 06" });
+
       // Print the per-action mutation report so failures are easy to diagnose.
       const report = summary
         .map(
