@@ -2198,6 +2198,7 @@ body.panel-resizing * {
   display: flex;
   align-items: center;
   gap: 8px;
+  width: 100%;
   padding: 8px 6px;
   position: relative;
   border: 0;
@@ -2229,67 +2230,6 @@ body.panel-resizing * {
 
 .macro-item.dragging {
   opacity: 0.45;
-}
-
-.macro-grip {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 18px;
-  height: 26px;
-  flex: 0 0 18px;
-  padding: 0;
-  margin: 0;
-  border: 1px solid transparent;
-  border-radius: 2px;
-  background: transparent;
-  color: var(--on-surface-variant);
-  opacity: 0;
-  cursor: grab;
-  transition:
-    opacity 120ms ease-out,
-    color 120ms ease-out,
-    background-color 120ms ease-out,
-    border-color 120ms ease-out;
-}
-
-.macro-grip .macro-grip-icon {
-  display: block;
-  width: 16px;
-  height: 16px;
-}
-
-.macro-item:hover .macro-grip,
-.macro-item:focus-within .macro-grip,
-.macro-grip:focus-visible {
-  opacity: 1;
-}
-
-.macro-grip:hover {
-  color: var(--on-surface);
-  background: var(--surface-highest);
-  border-color: var(--outline-variant);
-}
-
-.macro-grip:focus-visible {
-  outline: 2px solid var(--primary);
-  outline-offset: -2px;
-}
-
-.macro-grip.disabled {
-  opacity: 0;
-  cursor: not-allowed;
-}
-
-.macro-item:hover .macro-grip.disabled,
-.macro-item:focus-within .macro-grip.disabled {
-  opacity: 0.35;
-}
-
-.macro-grip.disabled:hover {
-  color: var(--on-surface-variant);
-  background: transparent;
-  border-color: transparent;
 }
 
 .macro-item.drop-before::before,
@@ -2353,10 +2293,6 @@ body.macro-dragging .macro-item {
   cursor: grabbing;
 }
 
-body.macro-dragging .macro-grip {
-  cursor: grabbing;
-}
-
 body.step-dragging {
   cursor: grabbing;
   user-select: none;
@@ -2400,6 +2336,7 @@ body.step-dragging {
   min-width: 0;
   max-width: 100%;
   overflow: hidden;
+  text-overflow: clip;
   white-space: nowrap;
   line-height: 1;
 }

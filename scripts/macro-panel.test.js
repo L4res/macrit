@@ -123,6 +123,10 @@ test("macro panel markup keeps the new controls, labels and type metadata", () =
   assert.ok(appJs.includes('class="macro-badge assigned"'));
   assert.ok(appJs.includes('class="macro-badge-label"'));
   assert.ok(appJs.includes('class="macro-badge empty" aria-hidden="true">—</span>'));
+  assert.ok(!appJs.includes("data-reorder-handle"));
+  assert.ok(!/class="macro-grip(?:\s|")/.test(appJs));
+  assert.ok(!/\.macro-grip(?![-\w])/.test(stylesCss));
+  assert.match(appJs, /const minSize = 9;/);
   assert.ok(appJs.includes('class="macro-meta" title="${esc(metaLabel)}" aria-label="${esc(metaLabel)}"'));
   assert.ok(appJs.includes('icon(type.icon, "macro-type-icon")'));
   assert.ok(appJs.includes("fitMacroBadgeLabels"));
@@ -144,7 +148,12 @@ test("macro panel CSS uses only theme variables and the requested shape", () => 
   assert.match(block, /\.macro-list\s*\{[^}]*margin-top:\s*-8px/);
   assert.match(block, /\.macro-item\s*\{[^}]*border-radius:\s*7px/);
   assert.match(block, /\.macro-item\s*\{[^}]*border:\s*0/);
+  assert.match(block, /\.macro-item\s*\{[^}]*width:\s*100%/);
   assert.match(block, /\.macro-badge\s*\{[^}]*width:\s*44px/);
+  const badgeLabelRule = block.match(/\.macro-badge-label\s*\{[^}]*\}/);
+  assert.ok(badgeLabelRule, "macro badge label rule must exist");
+  assert.match(badgeLabelRule[0], /text-overflow:\s*clip/);
+  assert.equal(/text-overflow:\s*ellipsis/.test(badgeLabelRule[0]), false, "badge labels must not use ellipsis");
   assert.match(block, /\.macro-badge\.assigned\s*\{[^}]*border-bottom-width:\s*3px/);
   assert.match(
     block,

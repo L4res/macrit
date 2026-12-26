@@ -830,8 +830,86 @@ test(
         unbind: false,
       });
 
-      // Clear search so reorder handles are enabled, then reorder Macro 30
-      // before Macro 01 by dragging its grip.
+      // With the search filled, dragging the item still binds it to a key; the
+      // list never shows insertion markers while the search is active.
+      const dragBind = await measure(
+        cdp,
+        "(r0) drag macro item to key with search filled",
+        `
+          const item = document.querySelector('.macro-item[data-macro-id="m3"]');
+          const target = document.querySelector('.macro-item[data-macro-id="m1"]');
+          const key = document.querySelector('.keyboard-wrap [data-device-key="AltRight"]');
+          const original = document.elementFromPoint;
+          let point = target;
+          document.elementFromPoint = () => point;
+          const options = { bubbles: true, cancelable: true, button: 0, pointerId: 7, pointerType: "mouse" };
+          item.dispatchEvent(new PointerEvent("pointerdown", { ...options, clientX: 20, clientY: 260 }));
+          document.dispatchEvent(new PointerEvent("pointermove", { ...options, clientX: 30, clientY: 270 }));
+          const markersWhileOverList = document.querySelectorAll(".macro-item.drop-before, .macro-item.drop-after").length;
+          const bodyDragging = document.body.classList.contains("macro-dragging");
+          point = key;
+          document.dispatchEvent(new PointerEvent("pointermove", { ...options, clientX: 40, clientY: 280 }));
+          document.dispatchEvent(new PointerEvent("pointerup", { ...options, clientX: 40, clientY: 280 }));
+          document.elementFromPoint = original;
+          window.__dragItemState = {
+            markersWhileOverList,
+            bodyDragging,
+            hasGrip: Boolean(document.querySelector("[data-reorder-handle], .macro-grip")),
+          };
+          await __T.wait(140);
+        `,
+      );
+      summary.push(dragBind);
+      assertContainers(dragBind, { body: true, map: true });
+      const dragBindState = await evaluate(
+        cdp,
+        `(() => {
+          const drag = window.__dragItemState;
+          const key = document.querySelector('.keyboard-wrap [data-device-key="AltRight"]');
+          const badge = document.querySelector('.macro-item[data-macro-id="m3"] .macro-badge.assigned');
+          const label = badge ? badge.querySelector(".macro-badge-label") : null;
+          return {
+            ...drag,
+            bound: key.classList.contains("bound"),
+            keyMacro: key.querySelector(".key-macro")?.textContent || "",
+            badgeText: label ? label.textContent : "",
+            badgeTitle: badge ? badge.getAttribute("title") : "",
+            fontSize: label ? parseFloat(getComputedStyle(label).fontSize) : 0,
+            fits: label ? label.scrollWidth <= label.clientWidth + 1 : false,
+          };
+        })()`,
+      );
+      assert.equal(dragBindState.markersWhileOverList, 0, "search must disable insertion markers");
+      assert.equal(dragBindState.bodyDragging, true, "item drag should start after 5 px");
+      assert.equal(dragBindState.hasGrip, false, "macro item must not render a drag grip");
+      assert.equal(dragBindState.bound, true, "item drag onto a key should bind");
+      assert.equal(dragBindState.keyMacro, "Macro 03");
+      assert.equal(dragBindState.badgeText, "Alt Gr", "short key name should appear whole");
+      assert.equal(dragBindState.badgeTitle, "Alt Gr");
+      assert.ok(dragBindState.fontSize >= 9, `badge font should stay at 9 px or more (${dragBindState.fontSize})`);
+      assert.equal(dragBindState.fits, true, "badge label must not be clipped");
+
+      const resetDragBind = await measure(
+        cdp,
+        "(r0b) reset key bound by item drag",
+        `
+          const key = document.querySelector('.keyboard-wrap [data-device-key="AltRight"]');
+          key.click();
+          await __T.wait(25);
+          document.getElementById("choice-reset").click();
+          await __T.wait(70);
+        `,
+      );
+      summary.push(resetDragBind);
+      assertContainers(resetDragBind, { body: true, map: true });
+      assert.equal(
+        await evaluate(cdp, `document.querySelector('.keyboard-wrap [data-device-key="AltRight"]').classList.contains("bound")`),
+        false,
+      );
+
+      // Clear search so the item drag can reorder; keep a non-zero scroll to
+      // prove the list does not jump back to the top. Reorder Macro 30 before
+      // Macro 01 by dragging the item itself to the insertion line.
       await evaluate(
         cdp,
         `(() => {
@@ -839,25 +917,33 @@ test(
           search.value = "";
           search.dispatchEvent(new Event("input", { bubbles: true }));
           search.focus();
-          window.__scrollTopBeforeDrag = document.querySelector(".device-sidebar").scrollTop;
+          const sidebar = document.querySelector(".device-sidebar");
+          sidebar.scrollTop = 20;
+          window.__scrollTopBeforeDrag = sidebar.scrollTop;
         })()`,
       );
       await delay(40);
       const reorder = await measure(
         cdp,
-        "(r1) reorder macros via drag handle",
+        "(r1) reorder macros by dragging the item",
         `
           const item = document.querySelector('.macro-item[data-macro-id="m30"]');
           const target = document.querySelector('.macro-item[data-macro-id="m1"]');
-          const handle = item.querySelector("[data-reorder-handle]");
+          const targetRect = target.getBoundingClientRect();
+          const x = targetRect.left + 10;
+          const y = targetRect.top + 1;
           const original = document.elementFromPoint;
           document.elementFromPoint = () => target;
           const options = { bubbles: true, cancelable: true, button: 0, pointerId: 1, pointerType: "mouse" };
-          handle.dispatchEvent(new PointerEvent("pointerdown", { ...options, clientX: 20, clientY: 300 }));
-          document.dispatchEvent(new PointerEvent("pointermove", { ...options, clientX: 20, clientY: -20 }));
-          document.dispatchEvent(new PointerEvent("pointerup", { ...options, clientX: 20, clientY: -20 }));
+          item.dispatchEvent(new PointerEvent("pointerdown", { ...options, clientX: 20, clientY: 300 }));
+          document.dispatchEvent(new PointerEvent("pointermove", { ...options, clientX: x, clientY: y }));
+          window.__reorderDropState = {
+            markers: document.querySelectorAll(".macro-item.drop-before, .macro-item.drop-after").length,
+            markerOnTarget: target.classList.contains("drop-before"),
+          };
+          document.dispatchEvent(new PointerEvent("pointerup", { ...options, clientX: x, clientY: y }));
           document.elementFromPoint = original;
-          await __T.wait(110);
+          await __T.wait(120);
         `,
       );
       summary.push(reorder);
@@ -868,14 +954,121 @@ test(
           order: Array.from(document.querySelectorAll(".macro-item")).slice(0, 4).map((item) => item.dataset.macroId),
           scrollTop: document.querySelector(".device-sidebar").scrollTop,
           searchValue: document.getElementById("macro-search").value,
+          dropState: window.__reorderDropState,
+          lingering: document.querySelectorAll(".macro-item.drop-before, .macro-item.drop-after, .drag-ghost").length,
+          bodyDragging: document.body.classList.contains("macro-dragging"),
         }))()`,
       );
       assert.deepEqual(reorderState.order, ["m30", "m1", "m2", "m3"]);
+      assert.equal(reorderState.dropState.markers, 1, "one insertion line should be shown");
+      assert.equal(reorderState.dropState.markerOnTarget, true, "insertion line should precede the target");
+      assert.equal(reorderState.lingering, 0, "drop line and ghost should be removed after drop");
+      assert.equal(reorderState.bodyDragging, false);
       assert.ok(reorderState.scrollTop > 0, "reorder should not send the sidebar back to the top");
       assert.equal(reorderState.searchValue, "");
       assert.equal(reorder.sameMacros.m30, true);
       assert.equal(reorder.sameMacros.m1, true);
       assert.equal(reorder.sameMacros.m2, true);
+
+      // Tiny movements below 5 px must not start a drag.
+      const belowThreshold = await measure(
+        cdp,
+        "(r2) movement below 5 px does not drag",
+        `
+          const item = document.querySelector('.macro-item[data-macro-id="m2"]');
+          const original = document.elementFromPoint;
+          document.elementFromPoint = () => document.querySelector('.macro-item[data-macro-id="m30"]');
+          const options = { bubbles: true, cancelable: true, button: 0, pointerId: 2, pointerType: "mouse" };
+          item.dispatchEvent(new PointerEvent("pointerdown", { ...options, clientX: 20, clientY: 260 }));
+          document.dispatchEvent(new PointerEvent("pointermove", { ...options, clientX: 23, clientY: 262 }));
+          window.__thresholdState = {
+            bodyDragging: document.body.classList.contains("macro-dragging"),
+            markers: document.querySelectorAll(".macro-item.drop-before, .macro-item.drop-after").length,
+            ghosts: document.querySelectorAll(".drag-ghost").length,
+          };
+          document.dispatchEvent(new PointerEvent("pointerup", { ...options, clientX: 23, clientY: 262 }));
+          document.elementFromPoint = original;
+        `,
+      );
+      summary.push(belowThreshold);
+      assertContainers(belowThreshold, { body: true, map: true });
+      assert.deepEqual(
+        await evaluate(
+          cdp,
+          `({ ...window.__thresholdState, order: Array.from(document.querySelectorAll(".macro-item")).slice(0, 4).map((item) => item.dataset.macroId) })`,
+        ),
+        { bodyDragging: false, markers: 0, ghosts: 0, order: ["m30", "m1", "m2", "m3"] },
+      );
+
+      // Escape cancels an active drag without reordering.
+      const cancelWithEscape = await measure(
+        cdp,
+        "(r3) Escape cancels item drag",
+        `
+          const item = document.querySelector('.macro-item[data-macro-id="m2"]');
+          const target = document.querySelector('.macro-item[data-macro-id="m30"]');
+          const targetRect = target.getBoundingClientRect();
+          const x = targetRect.left + 10;
+          const y = targetRect.top + 1;
+          const original = document.elementFromPoint;
+          document.elementFromPoint = () => target;
+          const options = { bubbles: true, cancelable: true, button: 0, pointerId: 3, pointerType: "mouse" };
+          item.dispatchEvent(new PointerEvent("pointerdown", { ...options, clientX: 20, clientY: 300 }));
+          document.dispatchEvent(new PointerEvent("pointermove", { ...options, clientX: x, clientY: y }));
+          window.__escapeBefore = document.querySelectorAll(".macro-item.drop-before, .macro-item.drop-after").length;
+          document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+          document.dispatchEvent(new PointerEvent("pointerup", { ...options, clientX: x, clientY: y }));
+          document.elementFromPoint = original;
+          await __T.wait(60);
+        `,
+      );
+      summary.push(cancelWithEscape);
+      assertContainers(cancelWithEscape, { body: true, map: true });
+      assert.deepEqual(
+        await evaluate(
+          cdp,
+          `({
+            markersBefore: window.__escapeBefore,
+            lingering: document.querySelectorAll(".macro-item.drop-before, .macro-item.drop-after, .drag-ghost").length,
+            bodyDragging: document.body.classList.contains("macro-dragging"),
+            order: Array.from(document.querySelectorAll(".macro-item")).slice(0, 4).map((item) => item.dataset.macroId),
+          })`,
+        ),
+        { markersBefore: 1, lingering: 0, bodyDragging: false, order: ["m30", "m1", "m2", "m3"] },
+      );
+
+      // Dropping outside the sidebar and map does nothing.
+      const dropOutside = await measure(
+        cdp,
+        "(r4) dropping outside does nothing",
+        `
+          const item = document.querySelector('.macro-item[data-macro-id="m2"]');
+          const original = document.elementFromPoint;
+          document.elementFromPoint = () => document.body;
+          const options = { bubbles: true, cancelable: true, button: 0, pointerId: 4, pointerType: "mouse" };
+          item.dispatchEvent(new PointerEvent("pointerdown", { ...options, clientX: 20, clientY: 300 }));
+          document.dispatchEvent(new PointerEvent("pointermove", { ...options, clientX: window.innerWidth - 10, clientY: 200 }));
+          window.__outsideState = {
+            markers: document.querySelectorAll(".macro-item.drop-before, .macro-item.drop-after").length,
+          };
+          document.dispatchEvent(new PointerEvent("pointerup", { ...options, clientX: window.innerWidth - 10, clientY: 200 }));
+          document.elementFromPoint = original;
+          await __T.wait(60);
+        `,
+      );
+      summary.push(dropOutside);
+      assertContainers(dropOutside, { body: true, map: true });
+      assert.deepEqual(
+        await evaluate(
+          cdp,
+          `({
+            markers: window.__outsideState.markers,
+            lingering: document.querySelectorAll(".macro-item.drop-before, .macro-item.drop-after, .drag-ghost").length,
+            order: Array.from(document.querySelectorAll(".macro-item")).slice(0, 4).map((item) => item.dataset.macroId),
+          })`,
+        ),
+        { markers: 0, lingering: 0, order: ["m30", "m1", "m2", "m3"] },
+      );
 
       // (b4) Delete Macro 29 from the list.
       const deleteMacro = await measure(

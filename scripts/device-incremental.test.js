@@ -100,22 +100,18 @@ test("active bindings and badges follow the first active binding per device", ()
 
 test("macro item signatures change only for visible information of that macro", () => {
   const bindings = [binding("keyboard", "KeyQ", "m1")];
-  const base = DeviceIncremental.macroItemSignature(macro("m1", "Um", { actions: [1, 2] }), bindings, profileId, false);
+  const base = DeviceIncremental.macroItemSignature(macro("m1", "Um", { actions: [1, 2] }), bindings, profileId);
   assert.equal(
     base,
-    DeviceIncremental.macroItemSignature(macro("m1", "Um", { actions: [1, 2] }), bindings, profileId, false),
+    DeviceIncremental.macroItemSignature(macro("m1", "Um", { actions: [1, 2] }), bindings, profileId),
   );
   assert.notEqual(
     base,
-    DeviceIncremental.macroItemSignature(macro("m1", "Outro", { actions: [1, 2] }), bindings, profileId, false),
+    DeviceIncremental.macroItemSignature(macro("m1", "Outro", { actions: [1, 2] }), bindings, profileId),
   );
   assert.notEqual(
     base,
-    DeviceIncremental.macroItemSignature(macro("m1", "Um", { actions: [1, 2, 3] }), bindings, profileId, false),
-  );
-  assert.notEqual(
-    base,
-    DeviceIncremental.macroItemSignature(macro("m1", "Um", { actions: [1, 2] }), bindings, profileId, true),
+    DeviceIncremental.macroItemSignature(macro("m1", "Um", { actions: [1, 2, 3] }), bindings, profileId),
   );
   assert.notEqual(
     base,
@@ -123,7 +119,6 @@ test("macro item signatures change only for visible information of that macro", 
       macro("m1", "Um", { actions: [1, 2] }),
       [binding("keyboard", "KeyQ", "m1", { disabled: true })],
       profileId,
-      false,
     ),
   );
   assert.notEqual(
@@ -132,7 +127,6 @@ test("macro item signatures change only for visible information of that macro", 
       macro("m1", "Um", { actions: [1, 2] }),
       [binding("mouse", "M4", "m1")],
       profileId,
-      false,
     ),
   );
   assert.equal(
@@ -141,7 +135,6 @@ test("macro item signatures change only for visible information of that macro", 
       macro("m1", "Um", { actions: [1, 2] }),
       [binding("keyboard", "KeyQ", "m1"), binding("mouse", "M4", "m2")],
       profileId,
-      false,
     ),
   );
 });

@@ -260,7 +260,7 @@ window.MacritI18n.es = {
   "export.dataFolder": "Elige una carpeta fuera de la carpeta de datos de Macrit.",
   "export.writeFailed": "No se pudo exportar el perfil. Comprueba que la carpeta existe y que tienes permiso para guardar en ella.",
 
-  "macro.dragHint": "Arrastra hasta un botón o haz clic para editar",
+  "macro.dragHint": "Arrastra para reordenar o vincular a un botón; haz clic para editar",
   "macro.edit": "Editar macro",
   "macro.delete": "Eliminar macro",
   "macro.steps.one": "{count} paso",
@@ -274,8 +274,6 @@ window.MacritI18n.es = {
   "macro.deletedToast": "Macro eliminada.",
   "macro.unbind": "Desvincular",
   "macro.unboundToast": "Macro desvinculada",
-  "macro.reorderHandle": "Arrastrar para reordenar",
-  "macro.reorderDisabled": "Borra la búsqueda para reordenar",
 
   "mouse.diagramAria": "Diagrama del ratón",
   "mouse.m1CannotModifyTitle": "No se puede modificar M1",

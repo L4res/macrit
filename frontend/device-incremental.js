@@ -48,13 +48,12 @@
     return result;
   }
 
-  function macroItemSignature(macro, bindings, profileId, reorderDisabled) {
+  function macroItemSignature(macro, bindings, profileId) {
     return JSON.stringify({
       name: macro.name,
       macroType: macro.macroType,
       actionCount: Array.isArray(macro.actions) ? macro.actions.length : 0,
       bindings: macroActiveBindings(macro.id, bindings, profileId),
-      reorderDisabled: Boolean(reorderDisabled),
     });
   }
 
@@ -144,8 +143,8 @@
         changedMacros.push(id);
         continue;
       }
-      const before = macroItemSignature(beforeMacro, prevBindings, prevProfile, Boolean(prevSearch.trim()));
-      const after = macroItemSignature(afterMacro, nextBindings, nextProfile, Boolean(nextSearch.trim()));
+      const before = macroItemSignature(beforeMacro, prevBindings, prevProfile);
+      const after = macroItemSignature(afterMacro, nextBindings, nextProfile);
       if (before !== after) changedMacros.push(id);
     }
 

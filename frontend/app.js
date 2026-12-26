@@ -2732,7 +2732,7 @@
       if (!badge.isConnected || badge.clientWidth === 0) return;
       label.style.fontSize = "";
       let size = parseFloat(getComputedStyle(label).fontSize) || 9.5;
-      const minSize = 5.5;
+      const minSize = 9;
       let guard = 0;
       while (label.scrollWidth > label.clientWidth && size > minSize && guard < 40) {
         size = Math.max(minSize, size - 0.5);
@@ -2752,7 +2752,7 @@
     );
   }
 
-  function macroItemMarkup(macro, reorderDisabled) {
+  function macroItemMarkup(macro) {
     const type = MACRO_TYPES[macro.macroType] || MACRO_TYPES.once;
     const typeLabel = t(type.labelKey);
     const stepLabel = t(
@@ -2761,11 +2761,7 @@
     );
     const metaLabel = `${typeLabel} — ${stepLabel}`;
     const linked = macroHasBindings(macro);
-    const reorderLabel = reorderDisabled
-      ? t("macro.reorderDisabled")
-      : t("macro.reorderHandle");
     return `<div class="macro-item" role="button" tabindex="0" draggable="false" data-macro-id="${esc(macro.id)}" title="${esc(t("macro.dragHint"))}" aria-label="${esc(`${macro.name} — ${metaLabel} — ${t("macro.dragHint")}`)}">
-      <button type="button" class="macro-grip ${reorderDisabled ? "disabled" : ""}" data-reorder-handle="${esc(macro.id)}" title="${esc(reorderLabel)}" aria-label="${esc(reorderLabel)}" ${reorderDisabled ? 'aria-disabled="true" disabled' : ""}>${reorderArrowsIcon()}</button>
       ${macroBadgesMarkup(macro)}
       <span class="macro-info">
         <span class="macro-name" title="${esc(macro.name)}">${esc(macro.name)}</span>
@@ -2778,12 +2774,11 @@
     </div>`;
   }
 
-  function macroItemUiSignature(macro, reorderDisabled) {
+  function macroItemUiSignature(macro) {
     return `${DeviceIncremental.macroItemSignature(
       macro,
       S.bindings,
       S.activeProfileId,
-      reorderDisabled,
     )}|${keyboardSettings().layout}`;
   }
 
@@ -2871,12 +2866,6 @@
       if (Date.now() < S.suppressMacroClickUntil) return;
       nav(`#/editor?device=${S.device}&id=${encodeURIComponent(item.dataset.macroId)}`);
     });
-    const handle = item.querySelector("[data-reorder-handle]");
-    if (handle) {
-      handle.addEventListener("pointerdown", (event) => {
-        beginMacroReorder(event, item, handle);
-      });
-    }
     bindMacroItemActions(item);
   }
 
@@ -2889,17 +2878,17 @@
     });
   }
 
-  function createMacroItemElement(macro, reorderDisabled) {
+  function createMacroItemElement(macro) {
     const template = document.createElement("template");
-    template.innerHTML = macroItemMarkup(macro, reorderDisabled).trim();
+    template.innerHTML = macroItemMarkup(macro).trim();
     const item = template.content.firstElementChild;
     bindMacroListItem(item);
     item.dataset.boundMacroItem = "1";
-    macroItemSignatures.set(item, macroItemUiSignature(macro, reorderDisabled));
+    macroItemSignatures.set(item, macroItemUiSignature(macro));
     return item;
   }
 
-  function updateMacroItemElement(item, macro, reorderDisabled) {
+  function updateMacroItemElement(item, macro) {
     const type = MACRO_TYPES[macro.macroType] || MACRO_TYPES.once;
     const typeLabel = t(type.labelKey);
     const stepLabel = t(
@@ -2938,24 +2927,6 @@
     const ariaLabel = `${macro.name} — ${metaLabel} — ${t("macro.dragHint")}`;
     setAttrIfChanged(item, "aria-label", ariaLabel);
 
-    const handle = item.querySelector("[data-reorder-handle]");
-    if (handle) {
-      const reorderLabel = reorderDisabled
-        ? t("macro.reorderDisabled")
-        : t("macro.reorderHandle");
-      const gripClass = `macro-grip ${reorderDisabled ? "disabled" : ""}`;
-      if (handle.className !== gripClass) handle.className = gripClass;
-      setAttrIfChanged(handle, "title", reorderLabel);
-      setAttrIfChanged(handle, "aria-label", reorderLabel);
-      if (reorderDisabled) {
-        handle.disabled = true;
-        setAttrIfChanged(handle, "aria-disabled", "true");
-      } else {
-        handle.disabled = false;
-        handle.removeAttribute("aria-disabled");
-      }
-    }
-
     const actions = item.querySelector(".macro-actions");
     if (actions) {
       const unbind = actions.querySelector("[data-unbind-macro]");
@@ -2969,14 +2940,13 @@
         unbind.remove();
       }
     }
-    macroItemSignatures.set(item, macroItemUiSignature(macro, reorderDisabled));
+    macroItemSignatures.set(item, macroItemUiSignature(macro));
   }
 
   function renderMacroList() {
     const list = document.getElementById("macro-list");
     if (!list) return;
     const query = S.search.trim().toLowerCase();
-    const reorderDisabled = Boolean(query);
     const macros = macrosForCurrent().filter((m) =>
       m.name.toLowerCase().includes(query),
     );
@@ -3002,12 +2972,12 @@
 
     macros.forEach((macro, index) => {
       let item = existing.get(macro.id);
-      const signature = macroItemUiSignature(macro, reorderDisabled);
+      const signature = macroItemUiSignature(macro);
       if (!item) {
-        item = createMacroItemElement(macro, reorderDisabled);
+        item = createMacroItemElement(macro);
         existing.set(macro.id, item);
       } else if (macroItemSignatures.get(item) !== signature) {
-        updateMacroItemElement(item, macro, reorderDisabled);
+        updateMacroItemElement(item, macro);
       }
       const currentAt = list.children[index] || null;
       if (currentAt !== item) list.insertBefore(item, currentAt);
@@ -3091,34 +3061,46 @@
     };
   }
 
+  const MACRO_DRAG_THRESHOLD = 5;
+
   function beginMacroDrag(event, item) {
+    if (event.button !== 0) return;
     const macroId = item.dataset.macroId;
     const macro = macroById(macroId);
     if (!macro) return;
 
     const startX = event.clientX;
     const startY = event.clientY;
+    const sidebar = item.closest(".device-sidebar");
+    const canReorder = !S.search.trim();
     let dragging = false;
     let ghost = null;
     let hovered = null;
     let dropKey = null;
+    let dropTarget = null;
+    let dropAfter = false;
+    let lastX = startX;
+    let lastY = startY;
+    let scrollDirection = 0;
+    let scrollFrame = null;
     let stopWatchingAbort = null;
 
     const mouseStageRoot = () => document.querySelector(".mouse-stage");
-    const setMouseDragUi = (key, forbidden, x, y) => {
+    const setMouseDragUi = (key, forbidden, x, y, overMap) => {
       const stage = mouseStageRoot();
       if (!stage) return;
-      stage.classList.toggle("mouse-drop-mode", dragging);
+      const active = dragging && overMap;
+      stage.classList.toggle("mouse-drop-mode", active);
       stage.querySelectorAll("[data-mouse-group]").forEach((node) => {
         const nodeKey = node.dataset.mouseGroup;
         const isValid = nodeKey !== "M1";
-        node.classList.toggle("drop-ready", dragging && isValid);
-        node.classList.toggle("drop-over", dragging && Boolean(key) && nodeKey === key);
-        node.classList.toggle("drop-blocked", dragging && forbidden && nodeKey === "M1");
+        node.classList.toggle("drop-ready", active && isValid);
+        node.classList.toggle("drop-over", active && Boolean(key) && nodeKey === key);
+        node.classList.toggle("drop-blocked", active && forbidden && nodeKey === "M1");
       });
       const hint = stage.querySelector(".mouse-drop-hint");
       if (hint) {
-        if (dragging && (key || forbidden)) {
+        if (active && (key || forbidden)) {
           hint.hidden = false;
           hint.textContent = forbidden
             ? t("mouse.dropM1Protected")
@@ -3130,7 +3112,7 @@
           hint.textContent = "";
         }
       }
-      document.body.style.cursor = dragging && forbidden ? "not-allowed" : "";
+      document.body.style.cursor = active && forbidden ? "not-allowed" : "";
     };
     const clearMouseDragUi = () => {
       const stage = mouseStageRoot();
@@ -3154,112 +3136,6 @@
       dropKey = null;
     };
 
-    const finish = () => {
-      document.removeEventListener("pointermove", onMove);
-      document.removeEventListener("pointerup", onUp);
-      document.removeEventListener("pointercancel", onUp);
-      if (stopWatchingAbort) stopWatchingAbort();
-      stopWatchingAbort = null;
-      clearHover();
-      clearMouseDragUi();
-      if (ghost) ghost.remove();
-      ghost = null;
-      item.classList.remove("dragging");
-      document.body.classList.remove("macro-dragging");
-      S.dragMacroId = null;
-      dragging = false;
-    };
-
-    const onMove = (moveEvent) => {
-      if (!dragging) {
-        if (Math.hypot(moveEvent.clientX - startX, moveEvent.clientY - startY) < 6) {
-          return;
-        }
-        dragging = true;
-        S.dragMacroId = macroId;
-        item.classList.add("dragging");
-        document.body.classList.add("macro-dragging");
-        ghost = createDragGhost(macro.name, moveEvent.clientX, moveEvent.clientY);
-      }
-      moveEvent.preventDefault();
-      if (ghost) {
-        positionDragGhost(ghost, moveEvent.clientX, moveEvent.clientY);
-      }
-      const under = document.elementFromPoint(moveEvent.clientX, moveEvent.clientY);
-      const target = under ? under.closest("[data-device-key]") : null;
-      const key = target ? target.dataset.deviceKey : null;
-      const isMouse = S.device === "mouse";
-      const lockedKeyboard = S.device === "keyboard" && Boolean(key) && isLockedKeyboardKey(key);
-      const forbidden = (isMouse && key === "M1") || lockedKeyboard;
-      const valid =
-        target &&
-        !forbidden &&
-        !(isMouse && !["M2", "M3", "M4", "M5"].includes(key));
-      const next = valid ? target : null;
-      if (next !== hovered || key !== dropKey) {
-        clearHover();
-        hovered = next;
-        dropKey = valid ? key : null;
-        if (hovered) hovered.classList.add("dragover");
-      }
-      if (isMouse) {
-        setMouseDragUi(dropKey, forbidden, moveEvent.clientX, moveEvent.clientY);
-      } else {
-        document.body.style.cursor = lockedKeyboard ? "not-allowed" : "";
-      }
-    };
-
-    const onUp = async (upEvent) => {
-      const droppedKey = dropKey;
-      const wasDragging = dragging;
-      finish();
-      if (!wasDragging) return;
-      // Evita que o clique disparado logo após soltar abra o editor da macro.
-      S.suppressMacroClickUntil = Date.now() + 250;
-      if (droppedKey) {
-        upEvent.preventDefault();
-        await bindMacroToKey(macroId, droppedKey);
-      }
-    };
-
-    try {
-      item.setPointerCapture(event.pointerId);
-    } catch {
-      /* captura opcional */
-    }
-    stopWatchingAbort = watchDragAbort(finish);
-    document.addEventListener("pointermove", onMove, { passive: false });
-    document.addEventListener("pointerup", onUp);
-    document.addEventListener("pointercancel", onUp);
-  }
-
-  async function saveMacroOrder(orderedIds) {
-    try {
-      await api("reorder_macros", { orderedIds });
-      await loadState();
-      renderMacroList();
-    } catch {
-      /* toast já exibido */
-    }
-  }
-
-  function beginMacroReorder(event, item, handle) {
-    if (event.button !== 0 || handle.disabled) return;
-    const fromId = item.dataset.macroId;
-    if (!fromId) return;
-    const sidebar = item.closest(".device-sidebar");
-    const startX = event.clientX;
-    const startY = event.clientY;
-    let dragging = false;
-    let ghost = null;
-    let dropTarget = null;
-    let dropAfter = false;
-    let lastX = event.clientX;
-    let lastY = event.clientY;
-    let scrollDirection = 0;
-    let scrollFrame = null;
-    let stopWatchingAbort = null;
-
     const clearDrop = () => {
       if (dropTarget) {
         dropTarget.classList.remove("drop-before", "drop-after");
@@ -3276,49 +3152,117 @@
       target.classList.add(after ? "drop-after" : "drop-before");
     };
 
-    const updateTarget = () => {
-      const under = document.elementFromPoint(lastX, lastY);
-      const target = under ? under.closest(".macro-item") : null;
-      if (target === item) {
+    const updateDropTarget = () => {
+      const list = document.getElementById("macro-list");
+      if (!list || !canReorder) {
         clearDrop();
         return;
       }
-      if (target) {
-        const rect = target.getBoundingClientRect();
-        setDrop(target, lastY > rect.top + rect.height / 2);
-        return;
-      }
-      if (!sidebar || !sidebar.contains(under)) {
+      const sidebarRect = (sidebar || list).getBoundingClientRect();
+      if (
+        lastX < sidebarRect.left ||
+        lastX > sidebarRect.right ||
+        lastY < sidebarRect.top ||
+        lastY > sidebarRect.bottom
+      ) {
         clearDrop();
         return;
       }
-      const items = Array.from(document.querySelectorAll(".macro-item")).filter(
+      const items = Array.from(list.querySelectorAll(".macro-item")).filter(
         (el) => el !== item,
       );
       if (!items.length) {
         clearDrop();
         return;
       }
-      if (lastY < items[0].getBoundingClientRect().top) {
-        setDrop(items[0], false);
-        return;
-      }
-      const last = items[items.length - 1];
-      if (lastY > last.getBoundingClientRect().bottom) {
-        setDrop(last, true);
-        return;
-      }
-      clearDrop();
+      const beforeItem = items.find((el) => {
+        const rect = el.getBoundingClientRect();
+        return lastY < rect.top + rect.height / 2;
+      });
+      if (beforeItem) setDrop(beforeItem, false);
+      else setDrop(items[items.length - 1], true);
     };
 
-    const scrollTick = () => {
+    function scrollTick() {
       scrollFrame = null;
-      if (!dragging) return;
-      if (!scrollDirection || !sidebar) return;
+      if (!dragging || !scrollDirection || !sidebar) return;
+      const before = sidebar.scrollTop;
       sidebar.scrollTop += scrollDirection * 12;
-      updateTarget();
-      scrollFrame = requestAnimationFrame(scrollTick);
+      if (sidebar.scrollTop === before) {
+        scrollDirection = 0;
+      } else {
+        updateDragFeedbacks();
+      }
+      if (scrollDirection && scrollFrame === null) {
+        scrollFrame = requestAnimationFrame(scrollTick);
+      }
+    }
+
+    const updateAutoScroll = () => {
+      if (!sidebar || !dragging || !canReorder) {
+        scrollDirection = 0;
+        return;
+      }
+      const rect = sidebar.getBoundingClientRect();
+      const inside =
+        lastX >= rect.left &&
+        lastX <= rect.right &&
+        lastY >= rect.top &&
+        lastY <= rect.bottom;
+      scrollDirection = inside
+        ? lastY < rect.top + 56
+          ? -1
+          : lastY > rect.bottom - 56
+            ? 1
+            : 0
+        : 0;
+      if (scrollDirection && scrollFrame === null) {
+        scrollFrame = requestAnimationFrame(scrollTick);
+      }
     };
+
+    function updateDragFeedbacks() {
+      const under = document.elementFromPoint(lastX, lastY);
+      const deviceTarget = under ? under.closest("[data-device-key]") : null;
+      const isMouse = S.device === "mouse";
+      const stage = isMouse ? mouseStageRoot() : null;
+      const overMap =
+        Boolean(deviceTarget) || Boolean(stage && under && stage.contains(under));
+      if (deviceTarget) {
+        clearDrop();
+        const key = deviceTarget.dataset.deviceKey;
+        const lockedKeyboard =
+          S.device === "keyboard" && Boolean(key) && isLockedKeyboardKey(key);
+        const forbidden = (isMouse && key === "M1") || lockedKeyboard;
+        const valid =
+          !forbidden && !(isMouse && !["M2", "M3", "M4", "M5"].includes(key));
+        const next = valid ? deviceTarget : null;
+        if (next !== hovered) {
+          if (hovered) hovered.classList.remove("dragover");
+          hovered = next;
+          if (hovered) hovered.classList.add("dragover");
+        }
+        dropKey = valid ? key : null;
+        if (isMouse) {
+          setMouseDragUi(dropKey, forbidden, lastX, lastY, true);
+        } else {
+          document.body.style.cursor = lockedKeyboard ? "not-allowed" : "";
+        }
+      } else {
+        if (hovered) hovered.classList.remove("dragover");
+        hovered = null;
+        dropKey = null;
+        if (isMouse) {
+          setMouseDragUi(null, false, lastX, lastY, overMap);
+        } else {
+          document.body.style.cursor = "";
+        }
+        if (overMap) clearDrop();
+        else if (canReorder) updateDropTarget();
+        else clearDrop();
+      }
+      updateAutoScroll();
+    }
 
     const finish = () => {
       document.removeEventListener("pointermove", onMove);
@@ -3329,7 +3273,9 @@
       if (scrollFrame !== null) cancelAnimationFrame(scrollFrame);
       scrollFrame = null;
       scrollDirection = 0;
+      clearHover();
       clearDrop();
+      clearMouseDragUi();
       if (ghost) ghost.remove();
       ghost = null;
       item.classList.remove("dragging");
@@ -3340,18 +3286,17 @@
 
     const onMove = (moveEvent) => {
       if (!dragging) {
-        if (Math.hypot(moveEvent.clientX - startX, moveEvent.clientY - startY) < 6) {
+        if (
+          Math.hypot(moveEvent.clientX - startX, moveEvent.clientY - startY) <
+          MACRO_DRAG_THRESHOLD
+        ) {
           return;
         }
         dragging = true;
-        S.dragMacroId = null;
+        S.dragMacroId = macroId;
         item.classList.add("dragging");
         document.body.classList.add("macro-dragging");
-        ghost = createDragGhost(
-          macroById(fromId)?.name || "",
-          moveEvent.clientX,
-          moveEvent.clientY,
-        );
+        ghost = createDragGhost(macro.name, moveEvent.clientX, moveEvent.clientY);
       }
       moveEvent.preventDefault();
       lastX = moveEvent.clientX;
@@ -3359,49 +3304,63 @@
       if (ghost) {
         positionDragGhost(ghost, lastX, lastY);
       }
-      updateTarget();
-      if (sidebar) {
-        const rect = sidebar.getBoundingClientRect();
-        scrollDirection =
-          lastY < rect.top + 56 ? -1 : lastY > rect.bottom - 56 ? 1 : 0;
-        if (scrollDirection && scrollFrame === null) {
-          scrollFrame = requestAnimationFrame(scrollTick);
-        }
-      }
+      updateDragFeedbacks();
     };
 
-    const onUp = () => {
+    const onUp = async (upEvent) => {
+      const droppedKey = dropKey;
+      const droppedTarget = dropTarget;
+      const droppedAfter = dropAfter;
       const wasDragging = dragging;
-      const target = dropTarget;
-      const after = dropAfter;
       finish();
       if (!wasDragging) return;
+      // Evita que o clique disparado logo após soltar abra o editor da macro.
       S.suppressMacroClickUntil = Date.now() + 250;
-      if (!target) return;
-      const ids = Array.from(document.querySelectorAll(".macro-item")).map(
+      if (droppedKey) {
+        upEvent.preventDefault();
+        await bindMacroToKey(macroId, droppedKey);
+        return;
+      }
+      if (!canReorder || !droppedTarget) return;
+      const list = document.getElementById("macro-list");
+      if (!list) return;
+      const ids = Array.from(list.querySelectorAll(".macro-item")).map(
         (el) => el.dataset.macroId,
       );
-      const from = ids.indexOf(fromId);
-      const targetId = target.dataset.macroId;
+      const from = ids.indexOf(macroId);
+      const targetId = droppedTarget.dataset.macroId;
       if (from < 0 || !targetId) return;
       ids.splice(from, 1);
       let insertAt = ids.indexOf(targetId);
       if (insertAt < 0) return;
-      if (after) insertAt += 1;
+      if (droppedAfter) insertAt += 1;
       if (insertAt === from) return;
-      ids.splice(insertAt, 0, fromId);
+      ids.splice(insertAt, 0, macroId);
       saveMacroOrder(ids);
     };
 
     try {
-      handle.setPointerCapture(event.pointerId);
+      item.setPointerCapture(event.pointerId);
     } catch {
       /* captura opcional */
     }
-    stopWatchingAbort = watchDragAbort(finish);
+    stopWatchingAbort = watchDragAbort(() => {
+      if (dragging) S.suppressMacroClickUntil = Date.now() + 250;
+      finish();
+    });
     document.addEventListener("pointermove", onMove, { passive: false });
     document.addEventListener("pointerup", onUp);
     document.addEventListener("pointercancel", onUp);
+  }
+
+  async function saveMacroOrder(orderedIds) {
+    try {
+      await api("reorder_macros", { orderedIds });
+      await loadState();
+      renderMacroList();
+    } catch {
+      /* toast já exibido */
+    }
   }
 
   function calloutClass(state) {
