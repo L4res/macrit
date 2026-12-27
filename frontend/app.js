@@ -209,6 +209,9 @@
     pendingReset: false,
   };
   let updateProgressListening = false;
+  let viewTransitionActive = null;
+  let pendingUpdate = null;
+  let appRenderReady = false;
   let leftPanelPreferred = PanelResize
     ? PanelResize.readStoredWidth()
     : 360;
@@ -319,23 +322,75 @@
 
   // Whole-screen swaps (language/profile) keep the old screen painted while
   // the new one is ready. Without View Transitions the swap is synchronous,
-  // so it never paints an empty frame.
+  // so it never paints an empty frame. A transition is never started over an
+  // open modal and is forcefully skipped if it does not finish within 1s, so
+  // its old snapshot can never stay on top of the app blocking clicks.
+  function isAnyModalOpen() {
+    return modalRoot.childElementCount > 0 || Boolean(modalRoot.querySelector("dialog[open]"));
+  }
+
+  function finishViewTransition(entry) {
+    if (!entry) return;
+    if (entry.timer !== null) {
+      clearTimeout(entry.timer);
+      entry.timer = null;
+    }
+    if (viewTransitionActive === entry) viewTransitionActive = null;
+    schedulePendingUpdate();
+  }
+
+  function cancelActiveViewTransition() {
+    const entry = viewTransitionActive;
+    if (!entry) return;
+    viewTransitionActive = null;
+    if (entry.timer !== null) {
+      clearTimeout(entry.timer);
+      entry.timer = null;
+    }
+    try {
+      if (entry.transition && typeof entry.transition.skipTransition === "function") {
+        entry.transition.skipTransition();
+      }
+    } catch {
+      /* transição já encerrada */
+    }
+    schedulePendingUpdate();
+  }
+
   function withScreenTransition(mutate) {
     if (
-      typeof document.startViewTransition === "function" &&
-      !prefersReducedMotion()
+      typeof document.startViewTransition !== "function" ||
+      prefersReducedMotion() ||
+      isAnyModalOpen()
     ) {
-      try {
-        const transition = document.startViewTransition(mutate);
-        if (transition.finished && typeof transition.finished.catch === "function") {
-          transition.finished.catch(() => {});
-        }
-        return;
-      } catch {
-        /* fallback para troca direta */
-      }
+      mutate();
+      schedulePendingUpdate();
+      return;
     }
-    mutate();
+    if (viewTransitionActive) cancelActiveViewTransition();
+    let transition;
+    try {
+      transition = document.startViewTransition(mutate);
+    } catch {
+      mutate();
+      schedulePendingUpdate();
+      return;
+    }
+    const entry = { transition, timer: null };
+    viewTransitionActive = entry;
+    entry.timer = setTimeout(() => {
+      if (viewTransitionActive !== entry) return;
+      cancelActiveViewTransition();
+    }, 1000);
+    if (transition.finished && typeof transition.finished.then === "function") {
+      transition.finished.then(
+        () => finishViewTransition(entry),
+        () => finishViewTransition(entry),
+      );
+    } else {
+      // Sem promessa de término: libera no próximo ciclo para não prender a UI.
+      finishViewTransition(entry);
+    }
   }
 
   function teardownDeviceView() {
@@ -1151,15 +1206,39 @@
     });
   }
 
+  function presentModalDialog(dialog) {
+    if (!dialog) return;
+    cancelActiveViewTransition();
+    dialog.addEventListener("cancel", (event) => {
+      event.preventDefault();
+      closeDialog();
+    });
+    dialog.addEventListener("click", (event) => {
+      if (event.target === dialog) closeDialog();
+    });
+    if (typeof dialog.showModal === "function") {
+      if (!dialog.open) {
+        try {
+          dialog.showModal();
+        } catch {
+          dialog.setAttribute("open", "");
+        }
+      }
+    } else {
+      dialog.setAttribute("open", "");
+    }
+  }
+
   function openSettingsDialog() {
     stopPauseShortcutPolling();
     cleanupSoundUiOnClose();
     resetPauseShortcutUi();
     settingsArea = "appearance";
     dialogReturnFocus = document.activeElement;
+    cancelActiveViewTransition();
     modalRoot.dataset.keepMenus = "false";
     const activeArea = SETTINGS_AREAS.find((area) => area.id === settingsArea) || SETTINGS_AREAS[0];
-    modalRoot.innerHTML = `<div class="modal-backdrop" data-backdrop>
+    modalRoot.innerHTML = `<dialog class="modal-backdrop" data-backdrop>
       <div class="modal settings-modal" role="dialog" aria-modal="true" aria-labelledby="settings-title">
         <div class="settings-layout">
           <aside class="settings-sidebar">
@@ -1188,11 +1267,9 @@
           </section>
         </div>
       </div>
-    </div>`;
-    const backdrop = modalRoot.querySelector("[data-backdrop]");
-    backdrop.addEventListener("click", (event) => {
-      if (event.target === backdrop) closeDialog();
-    });
+    </dialog>`;
+    const settingsDialogEl = modalRoot.querySelector("dialog[data-backdrop]");
+    presentModalDialog(settingsDialogEl);
     modalRoot.querySelectorAll("[data-close-dialog]").forEach((el) => el.addEventListener("click", closeDialog));
     const modal = modalRoot.querySelector(".modal.settings-modal");
     bindSettingsDialog(modal);
@@ -1618,6 +1695,30 @@
   }
 
   function showUpdateDialog(update) {
+    if (!update || S.updateDialogOpen) return;
+    // The popup only appears after the first render, with no view transition
+    // running and no other modal open. Otherwise it waits for the right moment.
+    if (!appRenderReady || viewTransitionActive || isAnyModalOpen()) {
+      pendingUpdate = update;
+      return;
+    }
+    pendingUpdate = null;
+    presentUpdateDialog(update);
+  }
+
+  function schedulePendingUpdate() {
+    if (!pendingUpdate) return;
+    setTimeout(flushPendingUpdate, 0);
+  }
+
+  function flushPendingUpdate() {
+    if (!pendingUpdate || !appRenderReady || viewTransitionActive || isAnyModalOpen()) return;
+    const update = pendingUpdate;
+    pendingUpdate = null;
+    presentUpdateDialog(update);
+  }
+
+  function presentUpdateDialog(update) {
     if (S.updateDialogOpen) return;
     S.updateDialogOpen = true;
     const notes = String(update.notes || "").trim();
@@ -1767,8 +1868,9 @@
   let dialogReturnFocus = null;
 
   function openDialog({ title, subtitle = "", body = "", footer = "", wide = false, dialogClass = "", keepMenus = false }) {
+    cancelActiveViewTransition();
     modalRoot.dataset.keepMenus = keepMenus ? "true" : "false";
-    modalRoot.innerHTML = `<div class="modal-backdrop" data-backdrop>
+    modalRoot.innerHTML = `<dialog class="modal-backdrop" data-backdrop>
       <div class="modal ${wide ? "wide" : ""} ${dialogClass}" role="dialog" aria-modal="true" aria-label="${esc(title)}">
         <div class="modal-head">
           <div>
@@ -1782,11 +1884,9 @@
         <div class="modal-body">${body}</div>
         <div class="modal-footer">${footer}</div>
       </div>
-    </div>`;
-    const backdrop = modalRoot.querySelector("[data-backdrop]");
-    backdrop.addEventListener("click", (event) => {
-      if (event.target === backdrop) closeDialog();
-    });
+    </dialog>`;
+    const dialogEl = modalRoot.querySelector("dialog[data-backdrop]");
+    presentModalDialog(dialogEl);
     modalRoot
       .querySelectorAll("[data-close-dialog]")
       .forEach((el) => el.addEventListener("click", closeDialog));
@@ -1797,6 +1897,14 @@
     cleanupPauseShortcutUiOnClose();
     cleanupSoundUiOnClose();
     S.updateDialogOpen = false;
+    const openDialogEl = modalRoot.querySelector("dialog[open]");
+    if (openDialogEl) {
+      try {
+        openDialogEl.close();
+      } catch {
+        /* diálogo já fechado */
+      }
+    }
     modalRoot.innerHTML = "";
     delete modalRoot.dataset.keepMenus;
     const target = dialogReturnFocus;
@@ -1805,6 +1913,7 @@
       target.focus({ preventScroll: true });
     }
     setTimeout(reportPauseShortcutFocus, 0);
+    schedulePendingUpdate();
   }
 
   function errorBox(el, message) {
@@ -6123,10 +6232,20 @@
       // Resolve the app version before the first render so dismissible
       // notices are never rendered and then removed in the same frame.
       await refreshAppVersion();
-      if (!location.hash) location.hash = "#/home";
+      if (!location.hash) {
+        try {
+          // replaceState does not fire hashchange, so startup does not kick
+          // off a second render inside a view transition.
+          history.replaceState(null, "", "#/home");
+        } catch {
+          location.hash = "#/home";
+        }
+      }
       render();
+      appRenderReady = true;
       listenUpdateProgress();
       checkForUpdates();
+      schedulePendingUpdate();
     } catch (error) {
       app.innerHTML = `<div style="padding:40px;font-family:sans-serif;color:var(--on-surface)">
         <h1>Macrit</h1><p>${esc(t("app.loadError", { error }))}</p></div>`;
