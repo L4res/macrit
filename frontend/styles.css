@@ -4319,6 +4319,24 @@ dialog.modal-backdrop {
   pointer-events: none;
 }
 
+/* Toast stack in the top layer (manual popover) so it stays above a modal
+   <dialog> opened with showModal(); reset the UA popover box styles. */
+.toast-root[popover] {
+  inset: auto 18px 18px auto;
+  width: auto;
+  height: auto;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  overflow: visible;
+}
+
+.toast-root[popover]:not(:popover-open) {
+  display: none;
+}
+
 .toast {
   min-width: 260px;
   max-width: 380px;

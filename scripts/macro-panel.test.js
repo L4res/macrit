@@ -147,7 +147,7 @@ test("macro panel CSS uses only theme variables and the requested shape", () => 
   assert.match(block, /\.search-row\s*\{[^}]*background:\s*var\(--surface-lowest\)/);
   assert.match(block, /\.macro-list\s*\{[^}]*gap:\s*2px/);
   assert.match(block, /\.macro-list\s*\{[^}]*margin-top:\s*-8px/);
-  assert.match(block, /\.macro-item\s*\{[^}]*border-radius:\s*7px/);
+  assert.match(block, /\.macro-item\s*\{[^}]*border-radius:\s*var\(--radius\)/);
   assert.match(block, /\.macro-item\s*\{[^}]*border:\s*0/);
   assert.match(block, /\.macro-item\s*\{[^}]*width:\s*100%/);
   assert.match(block, /\.macro-badge\s*\{[^}]*width:\s*44px/);

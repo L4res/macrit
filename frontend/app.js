@@ -820,15 +820,53 @@
     return `${GITHUB_REPO_URL}/issues/new`;
   }
 
+  function hideToastPopover() {
+    if (!toastRoot || typeof toastRoot.hidePopover !== "function") return;
+    try {
+      if (toastRoot.matches(":popover-open")) toastRoot.hidePopover();
+    } catch {
+      /* popover indisponível */
+    }
+  }
+
+  // Keeps the live toast stack above whatever is currently in the top layer
+  // (a <dialog> opened with showModal()), moving it to the top when needed.
+  function raiseToastRoot() {
+    if (!toastRoot || typeof toastRoot.showPopover !== "function") return;
+    try {
+      if (toastRoot.matches(":popover-open")) toastRoot.hidePopover();
+      toastRoot.showPopover();
+    } catch {
+      try {
+        toastRoot.removeAttribute("popover");
+      } catch {
+        /* sem suporte a popover */
+      }
+    }
+  }
+
+  function closeOpenMenus() {
+    document.querySelectorAll(".menu").forEach((menu) => {
+      menu.hidden = true;
+    });
+    document.querySelectorAll('.menu-wrap [aria-expanded="true"]').forEach((button) => {
+      button.setAttribute("aria-expanded", "false");
+    });
+  }
+
   function toast(message, type = "success") {
     const el = document.createElement("div");
     el.className = `toast ${type === "error" ? "error" : ""}`;
     el.innerHTML = `${icon(type === "error" ? "error" : "check_circle")}<span>${esc(message)}</span>`;
     toastRoot.appendChild(el);
+    raiseToastRoot();
     setTimeout(() => {
       el.style.opacity = "0";
       el.style.transition = "opacity 160ms ease-out";
-      setTimeout(() => el.remove(), 180);
+      setTimeout(() => {
+        el.remove();
+        if (!toastRoot.childElementCount) hideToastPopover();
+      }, 180);
     }, 3200);
   }
 
@@ -1208,6 +1246,7 @@
 
   function presentModalDialog(dialog) {
     if (!dialog) return;
+    closeOpenMenus();
     cancelActiveViewTransition();
     dialog.addEventListener("cancel", (event) => {
       event.preventDefault();
@@ -1227,6 +1266,7 @@
     } else {
       dialog.setAttribute("open", "");
     }
+    if (toastRoot.childElementCount) raiseToastRoot();
   }
 
   function openSettingsDialog() {
