@@ -264,10 +264,9 @@ test("mouse anchor dots keep at least 3:1 contrast over every button in all 15 t
   const blocks = themeBlocks();
   for (const id of ORDERED_THEMES) {
     const vars = resolvedThemeVars(blocks, id);
-    const boundSideDot = id === "night" ? vars["--primary"] : vars["--on-primary"];
     const pairs = [
       [vars["--outline-text"], vars["--svg-side-default"], "unbound side dot"],
-      [boundSideDot, vars["--svg-side-active"], "bound side dot"],
+      [vars["--on-primary"], vars["--svg-side-active"], "bound side dot"],
       [vars["--primary"], vars["--svg-m2"], "bound M2 dot"],
       [vars["--primary"], vars["--svg-wheel"], "bound M3 dot"],
       [vars["--outline-text"], vars["--svg-m2"], "unbound M2 dot"],
@@ -285,10 +284,34 @@ test("mouse anchor dots keep at least 3:1 contrast over every button in all 15 t
   }
   assert.ok(
     stylesCss.includes(
-      '[data-theme="night"] .mouse-callout-group.bound .mouse-dot[data-mouse-group="M4"]',
+      '.mouse-callout-group.bound .mouse-dot[data-mouse-group="M4"]',
     ),
-    "night theme override for bound side dots must exist",
+    "bound side dots must use on-primary",
   );
+  assert.ok(
+    !stylesCss.includes('[data-theme="night"] .mouse-callout-group.bound'),
+    "no per-theme override may hide the bound side dot",
+  );
+});
+
+test("bound side buttons use the accent of every theme, not the success green", () => {
+  const blocks = themeBlocks();
+  for (const id of ORDERED_THEMES) {
+    const vars = resolvedThemeVars(blocks, id);
+    const primary = vars["--primary"].toLowerCase();
+    const container = vars["--primary-container"].toLowerCase();
+    const fill = vars["--svg-side-active"].toLowerCase();
+    const stroke = vars["--svg-side-active-stroke"].toLowerCase();
+    assert.ok(
+      fill === primary || fill === container,
+      `[${id}] --svg-side-active ${fill} must match --primary or --primary-container`,
+    );
+    assert.equal(
+      stroke,
+      primary,
+      `[${id}] --svg-side-active-stroke must match --primary`,
+    );
+  }
 });
 
 test("madrugada stays dark and meets contrast on background, panels, cards and highlight", () => {

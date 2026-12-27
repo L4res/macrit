@@ -92,8 +92,8 @@
   --svg-wheel-stroke: #6b7280;
   --svg-side-default: #e2e5ea;
   --svg-side-border: #6b7280;
-  --svg-side-active: #0f5c37;
-  --svg-side-active-stroke: #0f5c37;
+  --svg-side-active: #3f4753;
+  --svg-side-active-stroke: #3f4753;
   --svg-side-disabled: #f3c1bd;
   --svg-side-disabled-stroke: #b42318;
 }
@@ -327,8 +327,8 @@
   --svg-wheel-stroke: #8c7663;
   --svg-side-default: #eadbc9;
   --svg-side-border: #8c7663;
-  --svg-side-active: #256044;
-  --svg-side-active-stroke: #256044;
+  --svg-side-active: #8f3b21;
+  --svg-side-active-stroke: #8f3b21;
   --svg-side-disabled: #f0c6bf;
   --svg-side-disabled-stroke: #a62a20;
 }
@@ -404,8 +404,8 @@
   --svg-wheel-stroke: #7a709e;
   --svg-side-default: #2a2350;
   --svg-side-border: #7a709e;
-  --svg-side-active: #245c42;
-  --svg-side-active-stroke: #7bd8a4;
+  --svg-side-active: #ff8a5c;
+  --svg-side-active-stroke: #ff8a5c;
   --svg-side-disabled: #6e1f1a;
   --svg-side-disabled-stroke: #ff9f8a;
 }
@@ -482,8 +482,8 @@
   --svg-wheel-stroke: #4A5668;
   --svg-side-default: #334155;
   --svg-side-border: #4A5668;
-  --svg-side-active: #9CC0B2;
-  --svg-side-active-stroke: #9CC0B2;
+  --svg-side-active: #C8A99D;
+  --svg-side-active-stroke: #C8A99D;
   --svg-side-disabled: #6E1F1A;
   --svg-side-disabled-stroke: #FF9B8A;
 }
@@ -636,8 +636,8 @@
   --svg-wheel-stroke: #688296;
   --svg-side-default: #11212D;
   --svg-side-border: #688296;
-  --svg-side-active: #8FD1B0;
-  --svg-side-active-stroke: #8FD1B0;
+  --svg-side-active: #9BA8AB;
+  --svg-side-active-stroke: #9BA8AB;
   --svg-side-disabled: #6E1F1A;
   --svg-side-disabled-stroke: #FF9B8A;
 }
@@ -713,8 +713,8 @@
   --svg-wheel-stroke: #2E5A87;
   --svg-side-default: #1A3D63;
   --svg-side-border: #2E5A87;
-  --svg-side-active: #8FD1B0;
-  --svg-side-active-stroke: #8FD1B0;
+  --svg-side-active: #6FA3C9;
+  --svg-side-active-stroke: #6FA3C9;
   --svg-side-disabled: #6E1F1A;
   --svg-side-disabled-stroke: #FF9B8A;
 }
@@ -790,8 +790,8 @@
   --svg-wheel-stroke: #5E5446;
   --svg-side-default: #4D4439;
   --svg-side-border: #5E5446;
-  --svg-side-active: #A8CDB4;
-  --svg-side-active-stroke: #A8CDB4;
+  --svg-side-active: #DE9877;
+  --svg-side-active-stroke: #DE9877;
   --svg-side-disabled: #6E1F1A;
   --svg-side-disabled-stroke: #FF9B8A;
 }
@@ -867,8 +867,8 @@
   --svg-wheel-stroke: #DDBBEA;
   --svg-side-default: #FBF3FE;
   --svg-side-border: #DDBBEA;
-  --svg-side-active: #1F6B4A;
-  --svg-side-active-stroke: #1F6B4A;
+  --svg-side-active: #7A4FB8;
+  --svg-side-active-stroke: #7A4FB8;
   --svg-side-disabled: #F9DEDC;
   --svg-side-disabled-stroke: #B42318;
 }
@@ -944,8 +944,8 @@
   --svg-wheel-stroke: #FFCCC0;
   --svg-side-default: #FFF9F5;
   --svg-side-border: #FFCCC0;
-  --svg-side-active: #1B6B4A;
-  --svg-side-active-stroke: #1B6B4A;
+  --svg-side-active: #B8432F;
+  --svg-side-active-stroke: #B8432F;
   --svg-side-disabled: #FADAD8;
   --svg-side-disabled-stroke: #B00020;
 }
@@ -1021,8 +1021,8 @@
   --svg-wheel-stroke: #F6BFD3;
   --svg-side-default: #FFF8FB;
   --svg-side-border: #F6BFD3;
-  --svg-side-active: #1B6B4A;
-  --svg-side-active-stroke: #1B6B4A;
+  --svg-side-active: #B8446F;
+  --svg-side-active-stroke: #B8446F;
   --svg-side-disabled: #F9DEDC;
   --svg-side-disabled-stroke: #B00020;
 }
@@ -1098,8 +1098,8 @@
   --svg-wheel-stroke: #C8C098;
   --svg-side-default: #FBFDEB;
   --svg-side-border: #C8C098;
-  --svg-side-active: #1B7A56;
-  --svg-side-active-stroke: #1B7A56;
+  --svg-side-active: #9C5E32;
+  --svg-side-active-stroke: #9C5E32;
   --svg-side-disabled: #F9DEDC;
   --svg-side-disabled-stroke: #B3261E;
 }
