@@ -128,7 +128,8 @@ test("macro panel markup keeps the new controls, labels and type metadata", () =
   assert.ok(!/\.macro-grip(?![-\w])/.test(stylesCss));
   assert.match(appJs, /const minSize = 9;/);
   assert.ok(appJs.includes('class="macro-meta" title="${esc(metaLabel)}" aria-label="${esc(metaLabel)}"'));
-  assert.ok(appJs.includes('icon(type.icon, "macro-type-icon")'));
+  assert.ok(appJs.includes('macroTypeIconMarkup(macro.macroType, "macro-type-icon")'));
+  assert.ok(fs.readFileSync(path.join(root, "frontend", "macro-type-icons.js"), "utf8").includes("currentColor"));
   assert.ok(appJs.includes("fitMacroBadgeLabels"));
   assert.ok(appJs.includes("macro.steps.one"));
 });

@@ -125,8 +125,8 @@ window.MacritI18n["pt-BR"] = {
   "update.retry": "Tentar novamente",
   "update.continue": "Continuar",
 
-  "macroType.once.label": "Uma única vez",
-  "macroType.once.short": "1x",
+  "macroType.once.label": "Único",
+  "macroType.once.short": "Único",
   "macroType.once.desc": "Executa uma vez ao pressionar",
   "macroType.whilePressed.label": "Repetir",
   "macroType.whilePressed.short": "Repetir",

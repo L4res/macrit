@@ -17,6 +17,7 @@
   const ExportProfile = window.MacritExportProfile || {};
   const PauseShortcut = window.MacritPauseShortcut || null;
   const SpecialKeys = window.MacritSpecialKeys;
+  const MacroTypeIcons = window.MacritMacroTypeIcons || null;
   const DEFAULT_LANGUAGE = "pt-BR";
   const LANGUAGE_STORAGE_KEY = "macrit.language";
   const SUPPORTED_LANGUAGES = [
@@ -61,22 +62,27 @@
     once: {
       labelKey: "macroType.once.label",
       shortKey: "macroType.once.short",
-      icon: "arrow_forward",
       descKey: "macroType.once.desc",
     },
     whilePressed: {
       labelKey: "macroType.whilePressed.label",
       shortKey: "macroType.whilePressed.short",
-      icon: "refresh",
       descKey: "macroType.whilePressed.desc",
     },
     toggle: {
       labelKey: "macroType.toggle.label",
       shortKey: "macroType.toggle.short",
-      icon: "toggle_on",
       descKey: "macroType.toggle.desc",
     },
   };
+
+  function macroTypeKey(type) {
+    return MacroTypeIcons ? MacroTypeIcons.normalizeType(type) : "once";
+  }
+
+  function macroTypeIconMarkup(type, cls = "") {
+    return MacroTypeIcons ? MacroTypeIcons.markup(type, cls) : "";
+  }
 
   const SYSTEM_ACTIONS = {
     lock: { labelKey: "system.lock.label", icon: "lock", descKey: "system.lock.desc" },
@@ -2765,7 +2771,7 @@
       ${macroBadgesMarkup(macro)}
       <span class="macro-info">
         <span class="macro-name" title="${esc(macro.name)}">${esc(macro.name)}</span>
-        <span class="macro-meta" title="${esc(metaLabel)}" aria-label="${esc(metaLabel)}">${icon(type.icon, "macro-type-icon")}<span class="macro-meta-text">${esc(stepLabel)}</span></span>
+        <span class="macro-meta" title="${esc(metaLabel)}" aria-label="${esc(metaLabel)}">${macroTypeIconMarkup(macro.macroType, "macro-type-icon")}<span class="macro-meta-text">${esc(stepLabel)}</span></span>
       </span>
       <span class="macro-actions">
         ${linked ? `<button type="button" class="icon-btn" data-unbind-macro="${esc(macro.id)}" title="${esc(t("macro.unbind"))}" aria-label="${esc(t("macro.unbind"))}">${iconSvg("link_off")}</button>` : ""}
@@ -2929,7 +2935,13 @@
       setAttrIfChanged(meta, "title", metaLabel);
       setAttrIfChanged(meta, "aria-label", metaLabel);
       const typeIcon = meta.querySelector(".macro-type-icon");
-      if (typeIcon) setTextIfChanged(typeIcon, type.icon);
+      const nextTypeKey = macroTypeKey(macro.macroType);
+      if (typeIcon && typeIcon.dataset.macroType !== nextTypeKey) {
+        const holder = document.createElement("span");
+        holder.innerHTML = macroTypeIconMarkup(nextTypeKey, "macro-type-icon").trim();
+        const nextIcon = holder.firstElementChild;
+        if (nextIcon) typeIcon.replaceWith(nextIcon);
+      }
       const metaText = meta.querySelector(".macro-meta-text");
       if (metaText) setTextIfChanged(metaText, stepLabel);
     }
@@ -3859,7 +3871,7 @@
               { count: macro.actions.length },
             );
             return `<button type="button" class="choice ${selected ? "selected" : ""}" data-pick-macro="${esc(macro.id)}">
-              ${icon(type.icon)}
+              ${macroTypeIconMarkup(macro.macroType, "choice-type-icon")}
               <span><strong>${esc(macro.name)}</strong><small>${esc(t(type.labelKey))} • ${esc(stepLabel)}</small></span>
               <span class="choice-end">${selected ? esc(t("button.pickerLinked")) : ""}</span>
             </button>`;
@@ -5070,7 +5082,7 @@
     return Object.entries(MACRO_TYPES)
       .map(([key, type]) => {
         const label = t(type.descKey || type.labelKey);
-        return `<button type="button" class="type-icon-btn ${S.editor.type === key ? "selected" : ""}" data-editor-type="${key}" title="${esc(label)}" aria-label="${esc(label)}">${icon(type.icon)}</button>`;
+        return `<button type="button" class="type-icon-btn ${S.editor.type === key ? "selected" : ""}" data-editor-type="${key}" title="${esc(label)}" aria-label="${esc(label)}">${macroTypeIconMarkup(key, "type-icon-svg")}</button>`;
       })
       .join("");
   }

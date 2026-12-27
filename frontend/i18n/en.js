@@ -126,7 +126,7 @@ window.MacritI18n.en = {
   "update.continue": "Continue",
 
   "macroType.once.label": "Once",
-  "macroType.once.short": "1x",
+  "macroType.once.short": "Once",
   "macroType.once.desc": "Runs once when pressed",
   "macroType.whilePressed.label": "Repeat",
   "macroType.whilePressed.short": "Repeat",

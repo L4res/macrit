@@ -2385,9 +2385,22 @@ body.step-dragging {
 
 .macro-meta .macro-type-icon {
   flex: 0 0 auto;
-  font-size: 14px;
-  line-height: 1;
+  width: 20px;
+  height: 20px;
   color: var(--on-surface-variant);
+  transition: color 120ms ease-out;
+}
+
+.macro-item:hover .macro-meta .macro-type-icon,
+.macro-item:focus-visible .macro-meta .macro-type-icon {
+  color: var(--on-surface);
+}
+
+.macro-type-svg {
+  display: block;
+  flex: 0 0 auto;
+  overflow: visible;
+  pointer-events: none;
 }
 
 .macro-meta-text {
@@ -3511,10 +3524,11 @@ body.step-dragging {
 }
 
 .type-icon-btn {
-  width: 42px;
-  height: 36px;
+  width: 56px;
+  height: 48px;
   display: grid;
   place-items: center;
+  padding: 0;
   border: 1px solid var(--outline-variant);
   border-radius: 3px;
   background: var(--surface-container);
@@ -3528,6 +3542,11 @@ body.step-dragging {
 .type-icon-btn:hover {
   color: var(--on-surface);
   border-color: var(--outline);
+}
+
+.type-icon-btn .macro-type-svg {
+  width: 30px;
+  height: 30px;
 }
 
 .type-icon-btn.selected {
@@ -4184,6 +4203,12 @@ body.step-dragging {
 .choice .material-symbols-outlined {
   color: var(--on-surface-variant);
   font-size: 18px;
+}
+
+.choice > .macro-type-svg {
+  width: 20px;
+  height: 20px;
+  color: var(--on-surface-variant);
 }
 
 .choice strong {

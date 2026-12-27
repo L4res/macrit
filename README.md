@@ -24,7 +24,7 @@ O Macrit permite criar macros, que são sequências de ações executadas com um
 
   | Tipo | Como funciona |
   | --- | --- |
-  | Uma única vez | Executa a macro uma vez ao pressionar o botão. |
+  | Único | Executa a macro uma vez ao pressionar o botão. |
   | Repetir | Repete a macro enquanto o botão estiver pressionado. |
   | Alternar | Repete a macro até você pressionar o mesmo botão de novo. |
 
