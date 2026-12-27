@@ -807,8 +807,8 @@ button:disabled {
 }
 
 .settings-sidebar {
-  flex: 0 0 176px;
-  width: 176px;
+  flex: 0 0 240px;
+  width: 240px;
   min-height: 0;
   display: flex;
   flex-direction: column;
@@ -871,38 +871,54 @@ button:disabled {
   color: var(--primary);
 }
 
-.settings-version-row {
+.settings-version-bar {
   display: flex;
-  align-items: center;
-  gap: 6px;
+  align-items: stretch;
   width: 100%;
   margin-top: auto;
-  padding: 8px 8px 0;
-  border: 0;
+  padding-top: 6px;
   border-top: 1px solid var(--outline-variant);
-  border-radius: 0;
+}
+
+.settings-version-row {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-width: 0;
+  padding: 6px 6px;
+  border: 0;
+  border-radius: var(--radius);
   background: transparent;
   color: var(--on-surface-variant);
   font-family: var(--font-body);
   font-size: 11.5px;
   line-height: 1.35;
-  text-align: left;
+  white-space: nowrap;
   cursor: pointer;
-  transition: color 100ms ease-out;
+  transition: background-color 100ms ease-out, color 100ms ease-out;
 }
 
 .settings-version-row:hover,
 .settings-version-row:focus-visible {
+  background: var(--surface-hover);
   color: var(--on-surface);
 }
 
-.settings-version-label {
-  color: var(--on-surface-variant);
-  font-size: 11.5px;
+.settings-version-row:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: -2px;
+}
+
+.settings-version-divider {
+  flex: 0 0 1px;
+  align-self: stretch;
+  width: 1px;
+  margin: 4px 0;
+  background: var(--outline-variant);
 }
 
 .settings-version-value {
-  margin-left: auto;
   color: var(--on-surface);
   font-family: var(--font-mono);
   font-size: 11.5px;
@@ -911,6 +927,20 @@ button:disabled {
 .settings-version-icon {
   font-size: 14px;
   color: var(--on-surface-variant);
+}
+
+.settings-report-bug {
+  flex: 1 1 auto;
+}
+
+.settings-report-bug-icon {
+  width: 14px;
+  height: 14px;
+  flex: 0 0 auto;
+}
+
+.settings-report-bug-label {
+  min-width: 0;
 }
 
 .settings-version-row:hover .settings-version-icon,
@@ -1446,12 +1476,13 @@ button:disabled {
     flex: 0 0 auto;
     width: auto;
     display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-columns: minmax(0, 1fr);
     grid-template-areas:
-      "title version"
-      "nav nav";
+      "title"
+      "nav"
+      "version";
     align-items: center;
-    gap: 8px 12px;
+    gap: 8px;
     padding: 12px 14px;
     border-right: 0;
     border-bottom: 1px solid var(--outline-variant);
@@ -1478,13 +1509,15 @@ button:disabled {
     text-align: center;
   }
 
-  .settings-version-row {
+  .settings-version-bar {
     grid-area: version;
-    width: auto;
+    width: 100%;
     margin: 0;
-    padding: 3px 6px;
-    border-top: 0;
-    gap: 4px;
+    padding-top: 8px;
+  }
+
+  .settings-version-row {
+    padding: 5px 8px;
   }
 
   .settings-main-head {
@@ -1534,9 +1567,6 @@ button:disabled {
     font-size: 11.5px;
   }
 
-  .settings-version-label {
-    display: none;
-  }
 }
 
 @media (prefers-reduced-motion: reduce) {

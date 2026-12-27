@@ -109,10 +109,11 @@ function testPageHtml() {
     if (command === "cancel_pause_shortcut_capture") return null;
     throw new Error("unhandled test command: " + command);
   }
+  window.__openedUrls = [];
   window.__TAURI__ = {
     core: { invoke },
     event: { listen() { return Promise.resolve(() => {}); } },
-    opener: { openUrl: () => Promise.resolve() },
+    opener: { openUrl: (url) => { window.__openedUrls.push(url); return Promise.resolve(); } },
   };
 })();
 </script>
@@ -281,6 +282,20 @@ function layoutSnapshot() {
         clipped.push({ cls: el.className, text: el.textContent.trim(), outside: true });
       }
     }
+    const sidebar = modal.querySelector(".settings-sidebar");
+    const sidebarRect = sidebar.getBoundingClientRect();
+    const sidebarClipped = [];
+    for (const el of sidebar.querySelectorAll("button, .settings-sidebar-title, .settings-version-value, .settings-report-bug-label, .settings-nav-item")) {
+      if (!el.textContent.trim()) continue;
+      const r = el.getBoundingClientRect();
+      if (r.width === 0 || r.height === 0) continue;
+      if (el.scrollWidth > el.clientWidth + 1) {
+        sidebarClipped.push({ cls: el.className, text: el.textContent.trim(), sw: el.scrollWidth, cw: el.clientWidth });
+      }
+      if (r.right > sidebarRect.right + 1 || r.left < sidebarRect.left - 1) {
+        sidebarClipped.push({ cls: el.className, text: el.textContent.trim(), outside: true });
+      }
+    }
     return {
       title: modal.querySelector("#settings-area-title").textContent,
       height: rect.height,
@@ -292,6 +307,7 @@ function layoutSnapshot() {
       panelOverflowY: panel.scrollHeight - panel.clientHeight,
       modalOverflowX: modal.scrollWidth - modal.clientWidth,
       clipped,
+      sidebarClipped,
       tabs: Array.from(modal.querySelectorAll("[data-settings-area]")).map((tab) => ({
         id: tab.dataset.settingsArea,
         text: tab.textContent.trim(),
@@ -363,6 +379,12 @@ test("settings dialog uses the two-column layout with fixed height, tiles, segme
           sidebarBg: getComputedStyle(modal.querySelector(".settings-sidebar")).backgroundColor,
           modalBg: getComputedStyle(modal).backgroundColor,
           versionLink: Boolean(modal.querySelector("#settings-version-link")),
+          versionText: modal.querySelector("#settings-version-link .settings-version-value")?.textContent.trim(),
+          versionIcon: modal.querySelector("#settings-version-link .settings-version-icon")?.textContent.trim(),
+          reportBug: Boolean(modal.querySelector("#settings-report-bug")),
+          reportBugText: modal.querySelector("#settings-report-bug .settings-report-bug-label")?.textContent.trim(),
+          reportBugSvg: modal.querySelectorAll("#settings-report-bug svg").length,
+          versionDivider: Boolean(modal.querySelector(".settings-version-divider")),
         };
       })()`,
     );
@@ -382,10 +404,27 @@ test("settings dialog uses the two-column layout with fixed height, tiles, segme
     assert.equal(initial.closeButtons, 1);
     assert.equal(initial.closeHasText, false, "close button should be icon-only with aria-label");
     assert.equal(initial.versionLink, true);
+    assert.equal(initial.versionText, "v1.0.10");
+    assert.equal(initial.versionIcon, "open_in_new");
+    assert.equal(initial.reportBug, true);
+    assert.equal(initial.reportBugText, "Reportar um bug");
+    assert.equal(initial.reportBugSvg, 1);
+    assert.equal(initial.versionDivider, true);
+    await evaluate(cdp, `document.getElementById("settings-version-link").click()`);
+    await evaluate(cdp, `document.getElementById("settings-report-bug").click()`);
+    await delay(30);
+    assert.deepEqual(
+      await evaluate(cdp, `window.__openedUrls.slice()`),
+      [
+        "https://github.com/L4res/macrit/releases/tag/v1.0.10",
+        "https://github.com/L4res/macrit/issues/new",
+      ],
+    );
     const appearanceLayout = await evaluate(cdp, layoutSnapshot());
     assert.equal(appearanceLayout.panelOverflowX, 0);
     assert.equal(appearanceLayout.modalOverflowX, 0);
     assert.deepEqual(appearanceLayout.clipped, []);
+    assert.deepEqual(appearanceLayout.sidebarClipped, []);
     const fixedHeight = appearanceLayout.height;
 
     // General area.
@@ -481,9 +520,11 @@ test("settings dialog uses the two-column layout with fixed height, tiles, segme
         tabs: Array.from(document.querySelectorAll("[data-settings-area]")).map((t) => t.textContent.trim()),
         segments: Array.from(document.querySelectorAll("[data-language-id]")).map((b) => b.textContent.trim()),
         activeArea: document.querySelector('[data-settings-area][aria-selected="true"]')?.dataset.settingsArea,
+        reportBug: document.querySelector("#settings-report-bug .settings-report-bug-label")?.textContent.trim(),
       })`,
     );
     assert.deepEqual(english.tabs, ["Appearance", "General", "Shortcut and sounds"]);
+    assert.equal(english.reportBug, "Report a bug");
     assert.deepEqual(english.segments, ["Português", "Español", "English"]);
     assert.equal(english.activeArea, "appearance");
     const cleanByArea = async (titles) => {
@@ -494,6 +535,7 @@ test("settings dialog uses the two-column layout with fixed height, tiles, segme
         assert.ok(Math.abs(snap.height - fixedHeight) < 0.5, `${title}: height must stay fixed`);
         assert.equal(snap.panelOverflowX, 0, `${title}: horizontal overflow`);
         assert.deepEqual(snap.clipped, [], `${title}: clipped text or controls`);
+        assert.deepEqual(snap.sidebarClipped, [], `${title}: clipped sidebar text or controls`);
       }
     };
     await delay(400);
@@ -505,9 +547,11 @@ test("settings dialog uses the two-column layout with fixed height, tiles, segme
       `({
         tabs: Array.from(document.querySelectorAll("[data-settings-area]")).map((t) => t.textContent.trim()),
         segments: Array.from(document.querySelectorAll("[data-language-id]")).map((b) => b.textContent.trim()),
+        reportBug: document.querySelector("#settings-report-bug .settings-report-bug-label")?.textContent.trim(),
       })`,
     );
     assert.deepEqual(spanish.tabs, ["Apariencia", "General", "Atajo y sonidos"]);
+    assert.equal(spanish.reportBug, "Reportar un error");
     await delay(400);
     await cleanByArea({ appearance: "Apariencia", general: "General", shortcutSound: "Atajo y sonidos" });
     await evaluate(cdp, `document.querySelector('[data-language-id="pt-BR"]').click()`);
@@ -603,6 +647,44 @@ test("settings dialog uses the two-column layout with fixed height, tiles, segme
     assert.ok(narrow.mainTop >= narrow.sidebarTop + 20, "menu should sit above the content");
     assert.equal(narrow.modalOverflowX, 0);
     assert.equal(narrow.insideViewport, true);
+
+    // Very small window: both version halves stay visible and unclipped.
+    await cdp.send("Emulation.setDeviceMetricsOverride", { width: 380, height: 640, deviceScaleFactor: 1, mobile: false });
+    await delay(150);
+    const tiny = await evaluate(
+      cdp,
+      `(() => {
+        const modal = document.querySelector(".settings-modal");
+        const sidebar = modal.querySelector(".settings-sidebar");
+        const bar = modal.querySelector(".settings-version-bar");
+        const buttons = Array.from(bar.querySelectorAll("button"));
+        const sr = sidebar.getBoundingClientRect();
+        const br = bar.getBoundingClientRect();
+        const mr = modal.getBoundingClientRect();
+        return {
+          modalOverflowX: modal.scrollWidth - modal.clientWidth,
+          sidebarOverflowX: sidebar.scrollWidth - sidebar.clientWidth,
+          barInsideSidebar: br.left >= sr.left - 1 && br.right <= sr.right + 1,
+          buttons: buttons.map((button) => {
+            const r = button.getBoundingClientRect();
+            return {
+              text: button.querySelector(".settings-version-value, .settings-report-bug-label")?.textContent.trim(),
+              clipped: button.scrollWidth > button.clientWidth + 1,
+              inside: r.left >= br.left - 1 && r.right <= br.right + 1,
+            };
+          }),
+          insideViewport: mr.left >= 0 && mr.right <= innerWidth && mr.top >= 0 && mr.bottom <= innerHeight,
+        };
+      })()`,
+    );
+    assert.equal(tiny.modalOverflowX, 0);
+    assert.equal(tiny.sidebarOverflowX, 0);
+    assert.equal(tiny.barInsideSidebar, true);
+    assert.equal(tiny.insideViewport, true);
+    assert.deepEqual(tiny.buttons, [
+      { text: "v1.0.10", clipped: false, inside: true },
+      { text: "Reportar um bug", clipped: false, inside: true },
+    ]);
   } finally {
     if (cdp) {
       try {

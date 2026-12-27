@@ -73,6 +73,7 @@ window.MacritI18n.es = {
   "settings.about": "Acerca de",
   "settings.version": "Versión",
   "settings.version.tooltip": "Ver esta versión en GitHub",
+  "settings.reportBug": "Reportar un error",
   "settings.shortcuts": "Atajo",
   "settings.notification": "Sonidos",
   "settings.sound.pause.title": "Pausar y reanudar",

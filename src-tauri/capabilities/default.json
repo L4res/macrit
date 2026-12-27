@@ -9,6 +9,7 @@
       "identifier": "opener:allow-open-url",
       "allow": [
         { "url": "https://github.com/L4res/macrit" },
+        { "url": "https://github.com/L4res/macrit/issues/new" },
         { "url": "https://github.com/L4res/macrit/releases/tag/*" }
       ]
     }

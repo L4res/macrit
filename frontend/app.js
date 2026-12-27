@@ -382,6 +382,7 @@
       '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v1H3z"/><path d="M3 10h18l-2 9H5z"/>',
     link_off:
       '<path d="M9 15l6-6"/><path d="M10.5 6.5l1.8-1.8a3.5 3.5 0 0 1 5 5l-1.8 1.8"/><path d="M13.5 17.5l-1.8 1.8a3.5 3.5 0 0 1-5-5l1.8-1.8"/><path d="M4 4l16 16"/>',
+    bug: '<path d="M8 2l1.88 1.88"/><path d="M14.12 3.88L16 2"/><path d="M9 7.13v-1a3.003 3.003 0 1 1 6 0v1"/><path d="M12 20c-3.3 0-6-2.7-6-6v-3a4 4 0 0 1 4-4h4a4 4 0 0 1 4 4v3c0 3.3-2.7 6-6 6"/><path d="M12 20v-9"/><path d="M6.53 9C4.6 8.8 3 7.1 3 5"/><path d="M6 13H2"/><path d="M3 21c0-2.1 1.7-3.9 3.8-4"/><path d="M20.97 5c0 2.1-1.6 3.8-3.5 4"/><path d="M22 13h-4"/><path d="M17.2 17c2.1.1 3.8 1.9 3.8 4"/>',
   };
 
   function iconSvg(name, cls = "", strokeWidth = "2") {
@@ -758,6 +759,10 @@
   function releaseUrl(version) {
     const clean = normalizedVersion(version);
     return clean ? `${GITHUB_REPO_URL}/releases/tag/v${clean}` : GITHUB_REPO_URL;
+  }
+
+  function bugReportUrl() {
+    return `${GITHUB_REPO_URL}/issues/new`;
   }
 
   function toast(message, type = "success") {
@@ -1160,11 +1165,17 @@
           <aside class="settings-sidebar">
             <h2 class="settings-sidebar-title" id="settings-title">${esc(t("settings.title"))}</h2>
             <div class="settings-nav" role="tablist" aria-orientation="vertical" aria-label="${esc(t("settings.title"))}">${settingsNavMarkup(settingsArea)}</div>
-            <button type="button" class="settings-version-row" id="settings-version-link" title="${esc(t("settings.version.tooltip"))}" aria-label="${esc(t("settings.version.tooltip"))}">
-              <span class="settings-version-label">${esc(t("settings.version"))}</span>
-              <span class="settings-version-value">${esc(versionLabel(S.appVersion))}</span>
-              <span class="material-symbols-outlined settings-version-icon" aria-hidden="true">open_in_new</span>
-            </button>
+            <div class="settings-version-bar">
+              <button type="button" class="settings-version-row" id="settings-version-link" title="${esc(t("settings.version.tooltip"))}" aria-label="${esc(t("settings.version.tooltip"))}">
+                <span class="settings-version-value">${esc(versionLabel(S.appVersion))}</span>
+                <span class="material-symbols-outlined settings-version-icon" aria-hidden="true">open_in_new</span>
+              </button>
+              <span class="settings-version-divider" aria-hidden="true"></span>
+              <button type="button" class="settings-version-row settings-report-bug" id="settings-report-bug" aria-label="${esc(t("settings.reportBug"))}">
+                ${iconSvg("bug", "settings-report-bug-icon")}
+                <span class="settings-report-bug-label">${esc(t("settings.reportBug"))}</span>
+              </button>
+            </div>
           </aside>
           <section class="settings-main" aria-labelledby="settings-area-title">
             <div class="settings-main-head">
@@ -1226,6 +1237,12 @@
       versionLink.addEventListener("click", () => {
         if (!normalizedVersion(S.appVersion)) return;
         openExternalUrl(releaseUrl(S.appVersion));
+      });
+    }
+    const reportBug = modal.querySelector("#settings-report-bug");
+    if (reportBug) {
+      reportBug.addEventListener("click", () => {
+        openExternalUrl(bugReportUrl());
       });
     }
     bindPauseShortcutSettings(modal);
