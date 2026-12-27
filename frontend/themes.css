@@ -16,6 +16,11 @@
   --outline-variant: #32353b;
 }
 
+/* Light themes: --lock-bg mixes --surface-container with --on-surface to
+   reach about twice the --svg-m1/--svg-m2 contrast against the other keys.
+   --lock-border, --lock-color and the lock icon use --on-surface (>= 3:1 on
+   --lock-bg and against the keyboard surface). */
+
 [data-theme="flashbang"] {
   color-scheme: light;
   --primary: #3f4753;
@@ -71,9 +76,9 @@
   --shadow-modal: 0 24px 70px rgba(15, 23, 42, 0.22);
   --shadow-toast: 0 12px 34px rgba(15, 23, 42, 0.16);
   --shadow-mouse: drop-shadow(0 8px 24px rgba(15, 23, 42, 0.16));
-  --lock-border: #c5cad3;
-  --lock-bg: rgba(255, 255, 255, 0.92);
-  --lock-color: #6b7280;
+  --lock-border: var(--on-surface);
+  --lock-bg: color-mix(in oklab, var(--surface-container), var(--on-surface) 33%);
+  --lock-color: var(--on-surface);
   --logo-bg: #eef0f3;
   --logo-border: #cfd4dc;
   --logo-mark: #3f4753;
@@ -307,9 +312,9 @@
   --shadow-modal: 0 24px 70px rgba(69, 45, 26, 0.24);
   --shadow-toast: 0 12px 34px rgba(69, 45, 26, 0.18);
   --shadow-mouse: drop-shadow(0 8px 24px rgba(69, 45, 26, 0.18));
-  --lock-border: #d4c1ab;
-  --lock-bg: rgba(255, 250, 243, 0.92);
-  --lock-color: #8c7663;
+  --lock-border: var(--on-surface);
+  --lock-bg: color-mix(in oklab, var(--surface-container), var(--on-surface) 39%);
+  --lock-color: var(--on-surface);
   --logo-bg: #fffaf3;
   --logo-border: #ddcdb9;
   --logo-mark: #8f3b21;
@@ -851,9 +856,9 @@
   --shadow-modal: 0 24px 70px rgba(59, 42, 85, 0.24);
   --shadow-toast: 0 12px 34px rgba(59, 42, 85, 0.18);
   --shadow-mouse: drop-shadow(0 8px 24px rgba(59, 42, 85, 0.18));
-  --lock-border: #DDBBEA;
-  --lock-bg: rgba(242, 221, 220, 0.94);
-  --lock-color: #6B5A86;
+  --lock-border: var(--on-surface);
+  --lock-bg: color-mix(in oklab, var(--surface-container), var(--on-surface) 46%);
+  --lock-color: var(--on-surface);
   --logo-bg: #F2DDDC;
   --logo-border: #DDBBEA;
   --logo-mark: #7A4FB8;
@@ -928,9 +933,9 @@
   --shadow-modal: 0 24px 70px rgba(74, 42, 34, 0.24);
   --shadow-toast: 0 12px 34px rgba(74, 42, 34, 0.18);
   --shadow-mouse: drop-shadow(0 8px 24px rgba(74, 42, 34, 0.18));
-  --lock-border: #FFCCC0;
-  --lock-bg: rgba(255, 230, 221, 0.94);
-  --lock-color: #8A5A4E;
+  --lock-border: var(--on-surface);
+  --lock-bg: color-mix(in oklab, var(--surface-container), var(--on-surface) 45%);
+  --lock-color: var(--on-surface);
   --logo-bg: #FFE6DD;
   --logo-border: #FFCCC0;
   --logo-mark: #B8432F;
@@ -1005,9 +1010,9 @@
   --shadow-modal: 0 24px 70px rgba(74, 31, 51, 0.24);
   --shadow-toast: 0 12px 34px rgba(74, 31, 51, 0.18);
   --shadow-mouse: drop-shadow(0 8px 24px rgba(74, 31, 51, 0.18));
-  --lock-border: #F6BFD3;
-  --lock-bg: rgba(250, 220, 233, 0.94);
-  --lock-color: #8A4A66;
+  --lock-border: var(--on-surface);
+  --lock-bg: color-mix(in oklab, var(--surface-container), var(--on-surface) 44%);
+  --lock-color: var(--on-surface);
   --logo-bg: #FADCE9;
   --logo-border: #F6BFD3;
   --logo-mark: #B8446F;
@@ -1082,9 +1087,9 @@
   --shadow-modal: 0 24px 70px rgba(59, 58, 38, 0.24);
   --shadow-toast: 0 12px 34px rgba(59, 58, 38, 0.18);
   --shadow-mouse: drop-shadow(0 8px 24px rgba(59, 58, 38, 0.18));
-  --lock-border: #C8C098;
-  --lock-bg: rgba(233, 235, 201, 0.94);
-  --lock-color: #6E5C47;
+  --lock-border: var(--on-surface);
+  --lock-bg: color-mix(in oklab, var(--surface-container), var(--on-surface) 48%);
+  --lock-color: var(--on-surface);
   --logo-bg: #E9EBC9;
   --logo-border: #C8C098;
   --logo-mark: #9C5E32;

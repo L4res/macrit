@@ -72,18 +72,126 @@ function resolvedThemeVars(blocks, id) {
 }
 
 function parseColor(value) {
-  const hex = value.match(/^#([0-9a-f]{3}|[0-9a-f]{6})$/i);
+  if (!value) return null;
+  const trimmed = value.trim().toLowerCase();
+  if (trimmed === "black") return [0, 0, 0];
+  if (trimmed === "white") return [255, 255, 255];
+  const hex = trimmed.match(/^#([0-9a-f]{3}|[0-9a-f]{6})$/);
   if (hex) {
     let h = hex[1];
     if (h.length === 3) h = h.split("").map((c) => c + c).join("");
     return [0, 2, 4].map((i) => parseInt(h.slice(i, i + 2), 16));
   }
-  const rgb = value.match(/^rgba?\(([^)]+)\)$/i);
+  const rgb = trimmed.match(/^rgba?\(([^)]+)\)$/);
   if (rgb) {
     const parts = rgb[1].split(",").map((part) => Number(part.trim()));
     if (parts.length >= 3 && parts.slice(0, 3).every(Number.isFinite)) return parts.slice(0, 3);
   }
   return null;
+}
+
+function splitColorMixArgs(body) {
+  const parts = [];
+  let depth = 0;
+  let start = 0;
+  for (let i = 0; i < body.length; i += 1) {
+    const ch = body[i];
+    if (ch === "(") depth += 1;
+    else if (ch === ")") depth -= 1;
+    else if (ch === "," && depth === 0) {
+      parts.push(body.slice(start, i).trim());
+      start = i + 1;
+    }
+  }
+  parts.push(body.slice(start).trim());
+  return parts;
+}
+
+function srgbToLinear(v) {
+  const c = v / 255;
+  return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+}
+
+function linearToSrgb(v) {
+  const c = v <= 0.0031308 ? 12.92 * v : 1.055 * v ** (1 / 2.4) - 0.055;
+  return Math.max(0, Math.min(255, Math.round(c * 255)));
+}
+
+function rgbToOklab(rgb) {
+  const [r, g, b] = rgb.map(srgbToLinear);
+  const l = Math.cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b);
+  const m = Math.cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b);
+  const s = Math.cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b);
+  return [
+    0.2104542553 * l + 0.793617785 * m - 0.0040720468 * s,
+    1.9779984951 * l - 2.428592205 * m + 0.4505937099 * s,
+    0.0259040371 * l + 0.7827717662 * m - 0.808675766 * s,
+  ];
+}
+
+function oklabToRgb([L, a, b]) {
+  const l = (L + 0.3963377774 * a + 0.2158037573 * b) ** 3;
+  const m = (L - 0.1055613458 * a - 0.0638541728 * b) ** 3;
+  const s = (L - 0.0894841775 * a - 1.291485548 * b) ** 3;
+  return [
+    4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s,
+    -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s,
+    -0.0041960863 * l - 0.7034186147 * m + 1.707614701 * s,
+  ].map(linearToSrgb);
+}
+
+function parsePercentToken(token, vars) {
+  if (!token) return null;
+  const literal = token.match(/^([\d.]+)%$/);
+  if (literal) return Number(literal[1]) / 100;
+  const ref = token.match(/^var\((--[\w-]+)\)$/);
+  if (ref) {
+    const raw = vars[ref[1]];
+    const pct = raw && raw.match(/([\d.]+)%/);
+    if (pct) return Number(pct[1]) / 100;
+  }
+  return null;
+}
+
+function parseMixColor(token, vars, stack) {
+  const varRef = token.match(/^var\((--[\w-]+)\)(?:\s+([\d.]+%|var\(--[\w-]+\)))?$/);
+  if (varRef) {
+    const resolved = resolveVar(vars, varRef[1], stack);
+    return { color: parseColor(resolved), pct: parsePercentToken(varRef[2], vars) };
+  }
+  const plain = token.match(/^(#[0-9a-f]{3,8}|rgba?\([^)]*\)|black|white)(?:\s+([\d.]+%|var\(--[\w-]+\)))?$/i);
+  if (!plain) return null;
+  return { color: parseColor(plain[1]), pct: parsePercentToken(plain[2], vars) };
+}
+
+function resolveVar(vars, key, stack = new Set()) {
+  if (!vars[key] || stack.has(key)) return null;
+  const nextStack = new Set(stack);
+  nextStack.add(key);
+  const raw = vars[key].trim();
+  const ref = raw.match(/^var\((--[\w-]+)\)$/);
+  if (ref) return resolveVar(vars, ref[1], nextStack);
+  if (/^color-mix\(/i.test(raw)) {
+    const inner = raw.slice(raw.indexOf("(") + 1, raw.lastIndexOf(")"));
+    const args = splitColorMixArgs(inner);
+    const mode = args[0].replace(/^in\s+/i, "").trim();
+    if (mode !== "oklab" || args.length < 3) return null;
+    const first = parseMixColor(args[1], vars, nextStack);
+    const second = parseMixColor(args[2], vars, nextStack);
+    if (!first || !second || !first.color || !second.color) return null;
+    let p1 = first.pct;
+    let p2 = second.pct;
+    if (p1 === null && p2 === null) {
+      p1 = 0.5;
+      p2 = 0.5;
+    } else if (p1 === null) p1 = 1 - p2;
+    else if (p2 === null) p2 = 1 - p1;
+    const lab1 = rgbToOklab(first.color);
+    const lab2 = rgbToOklab(second.color);
+    const mixed = oklabToRgb(lab1.map((v, i) => v * p1 + lab2[i] * p2));
+    return `rgb(${mixed.join(", ")})`;
+  }
+  return raw;
 }
 
 function luminance([r, g, b]) {
@@ -257,6 +365,60 @@ test("mouse callout lines and button outlines meet 3:1 in all 15 themes", () => 
         `[${id}] ${fg} on ${bg} is ${value.toFixed(2)}:1 (needs 3:1)`,
       );
     }
+  }
+});
+
+test("light themes keep the locked Fn key darker than the other keys with legible border, label and lock", () => {
+  const blocks = themeBlocks();
+  for (const id of LIGHT_THEMES) {
+    const vars = resolvedThemeVars(blocks, id);
+    for (const key of ["--lock-bg", "--lock-border", "--lock-color"]) {
+      const raw = vars[key];
+      assert.ok(raw && raw.includes("var("), `[${id}] ${key} must derive from theme variables`);
+      assert.equal(
+        /#[0-9a-f]{3,8}\b|\brgba?\(|\bhsla?\(/i.test(raw),
+        false,
+        `[${id}] ${key} must not use a fixed color`,
+      );
+    }
+    const bg = resolveVar(vars, "--lock-bg");
+    const border = resolveVar(vars, "--lock-border");
+    const color = resolveVar(vars, "--lock-color");
+    const keyBg = resolveVar(vars, "--surface-container");
+    const pane = resolveVar(vars, "--surface-low");
+    const m1 = resolveVar(vars, "--svg-m1");
+    const m2 = resolveVar(vars, "--svg-m2");
+    assert.ok(
+      [bg, border, color, keyBg, pane, m1, m2].every(Boolean),
+      `[${id}] lock, keyboard and M1/M2 colors must resolve`,
+    );
+    const mouseContrast = contrast(m1, m2);
+    const lockContrast = contrast(bg, keyBg);
+    assert.ok(
+      luminance(parseColor(bg)) < luminance(parseColor(keyBg)),
+      `[${id}] locked Fn background must be darker than regular keys`,
+    );
+    const ratio = lockContrast / mouseContrast;
+    assert.ok(
+      ratio >= 1.9 && ratio <= 2.1,
+      `[${id}] locked Fn contrast ${lockContrast.toFixed(2)}:1 is ${ratio.toFixed(2)}x the M1/M2 contrast ${mouseContrast.toFixed(2)}:1 (needs about 2x)`,
+    );
+    assert.ok(
+      contrast(color, bg) >= 3,
+      `[${id}] locked Fn label/lock contrast is ${contrast(color, bg).toFixed(2)}:1 (needs 3:1)`,
+    );
+    assert.ok(
+      contrast(border, bg) >= 3,
+      `[${id}] locked Fn border on key fill is ${contrast(border, bg).toFixed(2)}:1 (needs 3:1)`,
+    );
+    assert.ok(
+      contrast(border, keyBg) >= 3,
+      `[${id}] locked Fn border against regular keys is ${contrast(border, keyBg).toFixed(2)}:1 (needs 3:1)`,
+    );
+    assert.ok(
+      contrast(border, pane) >= 3,
+      `[${id}] locked Fn border against panel is ${contrast(border, pane).toFixed(2)}:1 (needs 3:1)`,
+    );
   }
 });
 
