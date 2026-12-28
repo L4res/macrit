@@ -39,6 +39,7 @@
     "windows": {
       "nsis": {
         "installMode": "currentUser",
+        "template": "nsis/installer.nsi",
         "languages": ["PortugueseBR", "English", "Spanish"],
         "displayLanguageSelector": true,
         "installerIcon": "icons/macrit.ico",

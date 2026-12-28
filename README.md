@@ -82,6 +82,8 @@ Dicas rápidas:
 2. Execute o instalador, escolha o idioma e siga os passos. A instalação é feita só para o seu usuário e não exige administrador.
 3. Abra o Macrit pelo Menu Iniciar ou pelo atalho da Área de Trabalho.
 
+O instalador testa a pasta de destino e o espaço livre antes de copiar os arquivos. Ele só substitui a versão anterior e cria atalhos e registro depois de confirmar que o `macrit.exe` foi instalado; se a gravação falhar (permissão, arquivo em uso, antivírus, disco cheio ou unidade inválida), desfaz a troca, mantém a versão anterior e mostra o caminho, o código do erro e o que fazer.
+
 Como o instalador ainda não tem certificado de assinatura de código (que é pago), o Windows pode mostrar o aviso "O Windows protegeu o computador" na primeira vez. Para continuar, clique em **Mais informações** e depois em **Executar assim mesmo**.
 
 Para desinstalar, use **Configurações do Windows > Aplicativos instalados**. Seus perfis e macros ficam guardados em `%APPDATA%\Macrit`. Por padrão, eles continuam lá depois da desinstalação; para apagá-los, marque a opção **Remover dados do programa** na tela de desinstalação. Essa opção também apaga a pasta `%APPDATA%\Macrit` inteira, incluindo perfis, macros, backups e configurações, e não pode ser desfeita. Atualizações nunca apagam esses dados.
