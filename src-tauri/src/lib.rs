@@ -13,9 +13,9 @@ mod window_state;
 use engine::Engine;
 use crate::export::export_profile;
 use model::{
-    default_pause_shortcut, keyboard_binding_forbidden, normalize_keyboard_layout,
-    normalize_keyboard_size, normalize_language, pause_shortcut_blocks_binding,
-    pause_shortcut_conflicts, pause_shortcut_warnings,
+    default_pause_shortcut, default_profile_name, keyboard_binding_forbidden,
+    normalize_keyboard_layout, normalize_keyboard_size, normalize_language,
+    pause_shortcut_blocks_binding, pause_shortcut_conflicts, pause_shortcut_warnings,
     validate_actions_for_type, validate_pause_shortcut, Action, AppData, Binding, Device, Macro,
     MacroType, PauseShortcut, PauseShortcutApplyResult, PauseShortcutCaptureStatus, Profile,
     PublicState, RecordingStatus, StartupWarning, DEFAULT_KEYBOARD_LAYOUT, DEFAULT_KEYBOARD_SIZE,
@@ -41,6 +41,10 @@ pub struct AppState {
     /// Profiles that were selected and validated but not imported yet. The
     /// token keeps the confirmation step independent from the file on disk.
     pending_imports: Mutex<HashMap<String, PendingImport>>,
+    /// ID of the initial profile created on a brand-new installation. Its name
+    /// follows the first UI language reported by the webview; after that first
+    /// sync it is never renamed by language changes again.
+    fresh_initial_profile: Mutex<Option<String>>,
 }
 
 fn snapshot(state: &AppState) -> PublicState {
@@ -234,6 +238,13 @@ fn create_macro(
         return Err(format!("i18n:{key}"));
     }
     let mut data = state.data.lock().unwrap();
+    if !data
+        .profiles
+        .iter()
+        .any(|profile| profile.id == data.active_profile_id)
+    {
+        return Err("Nenhum perfil ativo.".into());
+    }
     let mac = Macro {
         id: uuid::Uuid::new_v4().to_string(),
         profile_id: data.active_profile_id.clone(),
@@ -352,6 +363,17 @@ fn reorder_macros(
             }
         })
         .collect();
+    save_locked(&state, &data)?;
+    Ok(())
+}
+
+#[tauri::command]
+fn reorder_profiles(
+    state: tauri::State<'_, AppState>,
+    ordered_ids: Vec<String>,
+) -> Result<(), String> {
+    let mut data = state.data.lock().unwrap();
+    data.reorder_profiles(&ordered_ids)?;
     save_locked(&state, &data)?;
     Ok(())
 }
@@ -647,9 +669,16 @@ fn confirm_import_profile(
 
     let mut data = state.data.lock().unwrap();
     let mut next = data.clone();
+    let had_active = next
+        .profiles
+        .iter()
+        .any(|profile| profile.id == next.active_profile_id);
     next.profiles.push(prepared.profile.clone());
     next.macros.extend(prepared.macros);
     next.bindings.extend(prepared.bindings);
+    if !had_active {
+        next.active_profile_id = prepared.profile.id.clone();
+    }
     store::save_imported_profile(&next, &prepared.profile)?;
     *data = next;
     drop(data);
@@ -748,10 +777,24 @@ fn set_ui_language(
     language: String,
 ) -> Result<(), String> {
     let language = normalize_language(&language);
+    let fresh_profile_id = state.fresh_initial_profile.lock().unwrap().take();
     {
         let mut data = state.data.lock().unwrap();
+        let mut changed = false;
         if data.language != language {
             data.language = language.clone();
+            changed = true;
+        }
+        if let Some(fresh_id) = fresh_profile_id {
+            if let Some(profile) = data.profiles.iter_mut().find(|p| p.id == fresh_id) {
+                let localized = default_profile_name(&language).to_string();
+                if profile.name != localized {
+                    profile.name = localized;
+                    changed = true;
+                }
+            }
+        }
+        if changed {
             save_locked(&state, &data)?;
         }
     }
@@ -868,7 +911,7 @@ pub fn run() {
         )
         .manage(updater::PendingUpdate::default())
         .setup(move |app| {
-            let (mut loaded, warnings) = store::load();
+            let (mut loaded, warnings, fresh_initial_profile) = store::load_with_fresh();
             // O registro é a fonte de verdade para a inicialização automática.
             let startup_enabled = autostart::is_enabled();
             if loaded.start_with_windows != startup_enabled {
@@ -893,6 +936,7 @@ pub fn run() {
                 engine,
                 warnings: Mutex::new(warnings),
                 pending_imports: Mutex::new(HashMap::new()),
+                fresh_initial_profile: Mutex::new(fresh_initial_profile),
             });
             // Posiciona a janela antes de qualquer show(): restaura o estado
             // salvo válido ou aplica o padrão centralizado no monitor principal.
@@ -970,6 +1014,7 @@ pub fn run() {
             rename_profile,
             select_profile,
             delete_profile,
+            reorder_profiles,
             create_macro,
             update_macro,
             delete_macro,

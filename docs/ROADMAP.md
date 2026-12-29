@@ -85,8 +85,8 @@ Problemas identificados na auditoria arquitetural P1 (Seções 1–10), organiza
 
 ### Prioridade 3 — Consistência do produto
 
-- [ ] **Decisão necessária:** se exclusão e renomeação de perfis farão parte da versão 1.0.
-- [ ] **Decisão necessária:** se o perfil Default poderá executar macros ou se a restrição será imposta no backend.
+- [x] **Decisão necessária:** se exclusão e renomeação de perfis farão parte da versão 1.0.
+- [x] **Decisão necessária:** se o perfil Default poderá executar macros ou se a restrição será imposta no backend.
 - [ ] Documentar a relação entre scan code e layout ativo do Windows.
 - [ ] Avaliar as limitações de teclas não tabeladas.
 - [ ] Revisar o comportamento de gravação de combinações com Alt.

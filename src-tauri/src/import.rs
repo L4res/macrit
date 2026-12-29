@@ -593,15 +593,12 @@ pub fn parse_profile_json(raw: &str) -> Result<ParsedImport, Vec<ImportIssue>> {
         if id.chars().count() > MAX_MACRO_ID_CHARS {
             issues.push(invalid("import.textTooLong", "perfil.id"));
         }
-        if id == "default" {
-            issues.push(ImportIssue::new("import.defaultProfile"));
-        }
     }
     let name = expect_str(root, "name", "perfil", &mut issues);
-    let is_default = expect_bool(root, "isDefault", "perfil", &mut issues);
-    if is_default == Some(true) {
-        issues.push(ImportIssue::new("import.isDefault"));
-    }
+    // `isDefault` is still type-checked for compatibility, but old files that
+    // carry `true` are accepted: imported profiles always get a new ID and
+    // become ordinary profiles.
+    let _is_default = expect_bool(root, "isDefault", "perfil", &mut issues);
     let keyboard_size = if root.contains_key("keyboardSize") {
         match optional_str(root, "keyboardSize", "perfil", &mut issues) {
             Some(value) if matches!(value, "100" | "80" | "60") => value.to_string(),
@@ -1416,18 +1413,18 @@ mod tests {
     }
 
     #[test]
-    fn rejects_default_profile_flags_and_ids() {
+    fn accepts_legacy_default_flags_and_ids_and_generates_new_identity() {
         let raw = r#"{"version":4,"id":"p","name":"P","isDefault":true}"#;
-        assert_eq!(
-            parse_profile_json(raw).unwrap_err()[0].code,
-            "import.isDefault"
-        );
+        let parsed = parse_profile_json(raw).unwrap();
+        let prepared = prepare_for_save(&parsed, "P").unwrap();
+        assert!(!prepared.profile.is_default);
+        assert_ne!(prepared.profile.id, "p");
 
         let raw = r#"{"version":4,"id":"default","name":"P","isDefault":false}"#;
-        assert_eq!(
-            parse_profile_json(raw).unwrap_err()[0].code,
-            "import.defaultProfile"
-        );
+        let parsed = parse_profile_json(raw).unwrap();
+        let prepared = prepare_for_save(&parsed, "P").unwrap();
+        assert!(!prepared.profile.is_default);
+        assert_ne!(prepared.profile.id, "default");
     }
 
     #[test]

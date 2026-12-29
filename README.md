@@ -34,6 +34,8 @@ O Macrit permite criar macros, que são sequências de ações executadas com um
 
 ### Criar um perfil
 
+Na primeira abertura, o Macrit cria um único perfil comum, chamado **Padrão** no português (ou **Predeterminado** em espanhol e **Default** em inglês). Ele pode ser renomeado, apagado, exportado e usado como qualquer outro perfil.
+
 1. Na tela inicial, clique em **Selecionar perfil**, no topo.
 2. No menu, clique em **Criar novo perfil**.
 3. Digite o nome do perfil, escolha o tamanho do teclado (**100%**, **80%** ou **60%**) e o layout (**ABNT2**, **US QWERTY** ou **Latin American QWERTY**) e confirme. Se já existir um perfil com o mesmo nome, o Macrit avisa antes de criar.
@@ -41,13 +43,17 @@ O Macrit permite criar macros, que são sequências de ações executadas com um
 
 O tamanho e o layout do teclado podem ser trocados depois, no rodapé da tela do teclado, e valem só para aquele perfil.
 
+Para mudar a ordem dos perfis no menu, arraste o próprio item para cima ou para baixo: uma linha mostra onde ele será inserido e a lista rola sozinha perto das bordas. A ordem fica salva e não altera o perfil ativo, as macros nem os vínculos. Um clique sem arrastar continua selecionando o perfil; o lápis e a lixeira continuam renomeando e apagando.
+
+Se todos os perfis forem apagados, a tela inicial fica sem perfil ativo (**Nenhum perfil**), a exportação fica desabilitada e os cards mostram zero botões ativos. Ao clicar em **Teclado** ou **Mouse**, o Macrit abre o diálogo de criar perfil e, depois de criar, leva para a aba escolhida; cancelar mantém na tela inicial. Também é possível criar ou importar um perfil pelo menu.
+
 ### Exportar um perfil
 
 Use esta opção para enviar uma cópia do seu perfil para outra pessoa ou outro computador.
 
-1. No menu **Selecionar perfil**, no topo da tela inicial, clique em **Exportar perfil**.
+1. No menu **Selecionar perfil**, no topo da tela inicial, clique em **Exportar perfil**. Com nenhum perfil criado, a opção fica desabilitada.
 2. O seletor de arquivos abre na Área de Trabalho (ou em Downloads, se não houver Área de Trabalho). Escolha a pasta e salve. O Macrit só gera arquivos `.json`.
-3. Se você estiver exportando o perfil Default, o Macrit pede um nome diferente para a cópia (por exemplo, "Cópia do Default"). O seu Default continua intacto; apenas a cópia exportada recebe o novo nome e um novo identificador, nunca o ID reservado `default`.
+3. A cópia exportada recebe um identificador novo e o mesmo nome, macros, vínculos e configurações de teclado do perfil exportado. O perfil original não é alterado.
 4. Envie o arquivo `.json` para quem quiser. A pessoa importa pelo menu **Selecionar perfil > Importar perfil**.
 
 > Só envie e só importe perfis de pessoas de confiança: um perfil pode ter macros que abrem programas (guardando o caminho deles) ou executam ações do sistema. Ao exportar um perfil com caminhos de programas, o Macrit mostra um aviso antes de salvar; ao importar, confira as ações sensíveis no resumo.
@@ -59,7 +65,7 @@ Use esta opção para trazer um perfil de outra pessoa ou de outro computador.
 1. Peça para quem criou o perfil usar **Exportar perfil** (no menu **Selecionar perfil**) e enviar o arquivo `.json` para você.
 2. No menu **Selecionar perfil**, clique em **Importar perfil**. O seletor de arquivos abre na pasta Downloads (ou na Área de Trabalho, se não houver Downloads) e só aceita arquivos `.json`.
 3. Escolha o arquivo. O Macrit valida o conteúdo e mostra um resumo antes de adicionar. Se o arquivo for inválido, aparece uma mensagem explicando o problema e nada é importado.
-4. Confirme. O perfil entra na lista como um perfil novo, sem ser ativado e sem executar nenhuma macro. Escolha-o no menu quando quiser usá-lo.
+4. Confirme. O perfil entra no fim da lista como um perfil novo, sem executar nenhuma macro. Ele não é ativado se já houver um perfil ativo; quando não há nenhum perfil, o importado passa a ser o ativo. Escolha-o no menu quando quiser usá-lo.
 
 > Importe apenas perfis de pessoas de confiança: um perfil pode ter macros que abrem programas ou executam ações do sistema.
 

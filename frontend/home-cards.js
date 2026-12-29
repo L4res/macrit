@@ -343,15 +343,13 @@
     });
   }
 
-  // O aviso de dica só aparece com o perfil Default como único perfil do app
-  // e enquanto não tiver sido fechado na versão atual.
+  // The tip appears when the app has at most one profile and it was not
+  // dismissed in the current version.
   function shouldShowProfilesTip({ profiles, appVersion, dismissed }) {
     if (!appVersion) return false;
     if (dismissed) return false;
-    if (!Array.isArray(profiles) || profiles.length !== 1) return false;
-    const only = profiles[0];
-    if (!only) return false;
-    return only.isDefault === true || only.id === "default";
+    if (!Array.isArray(profiles)) return false;
+    return profiles.length <= 1;
   }
 
   return {

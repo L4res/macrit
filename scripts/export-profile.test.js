@@ -15,53 +15,9 @@ function loadExportProfile() {
 
 const ExportProfile = loadExportProfile();
 
-const I18N = {
-  "pt-BR": { "themes.default": "Padrão" },
-  es: { "themes.default": "Predeterminado" },
-  en: { "themes.default": "Default" },
-};
-
-test("defaultProfileNames includes fixed and translated names in all languages", () => {
-  for (const [language, dict] of Object.entries(I18N)) {
-    const names = ExportProfile.defaultProfileNames({ [language]: dict });
-    assert.ok(names.includes("Default"), `${language}: inclui "Default"`);
-    assert.ok(names.includes("default"), `${language}: inclui "default"`);
-    assert.ok(names.includes(dict["themes.default"]), `${language}: inclui tradução do tema`);
-  }
-});
-
-test("defaultProfileNames merges all languages when given the full i18n", () => {
-  const names = ExportProfile.defaultProfileNames(I18N);
-  assert.ok(names.includes("Padrão"));
-  assert.ok(names.includes("Predeterminado"));
-  assert.ok(names.includes("Default"));
-  assert.ok(names.includes("default"));
-});
-
-test("nameIsReservedDefault rejects all Default translations and case variants", () => {
-  const i18n = { "pt-BR": I18N["pt-BR"] };
-  for (const reserved of ["Default", "default", "DEFAULT", "  default  ", "Padrão", "PADRÃO"]) {
-    assert.ok(
-      ExportProfile.nameIsReservedDefault(reserved, i18n),
-      `deve rejeitar "${reserved}"`,
-    );
-  }
-});
-
-test("nameIsReservedDefault accepts valid non-Default names", () => {
-  const i18n = { "pt-BR": I18N["pt-BR"] };
-  for (const valid of ["Cópia do Default", "Cópia de Default", "Default copy", "Outro Perfil", "Jogos"]) {
-    assert.ok(
-      !ExportProfile.nameIsReservedDefault(valid, i18n),
-      `deve aceitar "${valid}"`,
-    );
-  }
-});
-
-test("nameIsReservedDefault rejects empty and whitespace-only names", () => {
-  const i18n = { "pt-BR": I18N["pt-BR"] };
-  assert.ok(!ExportProfile.nameIsReservedDefault("", i18n));
-  assert.ok(!ExportProfile.nameIsReservedDefault("   ", i18n));
+test("all profiles, including the default id, export with the same rules", () => {
+  assert.equal("defaultProfileNames" in ExportProfile, false);
+  assert.equal("nameIsReservedDefault" in ExportProfile, false);
 });
 
 test("profileLaunchPaths detects launch actions", () => {

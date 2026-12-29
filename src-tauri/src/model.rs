@@ -73,6 +73,16 @@ pub fn normalize_language(value: &str) -> String {
     }
 }
 
+/// Display name of the single profile created on a fresh installation and name
+/// used once when migrating the old built-in Default profile.
+pub fn default_profile_name(language: &str) -> &'static str {
+    match language {
+        "es" => "Predeterminado",
+        "en" => "Default",
+        _ => "Padrão",
+    }
+}
+
 /// Global Pause/Resume shortcut. `key` is a button id in the same space used
 /// by profile bindings (keyboard physical id or `M1`..`M5`). Modifiers are
 /// logical (left/right equivalent).
@@ -527,8 +537,8 @@ impl Default for SettingsFile {
     fn default() -> Self {
         Self {
             version: SETTINGS_FILE_VERSION,
-            active_profile_id: DEFAULT_PROFILE_ID.to_string(),
-            profile_order: vec![DEFAULT_PROFILE_ID.to_string()],
+            active_profile_id: String::new(),
+            profile_order: Vec::new(),
             language: default_language(),
             close_to_tray: false,
             start_with_windows: false,
@@ -587,21 +597,24 @@ impl StartupWarning {
     }
 }
 
-impl Default for AppData {
-    fn default() -> Self {
+impl AppData {
+    /// Fresh installation data: one ordinary profile, named in the current
+    /// interface language, and nothing else.
+    pub fn fresh(language: &str) -> Self {
+        let language = normalize_language(language);
         Self {
             version: APP_DATA_VERSION,
             profiles: vec![Profile {
                 id: DEFAULT_PROFILE_ID.to_string(),
-                name: "Default".to_string(),
-                is_default: true,
+                name: default_profile_name(&language).to_string(),
+                is_default: false,
                 keyboard_size: default_keyboard_size(),
                 keyboard_layout: default_keyboard_layout(),
             }],
             active_profile_id: DEFAULT_PROFILE_ID.to_string(),
             macros: Vec::new(),
             bindings: Vec::new(),
-            language: default_language(),
+            language,
             close_to_tray: false,
             start_with_windows: false,
             tray_notice_shown: false,
@@ -611,6 +624,12 @@ impl Default for AppData {
             macro_sound_volume: DEFAULT_SOUND_VOLUME,
             macro_sound_last_volume: DEFAULT_SOUND_VOLUME,
         }
+    }
+}
+
+impl Default for AppData {
+    fn default() -> Self {
+        Self::fresh("pt-BR")
     }
 }
 
@@ -661,29 +680,43 @@ pub fn validate_actions_for_type(
 
 impl AppData {
     /// Removes a profile and everything that belongs to it. Returns whether the
-    /// removed profile was the active one. The default profile is protected at
-    /// this level so every caller is blocked, not only the UI.
+    /// removed profile was the active one. Any profile can be deleted; when the
+    /// active one goes away another existing profile becomes active, or no
+    /// profile stays active when the list becomes empty.
     pub fn delete_profile(&mut self, profile_id: &str) -> Result<bool, String> {
         let Some(index) = self.profiles.iter().position(|p| p.id == profile_id) else {
             return Err("Perfil não encontrado.".into());
         };
-        if self.profiles[index].is_default || self.profiles[index].id == DEFAULT_PROFILE_ID {
-            return Err("O perfil padrão não pode ser apagado.".into());
-        }
-        let default_id = self
-            .profiles
-            .iter()
-            .find(|p| p.is_default)
-            .map(|p| p.id.clone())
-            .unwrap_or_else(|| DEFAULT_PROFILE_ID.to_string());
         let was_active = self.active_profile_id == profile_id;
         self.profiles.remove(index);
         self.macros.retain(|m| m.profile_id != profile_id);
         self.bindings.retain(|b| b.profile_id != profile_id);
         if was_active {
-            self.active_profile_id = default_id;
+            self.active_profile_id = self
+                .profiles
+                .get(index)
+                .or_else(|| self.profiles.first())
+                .map(|p| p.id.clone())
+                .unwrap_or_default();
         }
         Ok(was_active)
+    }
+
+    /// Reorders the profile list. The received list must contain every
+    /// existing profile ID exactly once; nothing else is changed.
+    pub fn reorder_profiles(&mut self, ordered_ids: &[String]) -> Result<(), String> {
+        if ordered_ids.len() != self.profiles.len() {
+            return Err("A nova ordem não corresponde aos perfis.".into());
+        }
+        let mut rank = std::collections::HashMap::new();
+        for (index, id) in ordered_ids.iter().enumerate() {
+            if rank.contains_key(id) || !self.profiles.iter().any(|profile| &profile.id == id) {
+                return Err("A nova ordem não corresponde aos perfis.".into());
+            }
+            rank.insert(id.clone(), index);
+        }
+        self.profiles.sort_by_key(|profile| rank[&profile.id]);
+        Ok(())
     }
 
     /// Normalizes the aggregate in memory and returns how many invalid
@@ -728,26 +761,22 @@ impl AppData {
         let mut seen_ids = HashSet::new();
         self.profiles.retain(|p| seen_ids.insert(p.id.clone()));
 
-        // The Default profile has a fixed, reserved ID and always exists.
-        if !self.profiles.iter().any(|p| p.id == DEFAULT_PROFILE_ID) {
-            self.profiles.insert(
-                0,
-                Profile {
-                    id: DEFAULT_PROFILE_ID.to_string(),
-                    name: "Default".to_string(),
-                    is_default: true,
-                    keyboard_size: default_keyboard_size(),
-                    keyboard_layout: default_keyboard_layout(),
-                },
-            );
-        }
+        let language = self.language.clone();
         for profile in &mut self.profiles {
-            profile.is_default = profile.id == DEFAULT_PROFILE_ID;
+            // Translate the old built-in "Default" name once, using the saved
+            // language. The legacy flag is cleared so later language changes
+            // never rename the profile again.
+            if profile.is_default && profile.name == "Default" {
+                profile.name = default_profile_name(&language).to_string();
+            }
+            profile.is_default = false;
             profile.keyboard_size = normalize_keyboard_size(&profile.keyboard_size);
             profile.keyboard_layout = normalize_keyboard_layout(&profile.keyboard_layout);
         }
-        if !self.profiles.iter().any(|p| p.id == self.active_profile_id) {
-            self.active_profile_id = DEFAULT_PROFILE_ID.to_string();
+        if self.profiles.is_empty() {
+            self.active_profile_id.clear();
+        } else if !self.profiles.iter().any(|p| p.id == self.active_profile_id) {
+            self.active_profile_id = self.profiles[0].id.clone();
         }
 
         let profile_ids: HashSet<String> = self.profiles.iter().map(|p| p.id.clone()).collect();
@@ -1030,14 +1059,26 @@ mod tests {
     }
 
     #[test]
-    fn default_profile_cannot_be_deleted() {
-        let mut data = sample_data_with_extra_profile();
-        assert!(data.delete_profile(DEFAULT_PROFILE_ID).is_err());
-        assert!(data
-            .profiles
-            .iter()
-            .any(|p| p.id == DEFAULT_PROFILE_ID && p.is_default));
+    fn fresh_profile_is_named_in_each_language() {
+        assert_eq!(AppData::fresh("pt-BR").profiles[0].name, "Padrão");
+        assert_eq!(AppData::fresh("es").profiles[0].name, "Predeterminado");
+        assert_eq!(AppData::fresh("en").profiles[0].name, "Default");
+        let data = AppData::fresh("en");
+        assert_eq!(data.profiles.len(), 1);
+        assert_eq!(data.profiles[0].id, DEFAULT_PROFILE_ID);
+        assert!(!data.profiles[0].is_default);
         assert_eq!(data.active_profile_id, DEFAULT_PROFILE_ID);
+    }
+
+    #[test]
+    fn default_profile_is_ordinary_and_can_be_deleted() {
+        let mut data = sample_data_with_extra_profile();
+        let was_active = data.delete_profile(DEFAULT_PROFILE_ID).unwrap();
+        assert!(was_active);
+        assert!(!data.profiles.iter().any(|p| p.id == DEFAULT_PROFILE_ID));
+        assert_eq!(data.active_profile_id, "p1");
+        assert_eq!(data.macros.len(), 1);
+        assert_eq!(data.bindings.len(), 1);
     }
 
     #[test]
@@ -1052,7 +1093,7 @@ mod tests {
     }
 
     #[test]
-    fn deleting_active_profile_switches_to_default() {
+    fn deleting_active_profile_switches_to_next_or_clears_when_empty() {
         let mut data = sample_data_with_extra_profile();
         data.active_profile_id = "p1".into();
         let was_active = data.delete_profile("p1").unwrap();
@@ -1060,12 +1101,102 @@ mod tests {
         assert_eq!(data.active_profile_id, DEFAULT_PROFILE_ID);
         assert!(data.macros.is_empty());
         assert!(data.bindings.is_empty());
+
+        let was_active = data.delete_profile(DEFAULT_PROFILE_ID).unwrap();
+        assert!(was_active);
+        assert!(data.profiles.is_empty());
+        assert_eq!(data.active_profile_id, "");
+        assert!(!data.delete_profile(DEFAULT_PROFILE_ID).is_ok());
+    }
+
+    #[test]
+    fn normalize_translates_old_default_name_once_and_supports_empty_profiles() {
+        let mut data = AppData::fresh("es");
+        data.profiles[0].name = "Default".into();
+        data.profiles[0].is_default = true;
+        data.language = "es".into();
+        data.normalize();
+        assert_eq!(data.profiles[0].name, "Predeterminado");
+        assert!(!data.profiles[0].is_default);
+
+        // Later language changes do not rename the profile.
+        data.language = "en".into();
+        data.normalize();
+        assert_eq!(data.profiles[0].name, "Predeterminado");
+
+        // An empty profile list stays empty; nothing is recreated.
+        data.profiles.clear();
+        data.active_profile_id = DEFAULT_PROFILE_ID.into();
+        data.macros.push(Macro {
+            id: "orphan".into(),
+            profile_id: DEFAULT_PROFILE_ID.into(),
+            name: "Orphan".into(),
+            macro_type: MacroType::Once,
+            actions: Vec::new(),
+        });
+        data.normalize();
+        assert!(data.profiles.is_empty());
+        assert_eq!(data.active_profile_id, "");
+        assert!(data.macros.is_empty());
     }
 
     #[test]
     fn deleting_unknown_profile_fails() {
         let mut data = AppData::default();
         assert!(data.delete_profile("missing").is_err());
+    }
+
+    #[test]
+    fn reorder_profiles_changes_only_profile_order() {
+        let mut data = sample_data_with_extra_profile();
+        data.profiles.push(Profile {
+            id: "p2".into(),
+            name: "Work".into(),
+            is_default: false,
+            keyboard_size: "100".into(),
+            keyboard_layout: "abnt2".into(),
+        });
+        let active = data.active_profile_id.clone();
+        let macros = serde_json::to_value(&data.macros).unwrap();
+        let bindings = serde_json::to_value(&data.bindings).unwrap();
+        data.reorder_profiles(&[
+            "p2".to_string(),
+            DEFAULT_PROFILE_ID.to_string(),
+            "p1".to_string(),
+        ])
+        .unwrap();
+        let ids: Vec<&str> = data.profiles.iter().map(|p| p.id.as_str()).collect();
+        assert_eq!(ids, vec!["p2", DEFAULT_PROFILE_ID, "p1"]);
+        assert_eq!(data.active_profile_id, active);
+        assert_eq!(serde_json::to_value(&data.macros).unwrap(), macros);
+        assert_eq!(serde_json::to_value(&data.bindings).unwrap(), bindings);
+    }
+
+    #[test]
+    fn reorder_profiles_rejects_incomplete_duplicate_or_unknown_ids() {
+        let mut data = sample_data_with_extra_profile();
+        let before: Vec<String> = data.profiles.iter().map(|p| p.id.clone()).collect();
+        assert!(data
+            .reorder_profiles(&[DEFAULT_PROFILE_ID.to_string()])
+            .is_err());
+        assert!(data
+            .reorder_profiles(&[
+                DEFAULT_PROFILE_ID.to_string(),
+                DEFAULT_PROFILE_ID.to_string(),
+            ])
+            .is_err());
+        assert!(data
+            .reorder_profiles(&["p1".to_string(), "missing".to_string()])
+            .is_err());
+        assert!(data
+            .reorder_profiles(&[
+                DEFAULT_PROFILE_ID.to_string(),
+                "p1".to_string(),
+                "extra".to_string(),
+            ])
+            .is_err());
+        let after: Vec<String> = data.profiles.iter().map(|p| p.id.clone()).collect();
+        assert_eq!(after, before);
     }
 
     #[test]
@@ -1394,7 +1525,7 @@ mod tests {
             conflicts,
             vec![
                 PauseShortcutConflict {
-                    profile_name: "Default".into(),
+                    profile_name: "Padrão".into(),
                     macro_name: "Macro padrão".into(),
                 },
                 PauseShortcutConflict {

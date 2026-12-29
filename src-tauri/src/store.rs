@@ -1,7 +1,6 @@
 use crate::model::{
     is_valid_profile_id, AppData, Macro, Profile, ProfileFile, SettingsFile, StartupWarning,
-    APP_DATA_VERSION, DEFAULT_PROFILE_ID, DEFAULT_SOUND_VOLUME, PROFILE_FILE_VERSION,
-    SETTINGS_FILE_VERSION,
+    APP_DATA_VERSION, DEFAULT_SOUND_VOLUME, PROFILE_FILE_VERSION, SETTINGS_FILE_VERSION,
 };
 use std::collections::{HashMap, HashSet};
 use std::fs;
@@ -10,7 +9,6 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 const MAX_FILE_STEM_CHARS: usize = 100;
-const DEFAULT_FILE_STEM: &str = "default";
 const RENAME_RETRIES: usize = 5;
 const RENAME_RETRY_DELAY_MS: u64 = 50;
 
@@ -203,11 +201,7 @@ pub fn sanitize_profile_file_stem(name: &str) -> String {
 }
 
 fn base_file_stem(profile: &Profile) -> String {
-    if profile.id == DEFAULT_PROFILE_ID {
-        DEFAULT_FILE_STEM.to_string()
-    } else {
-        sanitize_profile_file_stem(&profile.name)
-    }
+    sanitize_profile_file_stem(&profile.name)
 }
 
 fn stem_with_index(base: &str, index: usize) -> String {
@@ -244,19 +238,9 @@ fn allocate_profile_file_names(
         }
     }
 
-    let mut ordered: Vec<&Profile> = Vec::new();
-    if let Some(default) = profiles.iter().find(|p| p.id == DEFAULT_PROFILE_ID) {
-        ordered.push(default);
-    }
-    for profile in profiles {
-        if profile.id != DEFAULT_PROFILE_ID {
-            ordered.push(profile);
-        }
-    }
-
     let mut claimed = HashSet::new();
     let mut result = HashMap::new();
-    for profile in ordered {
+    for profile in profiles {
         let base = base_file_stem(profile);
         let own = current.get(&profile.id);
         if let Some(own_stem) = own {
@@ -556,10 +540,11 @@ fn rebuild_from_profiles(root: &Path, warnings: &mut Vec<StartupWarning>) -> App
         macros.extend(file.file.macros);
         bindings.extend(file.file.bindings);
     }
+    let active_profile_id = profiles.first().map(|profile| profile.id.clone()).unwrap_or_default();
     let mut data = AppData {
         version: APP_DATA_VERSION,
         profiles,
-        active_profile_id: DEFAULT_PROFILE_ID.to_string(),
+        active_profile_id,
         macros,
         bindings,
         ..AppData::default()
@@ -668,9 +653,6 @@ fn migrate_legacy_profile_names(root: &Path, data: &AppData, warnings: &mut Vec<
     let existing = scan_existing_profile_files(root);
     let mut legacy_ids = HashSet::new();
     for profile in &data.profiles {
-        if profile.id == DEFAULT_PROFILE_ID {
-            continue;
-        }
         let base = base_file_stem(profile);
         if base == profile.id {
             continue;
@@ -708,6 +690,7 @@ fn migrate_legacy_profile_names(root: &Path, data: &AppData, warnings: &mut Vec<
             migrated = true;
             continue;
         }
+        let same_file = same_path_ignoring_case(&old_path, &target);
         let file = build_profile_file(data, profile);
         let json = match serde_json::to_string_pretty(&file) {
             Ok(json) => json,
@@ -726,7 +709,10 @@ fn migrate_legacy_profile_names(root: &Path, data: &AppData, warnings: &mut Vec<
         let valid = read_back
             .map(|read| serde_json::to_value(&read).ok() == serde_json::to_value(&file).ok())
             .unwrap_or(false);
-        if !valid || remove_with_retry(&old_path).is_err() {
+        // On case-insensitive file systems (Windows), "default.json" and
+        // "Default.json" are the same file: writing target already updated it,
+        // so removing old_path would delete the profile we just migrated.
+        if !valid || (!same_file && remove_with_retry(&old_path).is_err()) {
             failed = true;
             continue;
         }
@@ -929,11 +915,22 @@ fn save_to(
     Ok(warnings)
 }
 
-pub fn load() -> (AppData, Vec<StartupWarning>) {
-    load_from(&data_dir())
+/// Loads the data and, when this is a brand-new installation with no data
+/// files at all, returns the ID of the single initial profile created so the
+/// caller can still localize its name once the UI reports its language.
+pub fn load_with_fresh() -> (AppData, Vec<StartupWarning>, Option<String>) {
+    load_from_detailed(&data_dir())
 }
 
+#[cfg(test)]
 fn load_from(root: &Path) -> (AppData, Vec<StartupWarning>) {
+    let (data, warnings, _) = load_from_detailed(root);
+    (data, warnings)
+}
+
+fn load_from_detailed(
+    root: &Path,
+) -> (AppData, Vec<StartupWarning>, Option<String>) {
     let mut warnings = Vec::new();
 
     if settings_file(root).exists() {
@@ -949,28 +946,28 @@ fn load_from(root: &Path) -> (AppData, Vec<StartupWarning>) {
                 if should_persist {
                     let _ = save_to(root, &data, false);
                 }
-                return (data, warnings);
+                return (data, warnings, None);
             }
             Err(_) => {
                 warnings.push(StartupWarning::new("settingsCorrupted"));
                 let data = rebuild_from_profiles(root, &mut warnings);
                 migrate_legacy_profile_names(root, &data, &mut warnings);
                 let _ = save_to(root, &data, false);
-                return (data, warnings);
+                return (data, warnings, None);
             }
         }
     }
 
     if legacy_data_file(root).exists() {
         match migrate_legacy(root, &mut warnings) {
-            Ok(data) => return (data, warnings),
+            Ok(data) => return (data, warnings, None),
             Err(_) => {
                 if let Ok(raw) = fs::read_to_string(legacy_data_file(root)) {
                     if let Ok(mut data) = serde_json::from_str::<AppData>(&raw) {
                         if data.normalize() > 0 {
                             warnings.push(StartupWarning::new("infiniteDelayNormalized"));
                         }
-                        return (data, warnings);
+                        return (data, warnings, None);
                     }
                 }
             }
@@ -978,8 +975,9 @@ fn load_from(root: &Path) -> (AppData, Vec<StartupWarning>) {
     }
 
     let data = AppData::default();
+    let fresh_profile_id = data.profiles.first().map(|profile| profile.id.clone());
     let _ = save_to(root, &data, false);
-    (data, warnings)
+    (data, warnings, fresh_profile_id)
 }
 
 pub fn save_with_warnings(data: &AppData) -> Result<Vec<StartupWarning>, String> {
@@ -1076,7 +1074,7 @@ mod tests {
         Profile {
             id: id.into(),
             name: name.into(),
-            is_default: id == DEFAULT_PROFILE_ID,
+            is_default: false,
             keyboard_size: DEFAULT_KEYBOARD_SIZE.into(),
             keyboard_layout: DEFAULT_KEYBOARD_LAYOUT.into(),
         }
@@ -1130,7 +1128,7 @@ mod tests {
         save_to(&root, &data, true).unwrap();
 
         assert!(settings_file(&root).exists());
-        assert!(profiles_dir(&root).join("default.json").exists());
+        assert!(profiles_dir(&root).join("Padrão.json").exists());
         assert!(profiles_dir(&root).join("Game.json").exists());
         assert!(!legacy_data_file(&root).exists());
 
@@ -1332,7 +1330,7 @@ mod tests {
         save_to(&root, &data, true).unwrap();
 
         assert!(!old_path.exists());
-        assert!(profiles_dir(&root).join("default.json").exists());
+        assert!(profiles_dir(&root).join("Padrão.json").exists());
         let index: SettingsFile =
             serde_json::from_str(&fs::read_to_string(settings_file(&root)).unwrap()).unwrap();
         assert_eq!(index.profile_order, vec!["default"]);
@@ -1593,6 +1591,8 @@ mod tests {
         let (loaded, warnings) = load_from(&root);
         assert!(warnings.iter().any(|w| w.code == "profileNamesMigrated"));
         assert!(profiles_dir(&root).join("Jogo FPS.json").exists());
+        assert!(profiles_dir(&root).join("Padrão.json").exists());
+        assert!(!profiles_dir(&root).join("default.json").exists());
         assert!(!profiles_dir(&root).join("p1.json").exists());
         assert!(loaded
             .profiles
@@ -1830,6 +1830,186 @@ mod tests {
         assert_eq!(loaded.sound_last_volume, DEFAULT_SOUND_VOLUME);
         assert_eq!(loaded.macro_sound_volume, DEFAULT_SOUND_VOLUME);
         assert_eq!(loaded.macro_sound_last_volume, DEFAULT_SOUND_VOLUME);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn fresh_load_creates_ordinary_profile_named_in_current_language() {
+        let root = temp_root();
+        let (loaded, warnings, fresh) = load_from_detailed(&root);
+        assert!(warnings.is_empty());
+        assert_eq!(fresh.as_deref(), Some("default"));
+        assert_eq!(loaded.profiles.len(), 1);
+        assert_eq!(loaded.profiles[0].id, "default");
+        assert_eq!(loaded.profiles[0].name, "Padrão");
+        assert!(!loaded.profiles[0].is_default);
+        assert!(profiles_dir(&root).join("Padrão.json").exists());
+        assert!(!profiles_dir(&root).join("default.json").exists());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    fn write_legacy_default_install(root: &Path, language: &str, name: &str) {
+        fs::create_dir_all(profiles_dir(root)).unwrap();
+        let raw = serde_json::json!({
+            "version": 5,
+            "id": "default",
+            "name": name,
+            "isDefault": true,
+            "keyboardSize": "100",
+            "keyboardLayout": "abnt2",
+            "macroOrder": ["m1"],
+            "macros": [{
+                "id": "m1",
+                "profileId": "default",
+                "name": "Minha macro",
+                "macroType": "once",
+                "actions": []
+            }],
+            "bindings": [{
+                "profileId": "default",
+                "device": "keyboard",
+                "buttonId": "F1",
+                "macroId": "m1",
+                "disabled": false
+            }]
+        });
+        fs::write(
+            profiles_dir(root).join("default.json"),
+            serde_json::to_string_pretty(&raw).unwrap(),
+        )
+        .unwrap();
+        let settings = SettingsFile {
+            version: SETTINGS_FILE_VERSION,
+            active_profile_id: "default".into(),
+            profile_order: vec!["default".into()],
+            language: language.into(),
+            ..SettingsFile::default()
+        };
+        fs::write(
+            settings_file(root),
+            serde_json::to_string_pretty(&settings).unwrap(),
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn old_default_profile_is_renamed_once_and_keeps_data_and_order() {
+        let root = temp_root();
+        write_legacy_default_install(&root, "es", "Default");
+
+        let (loaded, warnings) = load_from(&root);
+        assert!(warnings.iter().any(|w| w.code == "profileNamesMigrated"));
+        assert_eq!(loaded.profiles.len(), 1);
+        assert_eq!(loaded.profiles[0].id, "default");
+        assert_eq!(loaded.profiles[0].name, "Predeterminado");
+        assert!(!loaded.profiles[0].is_default);
+        assert_eq!(loaded.active_profile_id, "default");
+        assert_eq!(loaded.macros.len(), 1);
+        assert_eq!(loaded.bindings.len(), 1);
+        assert!(!profiles_dir(&root).join("default.json").exists());
+        assert!(profiles_dir(&root).join("Predeterminado.json").exists());
+
+        // Changing the language later must not rename the profile again.
+        let mut settings: SettingsFile =
+            serde_json::from_str(&fs::read_to_string(settings_file(&root)).unwrap()).unwrap();
+        settings.language = "en".into();
+        fs::write(
+            settings_file(&root),
+            serde_json::to_string_pretty(&settings).unwrap(),
+        )
+        .unwrap();
+        let (reloaded, warnings_again) = load_from(&root);
+        assert!(!warnings_again
+            .iter()
+            .any(|w| w.code == "profileNamesMigrated"));
+        assert_eq!(reloaded.profiles[0].name, "Predeterminado");
+        assert_eq!(reloaded.profiles[0].id, "default");
+        assert_eq!(reloaded.macros.len(), 1);
+        assert_eq!(reloaded.bindings.len(), 1);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn migrating_default_profile_in_english_keeps_the_file() {
+        let root = temp_root();
+        write_legacy_default_install(&root, "en", "Default");
+
+        let (loaded, warnings) = load_from(&root);
+        assert!(warnings.iter().any(|w| w.code == "profileNamesMigrated"));
+        assert_eq!(loaded.profiles.len(), 1);
+        assert_eq!(loaded.profiles[0].name, "Default");
+        assert!(!loaded.profiles[0].is_default);
+        assert_eq!(loaded.macros.len(), 1);
+        assert_eq!(loaded.bindings.len(), 1);
+
+        let (reloaded, reload_warnings, fresh) = load_from_detailed(&root);
+        assert!(fresh.is_none());
+        assert!(
+            !reload_warnings
+                .iter()
+                .any(|w| w.code == "profileNamesMigrated"),
+            "the English migration must not repeat on every open: {reload_warnings:?}"
+        );
+        assert_eq!(reloaded.profiles.len(), 1);
+        assert_eq!(reloaded.profiles[0].id, "default");
+        assert!(!reloaded.profiles[0].is_default);
+        assert_eq!(reloaded.macros.len(), 1);
+        assert_eq!(reloaded.bindings.len(), 1);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn deleting_all_profiles_persists_empty_list_and_never_recreates() {
+        let root = temp_root();
+        let mut data = data_with_two_profiles();
+        save_to(&root, &data, true).unwrap();
+        data.delete_profile("p1").unwrap();
+        data.delete_profile("default").unwrap();
+        save_to(&root, &data, true).unwrap();
+
+        let index: SettingsFile =
+            serde_json::from_str(&fs::read_to_string(settings_file(&root)).unwrap()).unwrap();
+        assert_eq!(index.profile_order, Vec::<String>::new());
+        assert_eq!(index.active_profile_id, "");
+        assert!(disk_file_names(&root).is_empty());
+
+        let (loaded, warnings, fresh) = load_from_detailed(&root);
+        assert!(warnings.is_empty());
+        assert!(fresh.is_none());
+        assert!(loaded.profiles.is_empty());
+        assert_eq!(loaded.active_profile_id, "");
+        assert!(disk_file_names(&root).is_empty());
+
+        let (again, _, fresh_again) = load_from_detailed(&root);
+        assert!(fresh_again.is_none());
+        assert!(again.profiles.is_empty());
+        assert!(disk_file_names(&root).is_empty());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn reordered_profiles_persist_across_reopen() {
+        let root = temp_root();
+        let mut data = AppData::fresh("pt-BR");
+        for (id, name) in [("p1", "Um"), ("p2", "Dois")] {
+            data.profiles.push(Profile {
+                id: id.into(),
+                name: name.into(),
+                is_default: false,
+                keyboard_size: "100".into(),
+                keyboard_layout: "abnt2".into(),
+            });
+        }
+        data.reorder_profiles(&["p2".into(), "p1".into(), "default".into()])
+            .unwrap();
+        save_to(&root, &data, true).unwrap();
+
+        let (loaded, warnings, fresh) = load_from_detailed(&root);
+        assert!(warnings.is_empty());
+        assert!(fresh.is_none());
+        let ids: Vec<&str> = loaded.profiles.iter().map(|p| p.id.as_str()).collect();
+        assert_eq!(ids, vec!["p2", "p1", "default"]);
+        assert_eq!(loaded.active_profile_id, "default");
         fs::remove_dir_all(root).unwrap();
     }
 }

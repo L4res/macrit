@@ -563,6 +563,15 @@ button:disabled {
   background: var(--surface-highest);
 }
 
+.menu-item:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.menu-item:disabled:hover {
+  background: transparent;
+}
+
 .menu-item .material-symbols-outlined {
   font-size: 18px;
   color: var(--on-surface-variant);
@@ -594,10 +603,48 @@ button:disabled {
   display: flex;
   align-items: center;
   gap: 2px;
+  position: relative;
+  cursor: grab;
 }
 
 .profile-row:not(.active):hover {
   background: var(--surface-highest);
+}
+
+.profile-row.dragging {
+  opacity: 0.45;
+}
+
+.profile-row.drop-before::before,
+.profile-row.drop-after::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 2px;
+  border-radius: 2px;
+  background: var(--primary);
+  box-shadow: 0 0 0 2px var(--accent-soft);
+  pointer-events: none;
+  z-index: 1;
+  animation: macro-drop-pulse 420ms ease-out;
+}
+
+.profile-row.drop-before::before {
+  top: -1px;
+}
+
+.profile-row.drop-after::after {
+  bottom: -1px;
+}
+
+body.profile-dragging {
+  cursor: grabbing;
+  user-select: none;
+}
+
+body.profile-dragging .profile-row {
+  cursor: grabbing;
 }
 
 .profile-row .profile-select {
@@ -611,10 +658,34 @@ button:disabled {
   background: transparent;
 }
 
+.profile-row-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: block;
+}
+
+.profile-row-name {
+  display: block;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.profile-row-check {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+}
+
+.profile-rename,
 .profile-delete {
   flex: 0 0 auto;
   width: 34px;
   height: 34px;
+}
+
+.profile-delete {
   margin-right: 6px;
 }
 

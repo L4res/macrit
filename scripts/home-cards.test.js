@@ -441,11 +441,11 @@ test("card aria labels include the device state and action", () => {
   assert.equal(both.mouse.ariaLabel, "Mouse: 1 botão ativo. Configurar Mouse");
 });
 
-test("profiles tip is visible only with the single Default profile, not dismissed and with a version", () => {
-  const onlyDefault = [{ id: "default", name: "Default", isDefault: true }];
+test("profiles tip is visible with at most one profile, not dismissed and with a version", () => {
+  const oneProfile = [{ id: "default", name: "Padrão", isDefault: false }];
   assert.equal(
     HomeCards.shouldShowProfilesTip({
-      profiles: onlyDefault,
+      profiles: oneProfile,
       appVersion: "1.0.8",
       dismissed: false,
     }),
@@ -453,7 +453,7 @@ test("profiles tip is visible only with the single Default profile, not dismisse
   );
   assert.equal(
     HomeCards.shouldShowProfilesTip({
-      profiles: onlyDefault,
+      profiles: oneProfile,
       appVersion: "1.0.8",
       dismissed: true,
     }),
@@ -461,7 +461,7 @@ test("profiles tip is visible only with the single Default profile, not dismisse
   );
   assert.equal(
     HomeCards.shouldShowProfilesTip({
-      profiles: onlyDefault,
+      profiles: oneProfile,
       appVersion: "",
       dismissed: false,
     }),
@@ -469,7 +469,7 @@ test("profiles tip is visible only with the single Default profile, not dismisse
   );
   assert.equal(
     HomeCards.shouldShowProfilesTip({
-      profiles: [...onlyDefault, { id: "jogos", name: "Jogos", isDefault: false }],
+      profiles: [...oneProfile, { id: "jogos", name: "Jogos", isDefault: false }],
       appVersion: "1.0.8",
       dismissed: false,
     }),
@@ -481,7 +481,7 @@ test("profiles tip is visible only with the single Default profile, not dismisse
       appVersion: "1.0.8",
       dismissed: false,
     }),
-    false,
+    true,
   );
   assert.equal(
     HomeCards.shouldShowProfilesTip({
@@ -489,7 +489,7 @@ test("profiles tip is visible only with the single Default profile, not dismisse
       appVersion: "1.0.8",
       dismissed: false,
     }),
-    false,
+    true,
   );
 });
 
@@ -503,7 +503,7 @@ test("profiles tip follows the per-version dismissal keys", () => {
       this.value = value;
     },
   };
-  const profiles = [{ id: "default", name: "Default", isDefault: true }];
+  const profiles = [{ id: "default", name: "Padrão", isDefault: false }];
   const dismissedOld = Notices.isNoticeDismissed("profilesTip", "1.0.8", storage);
   assert.equal(
     HomeCards.shouldShowProfilesTip({
@@ -844,4 +844,34 @@ test("mini mouse SVG keeps identical geometry for 0, 1, 2, 3 and 4 active button
     false,
     "M1 must never activate another button",
   );
+});
+
+test("the no-profile label exists in all three languages and legacy Default-only texts are gone", () => {
+  const expected = {
+    "pt-BR": "Nenhum perfil",
+    es: "Sin perfil",
+    en: "No profile",
+  };
+  const removedKeys = [
+    "device.defaultProfile",
+    "device.customProfile",
+    "export.defaultTitle",
+    "export.defaultText",
+    "export.nameLabel",
+    "export.namePlaceholder",
+    "export.continue",
+    "export.sameAsDefault",
+    "import.defaultProfile",
+    "import.isDefault",
+  ];
+  for (const language of LANGUAGES) {
+    assert.equal(DICTIONARIES[language]["device.noProfile"], expected[language]);
+    for (const key of removedKeys) {
+      assert.equal(
+        Object.prototype.hasOwnProperty.call(DICTIONARIES[language], key),
+        false,
+        `${language} still defines ${key}`,
+      );
+    }
+  }
 });

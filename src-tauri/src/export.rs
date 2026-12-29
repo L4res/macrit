@@ -132,11 +132,6 @@ pub fn export_profile(
         let Some(profile) = data.profiles.iter().find(|p| p.id == profile_id).cloned() else {
             return Err("Perfil não encontrado.".into());
         };
-        // O Default só pode ser exportado como uma cópia com outro nome: o
-        // frontend sempre envia o nome escolhido no modal para ele.
-        if profile.is_default && exported_name.is_none() {
-            return Err("O perfil Default exige um nome para a cópia exportada.".into());
-        }
         let name = match exported_name {
             Some(exported_name) => {
                 let name = exported_name.trim().to_string();
@@ -403,8 +398,8 @@ mod tests {
         assert_eq!(file.bindings.len(), 1);
         // O perfil de origem não é alterado.
         assert_eq!(data.profiles[0].id, DEFAULT_PROFILE_ID);
-        assert!(data.profiles[0].is_default);
-        assert_eq!(data.profiles[0].name, "Default");
+        assert!(!data.profiles[0].is_default);
+        assert_eq!(data.profiles[0].name, "Padrão");
     }
 
     #[test]

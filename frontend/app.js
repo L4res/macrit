@@ -222,6 +222,8 @@
   let deviceView = null;
   let canvasSwapToken = 0;
   let mouseStageObserver = null;
+  let suppressProfileClickUntil = 0;
+  let suppressProfileMenuCloseUntil = 0;
   const keyElementSignatures = new WeakMap();
   const macroItemSignatures = new WeakMap();
 
@@ -230,7 +232,9 @@
   S.language = readStoredLanguage();
   applyLanguage(S.language, false);
   syncLeftPanelWidth();
-  invoke("set_ui_language", { language: S.language }).catch(() => {});
+  // The very first language sync can rename the initial profile created on a
+  // brand-new installation. Boot awaits it before reading the state.
+  const initialLanguageSync = invoke("set_ui_language", { language: S.language }).catch(() => {});
 
   const listenEnginePaused = tauri.event?.listen;
   if (typeof listenEnginePaused === "function") {
@@ -414,6 +418,12 @@
     if (el && el.getAttribute(name) !== value) el.setAttribute(name, value);
   }
 
+  function setClassIfChanged(el, name, on) {
+    if (el && el.classList.contains(name) !== Boolean(on)) {
+      el.classList.toggle(name, Boolean(on));
+    }
+  }
+
   function icon(name, cls = "") {
     return `<span class="material-symbols-outlined ${cls}" aria-hidden="true">${name}</span>`;
   }
@@ -524,6 +534,10 @@
 
   function activeProfile() {
     return S.profiles.find((p) => p.id === S.activeProfileId) || null;
+  }
+
+  function profileDisplayName() {
+    return activeProfile()?.name || t("device.noProfile");
   }
 
   function keyboardSettings() {
@@ -766,7 +780,45 @@
     return `${text.slice(0, side)}…${text.slice(-side)}`;
   }
 
+  function deviceFromHash(hash) {
+    if (!String(hash || "").startsWith("#/device/")) return null;
+    return hash.endsWith("keyboard") ? "keyboard" : "mouse";
+  }
+
+  function promptCreateProfileForDevice(device) {
+    if (isAnyModalOpen()) return;
+    openProfileDialog({
+      afterCreate: () => nav(`#/device/${device}`),
+    });
+  }
+
+  function redirectHomeWithoutProfile(targetDevice = null) {
+    if (location.hash !== "#/home") {
+      try {
+        history.replaceState(null, "", "#/home");
+      } catch {
+        location.hash = "#/home";
+        return;
+      }
+    }
+    if (document.getElementById("home-screen")) updateHome();
+    else renderHome();
+    if (targetDevice) promptCreateProfileForDevice(targetDevice);
+    else openProfileDialog();
+  }
+
   function nav(hash) {
+    if (S.profiles.length === 0) {
+      const device = deviceFromHash(hash);
+      if (device) {
+        promptCreateProfileForDevice(device);
+        return;
+      }
+      if (String(hash).startsWith("#/editor")) {
+        redirectHomeWithoutProfile();
+        return;
+      }
+    }
     if (location.hash === hash) {
       render();
     } else {
@@ -1881,7 +1933,7 @@
   async function loadState() {
     const state = await invoke("get_state");
     S.profiles = state.profiles || [];
-    S.activeProfileId = state.activeProfileId || "default";
+    S.activeProfileId = state.activeProfileId || "";
     S.macros = state.macros || [];
     S.bindings = state.bindings || [];
     S.enginePaused = !!state.enginePaused;
@@ -1963,7 +2015,7 @@
     box.classList.add("show");
   }
 
-  function openProfileDialog() {
+  function openProfileDialog({ afterCreate = null } = {}) {
     const modal = openDialog({
       title: t("profileDialog.title"),
       subtitle: t("profileDialog.subtitle"),
@@ -2020,7 +2072,8 @@
         closeDialog();
         await loadState();
         toast(t("profileDialog.created", { name }));
-        refreshAfterStateChange();
+        if (typeof afterCreate === "function") afterCreate();
+        else refreshAfterStateChange();
       } catch {
         /* toast já exibido */
       }
@@ -2075,7 +2128,18 @@
           await api("delete_profile", { profileId: profile.id });
           await loadState();
           toast(t("profile.deletedToast"));
-          refreshAfterStateChange();
+          if (S.profiles.length === 0) {
+            S.editor = null;
+            if (isHomeRoute() && document.getElementById("home-screen")) {
+              updateHome();
+            } else if (location.hash !== "#/home") {
+              location.hash = "#/home";
+            } else {
+              render();
+            }
+          } else {
+            refreshAfterStateChange();
+          }
         } catch {
           /* toast já exibido */
         }
@@ -2298,16 +2362,6 @@
     if (exportInProgress) return;
     const profile = activeProfile();
     if (!profile) return;
-    const isDefault = profile.isDefault || profile.id === "default";
-
-    let exportedName = null;
-    if (isDefault) {
-      exportedName = await openDefaultExportNameDialog();
-      if (exportedName === null) {
-        focusProfileButton();
-        return;
-      }
-    }
 
     const launchPaths = ExportProfile.profileLaunchPaths(S.macros, profile.id);
     if (launchPaths.length > 0) {
@@ -2322,7 +2376,7 @@
     try {
       const outcome = await api("export_profile", {
         profileId: profile.id,
-        exportedName: isDefault ? exportedName : null,
+        exportedName: null,
       });
       if (outcome && !outcome.canceled && outcome.fileName) {
         toast(t("export.exportedToast", { file: outcome.fileName }));
@@ -2335,79 +2389,6 @@
     } finally {
       exportInProgress = false;
     }
-  }
-
-  function openDefaultExportNameDialog() {
-    return new Promise((resolve) => {
-      let settled = false;
-      const settle = (value) => {
-        if (settled) return;
-        settled = true;
-        resolve(value);
-      };
-      const modal = openDialog({
-        title: t("export.defaultTitle"),
-        body: `<div class="field">
-            <p style="margin:0;font-size:13px;line-height:1.6;color:var(--on-surface-variant)">${esc(
-              t("export.defaultText"),
-            )}</p>
-          </div>
-          <div class="field">
-            <label class="field-label" for="export-default-name">${esc(t("export.nameLabel"))}</label>
-            <input id="export-default-name" class="input" maxlength="40" value="${esc(
-              t("export.namePlaceholder"),
-            )}" autocomplete="off" />
-            <div class="modal-error" role="alert"></div>
-          </div>`,
-        footer: `<button type="button" class="btn btn-secondary" data-close-dialog>${esc(t("common.cancel"))}</button>
-          <button type="button" class="btn btn-primary" id="export-default-continue" disabled>${esc(t("export.continue"))}</button>`,
-      });
-      const input = modal.querySelector("#export-default-name");
-      const submitButton = modal.querySelector("#export-default-continue");
-      const errorBoxEl = modal.querySelector(".modal-error");
-      const validate = () => {
-        const name = input.value.trim();
-        const empty = !name;
-        const taken = !empty && ExportProfile.nameIsReservedDefault(name, I18N);
-        submitButton.disabled = empty || taken;
-        errorBoxEl.textContent = empty
-          ? t("profileDialog.nameRequired")
-          : taken
-            ? t("export.sameAsDefault")
-            : "";
-        errorBoxEl.classList.toggle("show", !empty && taken);
-      };
-      input.addEventListener("input", validate);
-      input.addEventListener("keydown", (event) => {
-        if (event.key === "Enter") {
-          event.preventDefault();
-          submit();
-        }
-      });
-      const submit = () => {
-        settle(input.value.trim());
-        closeDialog();
-      };
-      // Qualquer forma de fechar (X, clique fora, Esc global) cancela a exportação.
-      const observer = new MutationObserver(() => {
-        if (!modal.isConnected && !settled) {
-          settled = true;
-          resolve(null);
-        }
-      });
-      observer.observe(modalRoot, { childList: true });
-      modal.querySelectorAll("[data-close-dialog]").forEach((button) => {
-        button.addEventListener("click", () => {
-          settle(null);
-          closeDialog();
-        });
-      });
-      submitButton.addEventListener("click", submit);
-      setTimeout(() => {
-        input.focus();
-        input.select();
-      }, 30);
-    });
   }
 
   function openExportPrivacyDialog(paths) {
@@ -2479,41 +2460,42 @@
     return JSON.stringify({
       active: S.activeProfileId,
       language: S.language,
-      profiles: S.profiles.map((profile) => [
-        profile.id,
-        profile.name,
-        Boolean(profile.isDefault),
-      ]),
+      profiles: S.profiles.map((profile) => [profile.id, profile.name]),
     });
   }
 
+  function profilesMenuContentSignature() {
+    return JSON.stringify({
+      language: S.language,
+      profiles: S.profiles.map((profile) => [profile.id, profile.name]),
+    });
+  }
+
+  function profileRowMarkup(profile) {
+    const active = profile.id === S.activeProfileId;
+    const chip = t("device.profileChip", { name: profile.name });
+    return `<div class="profile-row${active ? " active" : ""}" data-profile-row="${esc(profile.id)}">
+      <button type="button" class="menu-item profile-select ${active ? "active" : ""}" data-profile-id="${esc(profile.id)}" aria-label="${esc(chip)}">
+        ${icon("person")}
+        <span class="profile-row-text"><span class="profile-row-name">${esc(profile.name)}</span></span>
+        <span class="profile-row-check">${active ? icon("check") : ""}</span>
+      </button>
+      <button type="button" class="icon-btn profile-rename" data-rename-profile="${esc(profile.id)}" title="${esc(t("profile.renameTooltip"))}" aria-label="${esc(t("profile.renameTooltip"))}">
+        ${iconSvg("edit")}
+      </button>
+      <button type="button" class="icon-btn danger profile-delete" data-delete-profile="${esc(profile.id)}" title="${esc(t("profile.deleteTooltip"))}" aria-label="${esc(t("profile.deleteTooltip"))}">
+        ${iconSvg("delete")}
+      </button>
+    </div>`;
+  }
+
   function profileMenuItemsMarkup() {
-    const items = S.profiles
-      .map((profile) => {
-        const active = profile.id === S.activeProfileId;
-        const protectedProfile = profile.isDefault || profile.id === "default";
-        const deleteButton = protectedProfile
-          ? ""
-          : `<button type="button" class="icon-btn danger profile-delete" data-delete-profile="${esc(profile.id)}" title="${esc(t("profile.deleteTooltip"))}" aria-label="${esc(t("profile.deleteTooltip"))}">
-              ${iconSvg("delete")}
-            </button>`;
-        return `<div class="profile-row${active ? " active" : ""}">
-          <button type="button" class="menu-item profile-select ${active ? "active" : ""}" data-profile-id="${esc(profile.id)}">
-            ${icon("person")}
-            <span style="flex:1;min-width:0">
-              <span style="display:block;font-weight:600">${esc(profile.name)}</span>
-              <span class="menu-item-sub">${profile.isDefault ? t("device.defaultProfile") : t("device.customProfile")}</span>
-            </span>
-            ${active ? icon("check") : ""}
-          </button>
-          <button type="button" class="icon-btn profile-rename" data-rename-profile="${esc(profile.id)}" title="${esc(t("profile.renameTooltip"))}" aria-label="${esc(t("profile.renameTooltip"))}">
-            ${iconSvg("edit")}
-          </button>
-          ${deleteButton}
-        </div>`;
-      })
-      .join("");
-    return `<div class="menu-label">${esc(t("device.profileMenu"))}</div>
+    const items = S.profiles.map(profileRowMarkup).join("");
+    const active = activeProfile();
+    const exportLabel = active
+      ? t("device.exportProfileTooltip", { name: active.name })
+      : t("device.exportProfile");
+    return `<div class="menu-label" data-profile-menu-label>${esc(t("device.profileMenu"))}</div>
       <div class="profile-menu-list">${items}</div>
       <div class="menu-sep"></div>
       <button type="button" class="menu-item" style="color:var(--primary)" data-open-profile>
@@ -2522,64 +2504,355 @@
       <button type="button" class="menu-item" style="color:var(--primary)" data-import-profile>
         ${icon("upload_file")}<span style="font-weight:600">${esc(t("device.importProfile"))}</span>
       </button>
-      <button type="button" class="menu-item" style="color:var(--primary)" data-export-profile
-        title="${esc(t("device.exportProfileTooltip", { name: activeProfile()?.name || "Default" }))}"
-        aria-label="${esc(t("device.exportProfileTooltip", { name: activeProfile()?.name || "Default" }))}">
+      <button type="button" class="menu-item" style="color:var(--primary)" data-export-profile ${active ? "" : "disabled"}
+        title="${esc(exportLabel)}" aria-label="${esc(exportLabel)}">
         ${iconSvg("export_profile", "", "1.8")}<span style="font-weight:600">${esc(t("device.exportProfile"))}</span>
       </button>`;
   }
 
+  function updateProfileRow(row, profile) {
+    const active = profile.id === S.activeProfileId;
+    setClassIfChanged(row, "active", active);
+    const select = row.querySelector("[data-profile-id]");
+    if (select) {
+      setClassIfChanged(select, "active", active);
+      setAttrIfChanged(select, "data-profile-id", profile.id);
+      setAttrIfChanged(select, "aria-label", t("device.profileChip", { name: profile.name }));
+    }
+    setTextIfChanged(row.querySelector(".profile-row-name"), profile.name);
+    const check = row.querySelector(".profile-row-check");
+    if (check) {
+      const hasCheck = Boolean(check.querySelector(".material-symbols-outlined"));
+      if (hasCheck !== active) check.innerHTML = active ? icon("check") : "";
+    }
+    const rename = row.querySelector("[data-rename-profile]");
+    if (rename) setAttrIfChanged(rename, "data-rename-profile", profile.id);
+    const del = row.querySelector("[data-delete-profile]");
+    if (del) setAttrIfChanged(del, "data-delete-profile", profile.id);
+  }
+
+  function syncProfileMenu(menu) {
+    if (!menu) return;
+    bindProfileMenu(menu);
+    let list = menu.querySelector(".profile-menu-list");
+    if (!list) {
+      menu.innerHTML = profileMenuItemsMarkup();
+      list = menu.querySelector(".profile-menu-list");
+      menu.dataset.profileSignature = profilesMenuSignature();
+      menu.dataset.profileContentSignature = profilesMenuContentSignature();
+      return;
+    }
+    const desired = new Map(S.profiles.map((profile) => [profile.id, profile]));
+    const existing = new Map();
+    Array.from(list.children).forEach((child) => {
+      const id = child.dataset?.profileRow;
+      if (id && desired.has(id) && !existing.has(id)) existing.set(id, child);
+      else child.remove();
+    });
+    S.profiles.forEach((profile, index) => {
+      let row = existing.get(profile.id);
+      if (!row) {
+        const template = document.createElement("template");
+        template.innerHTML = profileRowMarkup(profile).trim();
+        row = template.content.firstElementChild;
+      } else {
+        updateProfileRow(row, profile);
+      }
+      const currentAt = list.children[index] || null;
+      if (currentAt !== row) list.insertBefore(row, currentAt);
+    });
+    setTextIfChanged(menu.querySelector("[data-profile-menu-label]"), t("device.profileMenu"));
+    const active = activeProfile();
+    const exportButton = menu.querySelector("[data-export-profile]");
+    if (exportButton) {
+      exportButton.disabled = !active;
+      const exportLabel = active
+        ? t("device.exportProfileTooltip", { name: active.name })
+        : t("device.exportProfile");
+      setAttrIfChanged(exportButton, "title", exportLabel);
+      setAttrIfChanged(exportButton, "aria-label", exportLabel);
+    }
+    menu.dataset.profileSignature = profilesMenuSignature();
+    menu.dataset.profileContentSignature = profilesMenuContentSignature();
+  }
+
   function bindProfileMenu(menu) {
-    menu.querySelectorAll("[data-open-profile]").forEach((el) =>
-      el.addEventListener("click", () => openProfileDialog()),
-    );
-    menu.querySelectorAll("[data-import-profile]").forEach((el) =>
-      el.addEventListener("click", () => {
+    if (!menu || menu.dataset.profileMenuBound === "1") return;
+    menu.dataset.profileMenuBound = "1";
+    menu.addEventListener("click", (event) => {
+      const target = event.target instanceof Element ? event.target : null;
+      if (!target) return;
+      if (Date.now() < suppressProfileClickUntil) {
+        event.preventDefault();
+        event.stopPropagation();
+        return;
+      }
+      const open = target.closest("[data-open-profile]");
+      if (open) {
+        openProfileDialog();
+        return;
+      }
+      const importButton = target.closest("[data-import-profile]");
+      if (importButton) {
         menu.hidden = true;
         openImportProfileDialog();
-      }),
-    );
-    menu.querySelectorAll("[data-export-profile]").forEach((el) =>
-      el.addEventListener("click", () => {
+        return;
+      }
+      const exportButton = target.closest("[data-export-profile]");
+      if (exportButton) {
+        if (exportButton.disabled) return;
         menu.hidden = true;
         exportProfile();
-      }),
-    );
-    menu.querySelectorAll("[data-profile-id]").forEach((el) =>
-      el.addEventListener("click", async () => {
-        const id = el.dataset.profileId;
+        return;
+      }
+      const rename = target.closest("[data-rename-profile]");
+      if (rename) {
+        event.stopPropagation();
+        const profile = S.profiles.find((p) => p.id === rename.dataset.renameProfile);
+        if (!profile) return;
+        menu.hidden = true;
+        openRenameProfileDialog(profile);
+        return;
+      }
+      const del = target.closest("[data-delete-profile]");
+      if (del) {
+        event.stopPropagation();
+        const profile = S.profiles.find((p) => p.id === del.dataset.deleteProfile);
+        if (!profile) return;
+        openDeleteProfileDialog(profile);
+        return;
+      }
+      const select = target.closest("[data-profile-id]");
+      if (select) {
+        const id = select.dataset.profileId;
         if (id === S.activeProfileId) {
           menu.hidden = true;
           return;
         }
-        try {
-          await api("select_profile", { profileId: id });
-          await loadState();
-          menu.hidden = true;
-          toast(t("device.profileSelected", { name: activeProfile()?.name || "Default" }));
-          refreshAfterStateChange();
-        } catch {
-          /* toast já exibido */
+        (async () => {
+          try {
+            await api("select_profile", { profileId: id });
+            await loadState();
+            menu.hidden = true;
+            toast(t("device.profileSelected", { name: profileDisplayName() }));
+            refreshAfterStateChange();
+          } catch {
+            /* toast já exibido */
+          }
+        })();
+      }
+    });
+    menu.addEventListener("pointerdown", (event) => {
+      if (event.button !== 0) return;
+      const target = event.target instanceof Element ? event.target : null;
+      if (!target) return;
+      if (target.closest("[data-rename-profile], [data-delete-profile]")) return;
+      const row = target.closest(".profile-row");
+      if (!row || !menu.contains(row)) return;
+      beginProfileDrag(event, row);
+    });
+  }
+
+  const PROFILE_DRAG_THRESHOLD = 5;
+
+  async function saveProfileOrder(orderedIds) {
+    try {
+      await api("reorder_profiles", { orderedIds });
+      await loadState();
+      if (isHomeRoute() && document.getElementById("home-screen")) updateHome();
+      else refreshAfterStateChange();
+    } catch {
+      /* toast já exibido */
+    }
+  }
+
+  function beginProfileDrag(event, row) {
+    if (event.button !== 0) return;
+    const profileId = row.dataset.profileRow;
+    const profile = S.profiles.find((p) => p.id === profileId);
+    if (!profile) return;
+    const list = row.closest(".profile-menu-list");
+    if (!list) return;
+    const startX = event.clientX;
+    const startY = event.clientY;
+    const pointerId = event.pointerId;
+    let dragging = false;
+    let ghost = null;
+    let dropTarget = null;
+    let dropAfter = false;
+    let lastX = startX;
+    let lastY = startY;
+    let scrollDirection = 0;
+    let scrollFrame = null;
+    let stopWatchingAbort = null;
+
+    const clearDrop = () => {
+      if (dropTarget) dropTarget.classList.remove("drop-before", "drop-after");
+      dropTarget = null;
+      dropAfter = false;
+    };
+
+    const setDrop = (target, after) => {
+      if (target === dropTarget && after === dropAfter) return;
+      clearDrop();
+      dropTarget = target;
+      dropAfter = after;
+      target.classList.add(after ? "drop-after" : "drop-before");
+    };
+
+    const updateDropTarget = () => {
+      if (!dragging) return;
+      const rect = list.getBoundingClientRect();
+      if (
+        lastX < rect.left ||
+        lastX > rect.right ||
+        lastY < rect.top ||
+        lastY > rect.bottom
+      ) {
+        clearDrop();
+        return;
+      }
+      const items = Array.from(list.querySelectorAll(".profile-row")).filter(
+        (el) => el !== row,
+      );
+      if (!items.length) {
+        clearDrop();
+        return;
+      }
+      const before = items.find((el) => {
+        const itemRect = el.getBoundingClientRect();
+        return lastY < itemRect.top + itemRect.height / 2;
+      });
+      if (before) setDrop(before, false);
+      else setDrop(items[items.length - 1], true);
+    };
+
+    function scrollTick() {
+      scrollFrame = null;
+      if (!dragging || !scrollDirection) return;
+      const before = list.scrollTop;
+      list.scrollTop += scrollDirection * 12;
+      if (list.scrollTop === before) {
+        scrollDirection = 0;
+      } else {
+        updateDropTarget();
+      }
+      if (scrollDirection && scrollFrame === null) {
+        scrollFrame = requestAnimationFrame(scrollTick);
+      }
+    }
+
+    const updateAutoScroll = () => {
+      if (!dragging) {
+        scrollDirection = 0;
+        return;
+      }
+      const rect = list.getBoundingClientRect();
+      const inside =
+        lastX >= rect.left &&
+        lastX <= rect.right &&
+        lastY >= rect.top &&
+        lastY <= rect.bottom;
+      scrollDirection = inside
+        ? lastY < rect.top + 28
+          ? -1
+          : lastY > rect.bottom - 28
+            ? 1
+            : 0
+        : 0;
+      if (scrollDirection && scrollFrame === null) {
+        scrollFrame = requestAnimationFrame(scrollTick);
+      }
+    };
+
+    const finishProfileDrag = () => {
+      document.removeEventListener("pointermove", onProfileMove);
+      document.removeEventListener("pointerup", onProfileUp);
+      document.removeEventListener("pointercancel", onProfileUp);
+      try {
+        if (row.hasPointerCapture(pointerId)) row.releasePointerCapture(pointerId);
+      } catch {
+        /* captura já liberada */
+      }
+      if (stopWatchingAbort) stopWatchingAbort();
+      stopWatchingAbort = null;
+      if (scrollFrame !== null) cancelAnimationFrame(scrollFrame);
+      scrollFrame = null;
+      scrollDirection = 0;
+      clearDrop();
+      if (ghost) ghost.remove();
+      ghost = null;
+      row.classList.remove("dragging");
+      if (
+        row.contains(document.activeElement) &&
+        document.activeElement instanceof HTMLElement
+      ) {
+        document.activeElement.blur();
+      }
+      document.body.classList.remove("profile-dragging");
+      dragging = false;
+    };
+
+    const onProfileMove = (moveEvent) => {
+      if (!dragging) {
+        if (
+          Math.hypot(moveEvent.clientX - startX, moveEvent.clientY - startY) <
+          PROFILE_DRAG_THRESHOLD
+        ) {
+          return;
         }
-      }),
-    );
-    menu.querySelectorAll("[data-rename-profile]").forEach((el) =>
-      el.addEventListener("click", (event) => {
-        event.stopPropagation();
-        const profile = S.profiles.find((p) => p.id === el.dataset.renameProfile);
-        if (!profile) return;
-        menu.hidden = true;
-        openRenameProfileDialog(profile);
-      }),
-    );
-    menu.querySelectorAll("[data-delete-profile]").forEach((el) =>
-      el.addEventListener("click", (event) => {
-        event.stopPropagation();
-        const profile = S.profiles.find((p) => p.id === el.dataset.deleteProfile);
-        if (!profile || profile.isDefault || profile.id === "default") return;
-        openDeleteProfileDialog(profile);
-      }),
-    );
+        dragging = true;
+        try {
+          row.setPointerCapture(moveEvent.pointerId);
+        } catch {
+          /* captura opcional */
+        }
+        row.classList.add("dragging");
+        document.body.classList.add("profile-dragging");
+        ghost = createDragGhost(profile.name, moveEvent.clientX, moveEvent.clientY);
+      }
+      moveEvent.preventDefault();
+      lastX = moveEvent.clientX;
+      lastY = moveEvent.clientY;
+      if (ghost) positionDragGhost(ghost, lastX, lastY);
+      updateDropTarget();
+      updateAutoScroll();
+    };
+
+    const onProfileUp = (upEvent) => {
+      const droppedTarget = dropTarget;
+      const droppedAfter = dropAfter;
+      const wasDragging = dragging;
+      finishProfileDrag();
+      if (!wasDragging) return;
+      upEvent.preventDefault();
+      suppressProfileClickUntil = Date.now() + 250;
+      suppressProfileMenuCloseUntil = Date.now() + 250;
+      if (!droppedTarget) return;
+      const rows = Array.from(list.querySelectorAll(".profile-row"));
+      const ids = rows.map((el) => el.dataset.profileRow);
+      const from = ids.indexOf(profileId);
+      const targetId = droppedTarget.dataset.profileRow;
+      if (from < 0 || !targetId) return;
+      ids.splice(from, 1);
+      let insertAt = ids.indexOf(targetId);
+      if (insertAt < 0) return;
+      if (droppedAfter) insertAt += 1;
+      if (insertAt === from) return;
+      ids.splice(insertAt, 0, profileId);
+      saveProfileOrder(ids);
+    };
+
+    stopWatchingAbort = watchDragAbort(() => {
+      if (dragging) {
+        suppressProfileClickUntil = Date.now() + 250;
+        suppressProfileMenuCloseUntil = Date.now() + 250;
+      }
+      finishProfileDrag();
+    });
+    document.addEventListener("pointermove", onProfileMove, { passive: false });
+    document.addEventListener("pointerup", onProfileUp);
+    document.addEventListener("pointercancel", onProfileUp);
   }
 
   const homeCardSignatures = new WeakMap();
@@ -2708,7 +2981,7 @@
   function updateHome() {
     const screen = document.getElementById("home-screen");
     if (!screen || !HomeCards) return false;
-    const name = activeProfile()?.name || "Default";
+    const name = profileDisplayName();
     setTextIfChanged(screen.querySelector("[data-home-profile-name]"), name);
     setAttrIfChanged(
       screen.querySelector("#profile-menu-btn"),
@@ -2716,13 +2989,12 @@
       t("device.profileChip", { name }),
     );
     const menu = screen.querySelector("#profile-menu");
-    if (menu) {
-      const signature = profilesMenuSignature();
-      if (menu.dataset.profileSignature !== signature) {
-        menu.innerHTML = profileMenuItemsMarkup();
-        menu.dataset.profileSignature = signature;
-        bindProfileMenu(menu);
-      }
+    if (
+      menu &&
+      (!menu.hidden ||
+        menu.dataset.profileContentSignature !== profilesMenuContentSignature())
+    ) {
+      syncProfileMenu(menu);
     }
     const models = homeCardModels();
     screen.querySelectorAll("[data-home-card]").forEach((card) => {
@@ -2765,7 +3037,7 @@
 
   function renderHome() {
     teardownDeviceView();
-    const name = activeProfile()?.name || "Default";
+    const name = profileDisplayName();
     const models = homeCardModels();
     const notice = homeProfilesTipVisible() ? homeNoteMarkup() : "";
 
@@ -2822,10 +3094,13 @@
     const menu = document.getElementById("profile-menu");
     menuBtn.addEventListener("click", (event) => {
       event.stopPropagation();
+      const opening = menu.hidden;
+      if (opening) syncProfileMenu(menu);
       menu.hidden = !menu.hidden;
       menuBtn.setAttribute("aria-expanded", String(!menu.hidden));
     });
     menu.dataset.profileSignature = profilesMenuSignature();
+    menu.dataset.profileContentSignature = profilesMenuContentSignature();
     bindProfileMenu(menu);
     document.querySelectorAll("[data-home-card]").forEach((card) => {
       homeCardSignatures.set(
@@ -4457,7 +4732,7 @@
   function syncDeviceChrome() {
     if (!deviceView) return;
     const device = deviceView.device;
-    const profileName = activeProfile()?.name || "Default";
+    const profileName = profileDisplayName();
     const profileChip = t("device.profileChip", { name: profileName });
     const subtitle = deviceView.root.querySelector(".topbar .brand-subtitle");
     setTextIfChanged(subtitle, `Macrit • ${deviceName(device)}`);
@@ -4645,7 +4920,7 @@
       return;
     }
     teardownDeviceView();
-    const profileName = activeProfile()?.name || "Default";
+    const profileName = profileDisplayName();
     const profileChip = t("device.profileChip", { name: profileName });
     const { size, layout } = keyboardSettings();
 
@@ -5256,7 +5531,7 @@
   function renderEditor() {
     teardownDeviceView();
     const editor = S.editor;
-    const profileName = activeProfile()?.name || "Default";
+    const profileName = profileDisplayName();
     const profileChip = t("device.profileChip", { name: profileName });
     const typeInfo = MACRO_TYPES[editor.type];
 
@@ -5882,6 +6157,13 @@
 
   function render() {
     const hash = location.hash || "#/home";
+    if (
+      S.profiles.length === 0 &&
+      (hash.startsWith("#/device/") || hash.startsWith("#/editor"))
+    ) {
+      redirectHomeWithoutProfile(deviceFromHash(hash));
+      return;
+    }
     if (hash.startsWith("#/device/")) {
       const device = hash.endsWith("keyboard") ? "keyboard" : "mouse";
       S.device = device;
@@ -6115,6 +6397,7 @@
       keepMenusForClick = false;
       return;
     }
+    if (Date.now() < suppressProfileMenuCloseUntil) return;
     if (!event.target.closest(".menu-wrap")) {
       document.querySelectorAll(".menu").forEach((menu) => {
         menu.hidden = true;
@@ -6248,12 +6531,17 @@
       }
       S.editor = null;
     }
-    const deviceHash =
-      location.hash.startsWith("#/device/")
-        ? location.hash.endsWith("keyboard")
-          ? "keyboard"
-          : "mouse"
-        : null;
+    const deviceHash = deviceFromHash(location.hash);
+    if (S.profiles.length === 0) {
+      if (deviceHash !== null) {
+        redirectHomeWithoutProfile(deviceHash);
+        return;
+      }
+      if (location.hash.startsWith("#/editor")) {
+        redirectHomeWithoutProfile();
+        return;
+      }
+    }
     const sameDeviceScreen =
       deviceHash !== null &&
       deviceView &&
@@ -6268,6 +6556,7 @@
 
   (async () => {
     try {
+      await initialLanguageSync;
       await loadState();
       // Resolve the app version before the first render so dismissible
       // notices are never rendered and then removed in the same frame.

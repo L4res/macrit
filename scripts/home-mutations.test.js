@@ -69,6 +69,14 @@ function findBrowser() {
 }
 
 function sceneFor(scenario) {
+  if (scenario === "empty") {
+    return {
+      profiles: [],
+      activeProfileId: "",
+      macros: [],
+      bindings: [],
+    };
+  }
   if (scenario === "single") {
     return {
       profiles: [
@@ -115,6 +123,7 @@ function testPageHtml(scenario) {
 (() => {
   const state = ${JSON.stringify(scene)};
   const listeners = {};
+  const reorderCalls = [];
   const clone = (value) => JSON.parse(JSON.stringify(value));
   const snapshot = () => ({
     profiles: clone(state.profiles),
@@ -148,7 +157,9 @@ function testPageHtml(scenario) {
       return null;
     }
     if (command === "create_profile") {
-      const id = "p" + (state.profiles.length + 1);
+      let seq = state.profiles.length + 1;
+      while (state.profiles.some((profile) => profile.id === "p" + seq)) seq += 1;
+      const id = "p" + seq;
       state.profiles.push({
         id,
         name: args.name,
@@ -160,10 +171,30 @@ function testPageHtml(scenario) {
       return null;
     }
     if (command === "delete_profile") {
-      state.profiles = state.profiles.filter((profile) => profile.id !== args.profileId);
+      const index = state.profiles.findIndex((profile) => profile.id === args.profileId);
+      if (index < 0) throw new Error("unknown profile");
+      const wasActive = state.activeProfileId === args.profileId;
+      state.profiles.splice(index, 1);
       state.macros = state.macros.filter((macro) => macro.profileId !== args.profileId);
       state.bindings = state.bindings.filter((binding) => binding.profileId !== args.profileId);
-      if (state.activeProfileId === args.profileId) state.activeProfileId = "default";
+      if (wasActive) {
+        const next = state.profiles[index] || state.profiles[0];
+        state.activeProfileId = next ? next.id : "";
+      }
+      return null;
+    }
+    if (command === "reorder_profiles") {
+      const ids = args.orderedIds || [];
+      const current = state.profiles.map((profile) => profile.id);
+      if (
+        ids.length !== current.length ||
+        new Set(ids).size !== ids.length ||
+        ids.some((id) => !current.includes(id))
+      ) {
+        throw new Error("invalid profile order");
+      }
+      reorderCalls.push(ids.slice());
+      state.profiles.sort((a, b) => ids.indexOf(a.id) - ids.indexOf(b.id));
       return null;
     }
     if (command === "rename_profile") {
@@ -205,7 +236,7 @@ function testPageHtml(scenario) {
     }
     throw new Error("unhandled test command: " + command);
   }
-  window.__MACRIT_TEST__ = { state, snapshot };
+  window.__MACRIT_TEST__ = { state, snapshot, reorderCalls };
   window.__TAURI__ = {
     core: { invoke },
     event: {
@@ -996,6 +1027,470 @@ test(
       assert.equal(backHome.legend, "2 teclas com macro");
       assert.equal(backHome.mouseBadge, "Nenhum botão ativo");
       assert.equal(backHome.mouseLines, "Nenhum botão com macro ainda");
+      // Reordenar perfis: arrastar o proprio item, com linha de insercao,
+      // menu aberto e os mesmos nos de linha depois de soltar.
+      await evaluate(cdp, `document.getElementById("profile-menu-btn").click()`);
+      await delay(60);
+      const dragStart = await evaluate(
+        cdp,
+        `(() => {
+          const list = document.querySelector(".profile-menu-list");
+          window.__profileRowsBefore = Object.fromEntries(
+            [...list.children].map((row) => [row.dataset.profileRow, row]),
+          );
+          const source = document.querySelector('[data-profile-row="todos"] .profile-select');
+          const target = document.querySelector('[data-profile-row="default"]');
+          const s = source.getBoundingClientRect();
+          const t = target.getBoundingClientRect();
+          window.__dragSetup = {
+            source: source.closest(".profile-row"),
+            x: s.left + s.width / 2,
+            y: s.top + s.height / 2,
+            targetX: t.left + t.width / 2,
+            targetY: t.top + t.height / 2,
+          };
+          const fire = (el, type, x, y) =>
+            el.dispatchEvent(
+              new PointerEvent(type, {
+                bubbles: true,
+                cancelable: true,
+                button: 0,
+                pointerId: 9,
+                pointerType: "mouse",
+                clientX: x,
+                clientY: y,
+              }),
+            );
+          const setup = window.__dragSetup;
+          fire(setup.source, "pointerdown", setup.x, setup.y);
+          fire(document, "pointermove", setup.x + 2, setup.y - 2);
+          return {
+            draggingBelowThreshold: document.body.classList.contains("profile-dragging"),
+            inlineBelowThreshold: Boolean(document.querySelector(".drop-before, .drop-after")),
+          };
+        })()`,
+      );
+      assert.equal(dragStart.draggingBelowThreshold, false, "drag starts only after 5 px");
+      assert.equal(dragStart.inlineBelowThreshold, false);
+      const dragActive = await evaluate(
+        cdp,
+        `(() => {
+          const setup = window.__dragSetup;
+          document.dispatchEvent(
+            new PointerEvent("pointermove", {
+              bubbles: true,
+              cancelable: true,
+              button: 0,
+              pointerId: 9,
+              pointerType: "mouse",
+              clientX: setup.targetX,
+              clientY: setup.targetY - 3,
+            }),
+          );
+          return {
+            bodyDragging: document.body.classList.contains("profile-dragging"),
+            rowDragging: setup.source.classList.contains("dragging"),
+            ghost: Boolean(document.querySelector(".drag-ghost")),
+            dropBeforeDefault: document
+              .querySelector('[data-profile-row="default"]')
+              .classList.contains("drop-before"),
+            menuHidden: document.getElementById("profile-menu").hidden,
+          };
+        })()`,
+      );
+      assert.equal(dragActive.bodyDragging, true);
+      assert.equal(dragActive.rowDragging, true);
+      assert.equal(dragActive.ghost, true);
+      assert.equal(dragActive.dropBeforeDefault, true);
+      assert.equal(dragActive.menuHidden, false);
+      await evaluate(
+        cdp,
+        `(() => {
+          const setup = window.__dragSetup;
+          document.dispatchEvent(
+            new PointerEvent("pointerup", {
+              bubbles: true,
+              cancelable: true,
+              button: 0,
+              pointerId: 9,
+              pointerType: "mouse",
+              clientX: setup.targetX,
+              clientY: setup.targetY - 3,
+            }),
+          );
+        })()`,
+      );
+      await delay(250);
+      const afterDrop = await evaluate(
+        cdp,
+        `({
+          order: window.__MACRIT_TEST__.state.profiles.map((profile) => profile.id),
+          calls: window.__MACRIT_TEST__.reorderCalls,
+          active: window.__MACRIT_TEST__.state.activeProfileId,
+          menuHidden: document.getElementById("profile-menu").hidden,
+          menuExpanded: document.getElementById("profile-menu-btn").getAttribute("aria-expanded"),
+          dragging: document.body.classList.contains("profile-dragging") ||
+            Boolean(document.querySelector(".profile-row.dragging, .drop-before, .drop-after, .drag-ghost")),
+          domOrder: [...document.querySelectorAll(".profile-menu-list .profile-row")].map(
+            (row) => row.dataset.profileRow,
+          ),
+          reused: ["default", "jogos", "todos"].every(
+            (id) =>
+              window.__profileRowsBefore[id] === document.querySelector('[data-profile-row="' + id + '"]'),
+          ),
+        })`,
+      );
+      assert.deepEqual(afterDrop.order, ["todos", "default", "jogos"]);
+      assert.deepEqual(afterDrop.calls, [["todos", "default", "jogos"]]);
+      assert.equal(afterDrop.active, "default");
+      assert.equal(afterDrop.menuHidden, false, "menu stays open after drop");
+      assert.equal(afterDrop.menuExpanded, "true");
+      assert.equal(afterDrop.dragging, false, "drag state and insertion line are cleaned up");
+      assert.deepEqual(afterDrop.domOrder, ["todos", "default", "jogos"]);
+      assert.equal(afterDrop.reused, true, "profile rows must be reused, not recreated");
+
+      // Esc cancela o arrasto sem fechar o menu nem salvar ordem.
+      const cancelStart = await evaluate(
+        cdp,
+        `(() => {
+          const source = document.querySelector('[data-profile-row="jogos"] .profile-select');
+          const target = document.querySelector('[data-profile-row="todos"]');
+          const s = source.getBoundingClientRect();
+          const t = target.getBoundingClientRect();
+          window.__cancelDrag = {
+            source: source.closest(".profile-row"),
+            x: s.left + s.width / 2,
+            y: s.top + s.height / 2,
+            targetX: t.left + t.width / 2,
+            targetY: t.top + t.height / 2,
+          };
+          const fire = (el, type, x, y) =>
+            el.dispatchEvent(
+              new PointerEvent(type, {
+                bubbles: true,
+                cancelable: true,
+                button: 0,
+                pointerId: 10,
+                pointerType: "mouse",
+                clientX: x,
+                clientY: y,
+              }),
+            );
+          const setup = window.__cancelDrag;
+          fire(setup.source, "pointerdown", setup.x, setup.y);
+          fire(document, "pointermove", setup.targetX, setup.targetY - 3);
+          document.body.dispatchEvent(
+            new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
+          );
+          return {
+            dragging: Boolean(document.querySelector(".profile-row.dragging, .drop-before, .drop-after, .drag-ghost")),
+            menuHidden: document.getElementById("profile-menu").hidden,
+          };
+        })()`,
+      );
+      assert.equal(cancelStart.dragging, false);
+      assert.equal(cancelStart.menuHidden, false, "Esc cancels drag without closing the menu");
+      await delay(120);
+      const afterCancel = await evaluate(
+        cdp,
+        `({
+          order: window.__MACRIT_TEST__.state.profiles.map((profile) => profile.id),
+          calls: window.__MACRIT_TEST__.reorderCalls.length,
+        })`,
+      );
+      assert.deepEqual(afterCancel.order, ["todos", "default", "jogos"]);
+      assert.equal(afterCancel.calls, 1);
+
+      // Clicar sem arrastar continua selecionando o perfil e fechando o menu.
+      // Espera o bloqueio curto de clique posterior ao arrasto cancelado.
+      await delay(300);
+      await evaluate(
+        cdp,
+        `(() => {
+          const row = document.querySelector('[data-profile-row="jogos"] .profile-select');
+          const r = row.getBoundingClientRect();
+          const x = r.left + r.width / 2;
+          const y = r.top + r.height / 2;
+          row.dispatchEvent(new PointerEvent("pointerdown", {
+            bubbles: true, cancelable: true, button: 0, pointerId: 11, pointerType: "mouse", clientX: x, clientY: y,
+          }));
+          document.dispatchEvent(new PointerEvent("pointerup", {
+            bubbles: true, cancelable: true, button: 0, pointerId: 11, pointerType: "mouse", clientX: x, clientY: y,
+          }));
+          row.click();
+        })()`,
+      );
+      for (let attempt = 0; attempt < 40; attempt += 1) {
+        if (await evaluate(cdp, `window.__MACRIT_TEST__.state.activeProfileId === "jogos"`)) break;
+        await delay(50);
+      }
+      const afterSelectClick = await evaluate(
+        cdp,
+        `({
+          active: window.__MACRIT_TEST__.state.activeProfileId,
+          menuHidden: document.getElementById("profile-menu").hidden,
+          calls: window.__MACRIT_TEST__.reorderCalls.length,
+          order: window.__MACRIT_TEST__.state.profiles.map((profile) => profile.id),
+        })`,
+      );
+      assert.equal(afterSelectClick.active, "jogos", "a plain click must still select the profile");
+      assert.equal(afterSelectClick.menuHidden, true, "selecting closes the menu");
+      assert.equal(afterSelectClick.calls, 1, "a plain click must not reorder");
+      assert.deepEqual(afterSelectClick.order, ["todos", "default", "jogos"]);
+
+      await evaluate(cdp, `document.getElementById("profile-menu-btn").click()`);
+      await delay(60);
+
+      // O lápis e a lixeira não iniciam arrasto.
+      const buttonsDrag = await evaluate(
+        cdp,
+        `(() => {
+          const results = [];
+          for (const selector of [
+            '[data-profile-row="default"] [data-rename-profile]',
+            '[data-profile-row="default"] [data-delete-profile]',
+          ]) {
+            const button = document.querySelector(selector);
+            const r = button.getBoundingClientRect();
+            const x = r.left + r.width / 2;
+            const y = r.top + r.height / 2;
+            button.dispatchEvent(new PointerEvent("pointerdown", {
+              bubbles: true, cancelable: true, button: 0, pointerId: 12, pointerType: "mouse", clientX: x, clientY: y,
+            }));
+            document.dispatchEvent(new PointerEvent("pointermove", {
+              bubbles: true, cancelable: true, button: 0, pointerId: 12, pointerType: "mouse", clientX: x + 30, clientY: y + 30,
+            }));
+            results.push({
+              selector,
+              dragging: document.body.classList.contains("profile-dragging") ||
+                Boolean(document.querySelector(".profile-row.dragging, .drag-ghost")),
+            });
+            document.dispatchEvent(new PointerEvent("pointerup", {
+              bubbles: true, cancelable: true, button: 0, pointerId: 12, pointerType: "mouse", clientX: x + 30, clientY: y + 30,
+            }));
+          }
+          return results;
+        })()`,
+      );
+      for (const result of buttonsDrag) {
+        assert.equal(result.dragging, false, `${result.selector} must not start a drag`);
+      }
+
+      // Perto da borda inferior, o arrasto rola a lista automaticamente.
+      const autoScroll = await evaluate(
+        cdp,
+        `(async () => {
+          const list = document.querySelector(".profile-menu-list");
+          list.style.maxHeight = "44px";
+          list.scrollTop = 0;
+          const source = document.querySelector(".profile-row .profile-select");
+          const s = source.getBoundingClientRect();
+          const l = list.getBoundingClientRect();
+          source.dispatchEvent(new PointerEvent("pointerdown", {
+            bubbles: true, cancelable: true, button: 0, pointerId: 13, pointerType: "mouse",
+            clientX: s.left + s.width / 2, clientY: s.top + s.height / 2,
+          }));
+          document.dispatchEvent(new PointerEvent("pointermove", {
+            bubbles: true, cancelable: true, button: 0, pointerId: 13, pointerType: "mouse",
+            clientX: l.left + l.width / 2, clientY: l.bottom - 2,
+          }));
+          await window.__T.wait(320);
+          return {
+            scrollTop: list.scrollTop,
+            scrollHeight: list.scrollHeight,
+            clientHeight: list.clientHeight,
+            dragging: document.body.classList.contains("profile-dragging"),
+            menuHidden: document.getElementById("profile-menu").hidden,
+            calls: window.__MACRIT_TEST__.reorderCalls.length,
+          };
+        })()`,
+      );
+      assert.ok(autoScroll.scrollHeight > autoScroll.clientHeight, "test list must overflow");
+      assert.ok(autoScroll.scrollTop > 0, "dragging near the bottom edge must auto-scroll the list");
+      assert.equal(autoScroll.dragging, true);
+      assert.equal(autoScroll.menuHidden, false);
+      await evaluate(
+        cdp,
+        `(() => {
+          document.body.dispatchEvent(
+            new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
+          );
+          const list = document.querySelector(".profile-menu-list");
+          list.style.maxHeight = "";
+          list.scrollTop = 0;
+        })()`,
+      );
+      assert.equal(
+        await evaluate(cdp, `window.__MACRIT_TEST__.reorderCalls.length`),
+        1,
+        "cancelling the auto-scroll drag must not save an order",
+      );
+
+      // Soltar fora da lista cancela sem fechar o menu nem salvar.
+      const dropOutside = await evaluate(
+        cdp,
+        `(() => {
+          const list = document.querySelector(".profile-menu-list");
+          const source = document.querySelector(".profile-row .profile-select");
+          const s = source.getBoundingClientRect();
+          const l = list.getBoundingClientRect();
+          source.dispatchEvent(new PointerEvent("pointerdown", {
+            bubbles: true, cancelable: true, button: 0, pointerId: 14, pointerType: "mouse",
+            clientX: s.left + s.width / 2, clientY: s.top + s.height / 2,
+          }));
+          document.dispatchEvent(new PointerEvent("pointermove", {
+            bubbles: true, cancelable: true, button: 0, pointerId: 14, pointerType: "mouse",
+            clientX: l.right + 60, clientY: l.top + 10,
+          }));
+          const during = {
+            ghost: Boolean(document.querySelector(".drag-ghost")),
+            inline: Boolean(document.querySelector(".drop-before, .drop-after")),
+          };
+          document.dispatchEvent(new PointerEvent("pointerup", {
+            bubbles: true, cancelable: true, button: 0, pointerId: 14, pointerType: "mouse",
+            clientX: l.right + 60, clientY: l.top + 10,
+          }));
+          return {
+            during,
+            menuHidden: document.getElementById("profile-menu").hidden,
+            dragging: document.body.classList.contains("profile-dragging") ||
+              Boolean(document.querySelector(".profile-row.dragging, .drop-before, .drop-after, .drag-ghost")),
+            order: window.__MACRIT_TEST__.state.profiles.map((profile) => profile.id),
+            calls: window.__MACRIT_TEST__.reorderCalls.length,
+          };
+        })()`,
+      );
+      assert.deepEqual(dropOutside.during, { ghost: true, inline: false });
+      assert.equal(dropOutside.menuHidden, false, "dropping outside keeps the menu open");
+      assert.equal(dropOutside.dragging, false, "outside drop cleans up all drag feedback");
+      assert.deepEqual(dropOutside.order, ["todos", "default", "jogos"]);
+      assert.equal(dropOutside.calls, 1, "dropping outside must not save an order");
+
+      // ---- Scenario empty: sem perfis ------------------------------------
+      await evaluate(cdp, `localStorage.removeItem("macrit.notice.profilesTip")`);
+      await openPage(cdp, serverPort, "empty");
+      const emptyInitial = await evaluate(
+        cdp,
+        `(() => {
+          const T = window.__T;
+          return {
+            profileName: document.getElementById("profile-menu-btn").textContent.replace(/\\s+/g, " ").trim(),
+            notice: Boolean(T.refs().notice),
+            keyboardBadge: T.refs().keyboardBadge.textContent,
+            mouseBadge: T.refs().mouseBadge.textContent,
+            keyboardLegend: T.keyLegendOf("keyboard"),
+            mouseLines: T.mouseLinesOf(),
+            hash: location.hash,
+          };
+        })()`,
+      );
+      assert.ok(emptyInitial.profileName.includes("Nenhum perfil"));
+      assert.equal(emptyInitial.notice, true, "tip appears with zero profiles");
+      assert.equal(emptyInitial.keyboardBadge, "Nenhum botão ativo");
+      assert.equal(emptyInitial.mouseBadge, "Nenhum botão ativo");
+      assert.equal(emptyInitial.keyboardLegend, "Nenhuma tecla com macro ainda");
+      assert.equal(emptyInitial.mouseLines, "Nenhum botão com macro ainda");
+
+      await evaluate(cdp, `document.getElementById("profile-menu-btn").click()`);
+      await delay(40);
+      const emptyMenu = await evaluate(
+        cdp,
+        `({
+          rows: document.querySelectorAll(".profile-menu-list .profile-row").length,
+          exportDisabled: document.querySelector("[data-export-profile]").disabled,
+          create: Boolean(document.querySelector("[data-open-profile]")),
+          importButton: Boolean(document.querySelector("[data-import-profile]")),
+        })`,
+      );
+      assert.equal(emptyMenu.rows, 0);
+      assert.equal(emptyMenu.exportDisabled, true, "export disabled without profiles");
+      assert.equal(emptyMenu.create, true);
+      assert.equal(emptyMenu.importButton, true);
+
+      // Clicar em Teclado abre o dialogo de criar perfil; cancelar fica na home.
+      await evaluate(cdp, `document.querySelector('[data-home-card="keyboard"]').click()`);
+      await delay(60);
+      const promptForKeyboard = await evaluate(
+        cdp,
+        `({
+          dialog: Boolean(document.getElementById("new-profile-name")),
+          hash: location.hash,
+          menuHidden: document.getElementById("profile-menu").hidden,
+        })`,
+      );
+      assert.equal(promptForKeyboard.dialog, true);
+      assert.equal(promptForKeyboard.hash, "#/home");
+      await evaluate(cdp, `document.querySelector("[data-close-dialog]").click()`);
+      await delay(60);
+      assert.equal(
+        await evaluate(cdp, `Boolean(document.getElementById("new-profile-name"))`),
+        false,
+      );
+      assert.equal(await evaluate(cdp, `location.hash`), "#/home");
+
+      // Clicar em Mouse e criar leva para a aba Mouse.
+      await evaluate(cdp, `document.querySelector('[data-home-card="mouse"]').click()`);
+      await delay(60);
+      await evaluate(
+        cdp,
+        `(() => {
+          const input = document.getElementById("new-profile-name");
+          input.value = "Novo";
+          input.dispatchEvent(new Event("input", { bubbles: true }));
+          document.getElementById("confirm-create-profile").click();
+        })()`,
+      );
+      for (let attempt = 0; attempt < 40; attempt += 1) {
+        const navigated = await evaluate(
+          cdp,
+          `location.hash === "#/device/mouse" && Boolean(document.querySelector(".mouse-wrap")) && Boolean(document.querySelector(".topbar .user-chip-label"))`,
+        );
+        if (navigated) break;
+        await delay(50);
+      }
+      const afterCreate = await evaluate(
+        cdp,
+        `({
+          hash: location.hash,
+          chip: document.querySelector(".topbar .user-chip-label")?.textContent,
+          profiles: window.__MACRIT_TEST__.state.profiles.map((profile) => profile.name),
+          dialog: Boolean(document.getElementById("new-profile-name")),
+        })`,
+      );
+      assert.equal(afterCreate.hash, "#/device/mouse");
+      assert.equal(afterCreate.chip, "Perfil: Novo");
+      assert.deepEqual(afterCreate.profiles, ["Novo"]);
+      assert.equal(afterCreate.dialog, false);
+
+      // Apagar o unico perfil volta para a home vazia, sem erros.
+      await evaluate(cdp, `document.querySelector('[data-nav="#/home"]').click()`);
+      await waitForHome(cdp);
+      await evaluate(cdp, `document.getElementById("profile-menu-btn").click()`);
+      await delay(40);
+      const newId = await evaluate(cdp, `window.__MACRIT_TEST__.state.profiles[0].id`);
+      await evaluate(cdp, `document.querySelector('[data-delete-profile="${newId}"]').click()`);
+      await delay(60);
+      await evaluate(cdp, `document.querySelector("#confirm-action").click()`);
+      await delay(220);
+      const afterDeleteAll = await evaluate(
+        cdp,
+        `({
+          hash: location.hash,
+          profiles: window.__MACRIT_TEST__.state.profiles.length,
+          active: window.__MACRIT_TEST__.state.activeProfileId,
+          profileName: document.getElementById("profile-menu-btn").textContent.replace(/\\s+/g, " ").trim(),
+          notice: Boolean(window.__T.refs().notice),
+          exportDisabled: document.querySelector("[data-export-profile]").disabled,
+          keyboardBadge: window.__T.refs().keyboardBadge.textContent,
+        })`,
+      );
+      assert.equal(afterDeleteAll.hash, "#/home");
+      assert.equal(afterDeleteAll.profiles, 0);
+      assert.equal(afterDeleteAll.active, "");
+      assert.ok(afterDeleteAll.profileName.includes("Nenhum perfil"));
+      assert.equal(afterDeleteAll.notice, true);
+      assert.equal(afterDeleteAll.exportDisabled, true);
+      assert.equal(afterDeleteAll.keyboardBadge, "Nenhum botão ativo");
     } finally {
       if (cdp) cdp.close();
       try {

@@ -88,8 +88,18 @@ Uma versão antiga do Macrit que não conhece `screenshot` considera o arquivo de 
 ## ADR-012 - Nome do arquivo derivado do perfil
 **Status:** adotada
 
-O arquivo de cada perfil passa a usar o nome exibido, e não o ID. O perfil continua identificado pelo id interno no JSON e o índice settings.json continua referenciando apenas IDs. O perfil reservado usa sempre default.json. Nomes repetidos são permitidos: o primeiro fica com o nome base e os seguintes recebem  (2),  (3) etc., comparando sem diferenciar maiúsculas.
+O arquivo de cada perfil passa a usar o nome exibido, e não o ID. O perfil continua identificado pelo id interno no JSON e o índice settings.json continua referenciando apenas IDs. O ID `default` não tem arquivo fixo: o nome do arquivo vem de `name` como nos demais perfis. Nomes repetidos são permitidos: o primeiro fica com o nome base e os seguintes recebem  (2),  (3) etc., comparando sem diferenciar maiúsculas.
 
 Ao gravar, o nome é limpo (caracteres proibidos, controles, espaços/pontos nas pontas), cortado em 100 caracteres, protegido contra nomes reservados do Windows e contra caminhos (.., separadores). Nome vazio vira Perfil. O nome exibido nunca é alterado. A abertura não renomeia arquivos, exceto a migração única dos antigos <id>.json; arquivos renomeados à mão continuam válidos pelo id e são ajustados na próxima gravação. O rename é feito com arquivo temporário completo, tentativas curtas e aviso traduzido se falhar, preservando os dados.
 
 **Motivo:** deixar a pasta de perfis legível para o usuário sem perder a identidade estável que mantém macros, vínculos e índice consistentes.
+
+## ADR-013 - Perfil padrão comum, perfis vazios e ordem dos perfis
+**Status:** adotada
+
+O perfil inicial deixou de ser reservado. Numa instalação nova, o Macrit cria um único perfil comum com o nome do idioma (`Padrão`, `Predeterminado` ou `Default`), que pode ser renomeado, apagado, exportado e usado para executar macros. O ID `default` continua estável, mas não tem mais privilégios; `isDefault` segue serializado como `false` para compatibilidade com versões antigas. Instalações existentes renomeiam o antigo `Default` uma única vez para o idioma salvo, preservando ID, posição, macros e vínculos; trocar o idioma depois não renomeia o perfil e apagar todos os perfis não recria nenhum. A lista vazia é válida, com `activeProfileId` vazio: a tela inicial mostra `Nenhum perfil`, os cards ficam zerados, Exportar fica desabilitado e abrir Teclado/Mouse oferece criar um perfil antes de navegar. Apagar o perfil ativo escolhe o próximo (ou o primeiro restante) e interrompe o motor.
+
+A ordem dos perfis no menu é alterada arrastando o próprio item, começa após 5 px, mostra linha de inserção e rolagem automática nas bordas, mantém o menu aberto ao soltar e é cancelada por Esc ou soltura fora. O backend recebe `orderedIds` em `reorder_profiles`, exige exatamente os IDs existentes e persiste `profileOrder`; somente a ordem muda. O frontend recarrega o estado e reconcilia as linhas por `data-profile-row` sem recriar o menu, e um clique sem arrasto continua selecionando o perfil.
+
+**Motivo:** remover regras especiais do perfil inicial, permitir organizar perfis sem risco aos dados e manter compatibilidade com arquivos antigos.
+

@@ -3,25 +3,6 @@
 (() => {
   "use strict";
 
-  function defaultProfileNames(i18n) {
-    const names = new Set(["Default", "default"]);
-    for (const dict of Object.values(i18n || {})) {
-      if (!dict) continue;
-      const theme = dict["themes.default"];
-      if (theme) names.add(theme);
-    }
-    return [...names];
-  }
-
-  function nameIsReservedDefault(name, i18n) {
-    const trimmed = String(name ?? "").trim();
-    if (!trimmed) return false;
-    return defaultProfileNames(i18n).some(
-      (defaultName) =>
-        trimmed.localeCompare(defaultName, undefined, { sensitivity: "base" }) === 0,
-    );
-  }
-
   function profileLaunchPaths(macros, profileId) {
     const paths = [];
     for (const macro of macros || []) {
@@ -50,8 +31,6 @@
   }
 
   window.MacritExportProfile = {
-    defaultProfileNames,
-    nameIsReservedDefault,
     profileLaunchPaths,
     withJsonExtension,
     truncateMiddle,
