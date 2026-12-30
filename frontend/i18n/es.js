@@ -74,6 +74,7 @@ window.MacritI18n.es = {
   "settings.version": "Versión",
   "settings.version.tooltip": "Ver esta versión en GitHub",
   "settings.reportBug": "Reportar un error",
+  "settings.support.tooltip": "Apoya a Macrit",
   "settings.shortcuts": "Atajo",
   "settings.notification": "Sonidos",
   "settings.sound.pause.title": "Pausar y reanudar",

@@ -385,6 +385,20 @@ test("settings dialog uses the two-column layout with fixed height, tiles, segme
           reportBugText: modal.querySelector("#settings-report-bug .settings-report-bug-label")?.textContent.trim(),
           reportBugSvg: modal.querySelectorAll("#settings-report-bug svg").length,
           versionDivider: Boolean(modal.querySelector(".settings-version-divider")),
+          buyCoffee: Boolean(modal.querySelector("#settings-buy-coffee")),
+          buyCoffeeText: modal.querySelector("#settings-buy-coffee .settings-coffee-label")?.textContent.trim(),
+          buyCoffeeSvg: modal.querySelectorAll("#settings-buy-coffee svg").length,
+          buyCoffeeTitle: modal.querySelector("#settings-buy-coffee")?.getAttribute("title"),
+          buyCoffeeAboveVersion: (() => {
+            const coffee = modal.querySelector("#settings-buy-coffee").getBoundingClientRect();
+            const version = modal.querySelector("#settings-version-link").getBoundingClientRect();
+            return coffee.bottom <= version.top + 1;
+          })(),
+          buyCoffeeFullWidth: (() => {
+            const bar = modal.querySelector(".settings-version-bar").getBoundingClientRect();
+            const coffee = modal.querySelector("#settings-buy-coffee").getBoundingClientRect();
+            return Math.abs(coffee.left - bar.left) <= 1 && Math.abs(coffee.right - bar.right) <= 1;
+          })(),
         };
       })()`,
     );
@@ -410,14 +424,22 @@ test("settings dialog uses the two-column layout with fixed height, tiles, segme
     assert.equal(initial.reportBugText, "Reportar um bug");
     assert.equal(initial.reportBugSvg, 1);
     assert.equal(initial.versionDivider, true);
+    assert.equal(initial.buyCoffee, true);
+    assert.equal(initial.buyCoffeeText, "Buy Me a Coffee");
+    assert.equal(initial.buyCoffeeSvg, 1);
+    assert.equal(initial.buyCoffeeTitle, "Apoie o Macrit");
+    assert.equal(initial.buyCoffeeAboveVersion, true);
+    assert.equal(initial.buyCoffeeFullWidth, true);
     await evaluate(cdp, `document.getElementById("settings-version-link").click()`);
     await evaluate(cdp, `document.getElementById("settings-report-bug").click()`);
+    await evaluate(cdp, `document.getElementById("settings-buy-coffee").click()`);
     await delay(30);
     assert.deepEqual(
       await evaluate(cdp, `window.__openedUrls.slice()`),
       [
         "https://github.com/L4res/macrit/releases/tag/v1.0.10",
         "https://github.com/L4res/macrit/issues/new",
+        "https://buymeacoffee.com/aleque",
       ],
     );
     const appearanceLayout = await evaluate(cdp, layoutSnapshot());
@@ -521,10 +543,14 @@ test("settings dialog uses the two-column layout with fixed height, tiles, segme
         segments: Array.from(document.querySelectorAll("[data-language-id]")).map((b) => b.textContent.trim()),
         activeArea: document.querySelector('[data-settings-area][aria-selected="true"]')?.dataset.settingsArea,
         reportBug: document.querySelector("#settings-report-bug .settings-report-bug-label")?.textContent.trim(),
+        buyCoffeeText: document.querySelector("#settings-buy-coffee .settings-coffee-label")?.textContent.trim(),
+        buyCoffeeTitle: document.querySelector("#settings-buy-coffee")?.getAttribute("title"),
       })`,
     );
     assert.deepEqual(english.tabs, ["Appearance", "General", "Shortcut and sounds"]);
     assert.equal(english.reportBug, "Report a bug");
+    assert.equal(english.buyCoffeeText, "Buy Me a Coffee");
+    assert.equal(english.buyCoffeeTitle, "Support Macrit");
     assert.deepEqual(english.segments, ["Português", "Español", "English"]);
     assert.equal(english.activeArea, "appearance");
     const cleanByArea = async (titles) => {
@@ -548,10 +574,14 @@ test("settings dialog uses the two-column layout with fixed height, tiles, segme
         tabs: Array.from(document.querySelectorAll("[data-settings-area]")).map((t) => t.textContent.trim()),
         segments: Array.from(document.querySelectorAll("[data-language-id]")).map((b) => b.textContent.trim()),
         reportBug: document.querySelector("#settings-report-bug .settings-report-bug-label")?.textContent.trim(),
+        buyCoffeeText: document.querySelector("#settings-buy-coffee .settings-coffee-label")?.textContent.trim(),
+        buyCoffeeTitle: document.querySelector("#settings-buy-coffee")?.getAttribute("title"),
       })`,
     );
     assert.deepEqual(spanish.tabs, ["Apariencia", "General", "Atajo y sonidos"]);
     assert.equal(spanish.reportBug, "Reportar un error");
+    assert.equal(spanish.buyCoffeeText, "Buy Me a Coffee");
+    assert.equal(spanish.buyCoffeeTitle, "Apoya a Macrit");
     await delay(400);
     await cleanByArea({ appearance: "Apariencia", general: "General", shortcutSound: "Atajo y sonidos" });
     await evaluate(cdp, `document.querySelector('[data-language-id="pt-BR"]').click()`);
@@ -603,6 +633,7 @@ test("settings dialog uses the two-column layout with fixed height, tiles, segme
     const afterThemes = await evaluate(cdp, layoutSnapshot());
     assert.ok(Math.abs(afterThemes.height - fixedHeight) < 0.5, "height must stay fixed across themes");
     assert.deepEqual(afterThemes.clipped, []);
+    assert.deepEqual(afterThemes.sidebarClipped, []);
 
     // Shortcut capture: Esc alone cancels capture and keeps the dialog, switching area cancels too.
     await clickSelector(cdp, '[data-settings-area="shortcutSound"]');
@@ -668,7 +699,7 @@ test("settings dialog uses the two-column layout with fixed height, tiles, segme
           buttons: buttons.map((button) => {
             const r = button.getBoundingClientRect();
             return {
-              text: button.querySelector(".settings-version-value, .settings-report-bug-label")?.textContent.trim(),
+              text: button.querySelector(".settings-coffee-label, .settings-version-value, .settings-report-bug-label")?.textContent.trim(),
               clipped: button.scrollWidth > button.clientWidth + 1,
               inside: r.left >= br.left - 1 && r.right <= br.right + 1,
             };
@@ -682,6 +713,7 @@ test("settings dialog uses the two-column layout with fixed height, tiles, segme
     assert.equal(tiny.barInsideSidebar, true);
     assert.equal(tiny.insideViewport, true);
     assert.deepEqual(tiny.buttons, [
+      { text: "Buy Me a Coffee", clipped: false, inside: true },
       { text: "v1.0.10", clipped: false, inside: true },
       { text: "Reportar um bug", clipped: false, inside: true },
     ]);

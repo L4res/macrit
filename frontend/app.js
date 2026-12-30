@@ -7,6 +7,7 @@
 
   const GITHUB_REPO_URL = "https://github.com/L4res/macrit";
   const OPEN_SOURCE_URL = GITHUB_REPO_URL;
+  const BUY_ME_A_COFFEE_URL = "https://buymeacoffee.com/aleque";
 
   const I18N = window.MacritI18n || {};
   const Notices = window.MacritNotices || {};
@@ -1452,15 +1453,21 @@
             <h2 class="settings-sidebar-title" id="settings-title">${esc(t("settings.title"))}</h2>
             <div class="settings-nav" role="tablist" aria-orientation="vertical" aria-label="${esc(t("settings.title"))}">${settingsNavMarkup(settingsArea)}</div>
             <div class="settings-version-bar">
-              <button type="button" class="settings-version-row" id="settings-version-link" title="${esc(t("settings.version.tooltip"))}" aria-label="${esc(t("settings.version.tooltip"))}">
-                <span class="settings-version-value">${esc(versionLabel(S.appVersion))}</span>
-                <span class="material-symbols-outlined settings-version-icon" aria-hidden="true">open_in_new</span>
+              <button type="button" class="settings-coffee" id="settings-buy-coffee" title="${esc(t("settings.support.tooltip"))}">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9h13v5a5 5 0 0 1-5 5H9a5 5 0 0 1-5-5zM17 10h1.5a2.5 2.5 0 0 1 0 5H17M7.5 3v3M10.5 2v4M13.5 3v3"/></svg>
+                <span class="settings-coffee-label">Buy Me a Coffee</span>
               </button>
-              <span class="settings-version-divider" aria-hidden="true"></span>
-              <button type="button" class="settings-version-row settings-report-bug" id="settings-report-bug" aria-label="${esc(t("settings.reportBug"))}">
-                ${iconSvg("bug", "settings-report-bug-icon")}
-                <span class="settings-report-bug-label">${esc(t("settings.reportBug"))}</span>
-              </button>
+              <div class="settings-version-links">
+                <button type="button" class="settings-version-row" id="settings-version-link" title="${esc(t("settings.version.tooltip"))}" aria-label="${esc(t("settings.version.tooltip"))}">
+                  <span class="settings-version-value">${esc(versionLabel(S.appVersion))}</span>
+                  <span class="material-symbols-outlined settings-version-icon" aria-hidden="true">open_in_new</span>
+                </button>
+                <span class="settings-version-divider" aria-hidden="true"></span>
+                <button type="button" class="settings-version-row settings-report-bug" id="settings-report-bug" aria-label="${esc(t("settings.reportBug"))}">
+                  ${iconSvg("bug", "settings-report-bug-icon")}
+                  <span class="settings-report-bug-label">${esc(t("settings.reportBug"))}</span>
+                </button>
+              </div>
             </div>
           </aside>
           <section class="settings-main" aria-labelledby="settings-area-title">
@@ -1527,6 +1534,12 @@
     if (reportBug) {
       reportBug.addEventListener("click", () => {
         openExternalUrl(bugReportUrl());
+      });
+    }
+    const buyCoffee = modal.querySelector("#settings-buy-coffee");
+    if (buyCoffee) {
+      buyCoffee.addEventListener("click", () => {
+        openExternalUrl(BUY_ME_A_COFFEE_URL);
       });
     }
     bindPauseShortcutSettings(modal);
