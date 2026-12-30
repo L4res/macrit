@@ -4,6 +4,7 @@ mod export;
 mod import;
 mod keys;
 mod model;
+mod profile_switch;
 mod sound;
 mod store;
 mod tray;
@@ -75,6 +76,8 @@ fn snapshot(state: &AppState) -> PublicState {
         sound_last_volume: data.sound_last_volume,
         macro_sound_volume: data.macro_sound_volume,
         macro_sound_last_volume: data.macro_sound_last_volume,
+        manual_profile_id: data.manual_profile_id.clone(),
+        manual_profile_override: state.engine.manual_override(),
         warnings: state.warnings.lock().unwrap().clone(),
     }
 }
@@ -104,6 +107,7 @@ fn create_profile(
     name: String,
     keyboard_size: Option<String>,
     keyboard_layout: Option<String>,
+    programs: Option<Vec<String>>,
 ) -> Result<Profile, String> {
     let name = name.trim().to_string();
     if name.is_empty() {
@@ -122,18 +126,61 @@ fn create_profile(
     let mut data = state.data.lock().unwrap();
     // Repeat names are allowed because every profile is identified by its own
     // ID/file. The frontend warns before creating a duplicate name.
-    let profile = Profile {
-        id: uuid::Uuid::new_v4().to_string(),
+    let profile_id = uuid::Uuid::new_v4().to_string();
+    data.profiles.push(Profile {
+        id: profile_id.clone(),
         name,
         is_default: false,
         keyboard_size,
         keyboard_layout,
-    };
-    data.profiles.push(profile.clone());
-    data.active_profile_id = profile.id.clone();
+        programs: Vec::new(),
+    });
+    // The UI already asked before moving a program that belonged to another
+    // profile; assign_programs applies that move to keep the link unique.
+    profile_switch::assign_programs(&mut data, &profile_id, &programs.unwrap_or_default());
+    data.active_profile_id = profile_id.clone();
+    data.manual_profile_id = profile_id.clone();
+    let profile = data
+        .profiles
+        .iter()
+        .find(|profile| profile.id == profile_id)
+        .cloned()
+        .unwrap();
     save_locked(&state, &data)?;
+    drop(data);
     state.engine.stop_all();
+    state.engine.note_manual_profile_selection();
     Ok(profile)
+}
+
+#[tauri::command]
+fn update_profile(
+    state: tauri::State<'_, AppState>,
+    profile_id: String,
+    name: String,
+    programs: Option<Vec<String>>,
+) -> Result<Profile, String> {
+    let name = name.trim().to_string();
+    if name.is_empty() {
+        return Err("Informe um nome para o perfil.".into());
+    }
+    if name.chars().count() > 40 {
+        return Err("O nome do perfil deve ter no máximo 40 caracteres.".into());
+    }
+    let mut data = state.data.lock().unwrap();
+    if !data.profiles.iter().any(|profile| profile.id == profile_id) {
+        return Err("Perfil não encontrado.".into());
+    }
+    if let Some(programs) = programs {
+        profile_switch::assign_programs(&mut data, &profile_id, &programs);
+    }
+    let Some(profile) = data.profiles.iter_mut().find(|p| p.id == profile_id) else {
+        return Err("Perfil não encontrado.".into());
+    };
+    profile.name = name;
+    let updated = profile.clone();
+    save_locked(&state, &data)?;
+    Ok(updated)
 }
 
 #[tauri::command]
@@ -190,11 +237,38 @@ fn select_profile(
     if !data.profiles.iter().any(|p| p.id == profile_id) {
         return Err("Perfil não encontrado.".into());
     }
-    data.active_profile_id = profile_id;
+    data.active_profile_id = profile_id.clone();
+    data.manual_profile_id = profile_id;
     save_locked(&state, &data)?;
     drop(data);
     state.engine.stop_all();
+    state.engine.note_manual_profile_selection();
     Ok(snapshot(&state))
+}
+
+#[tauri::command]
+fn clear_manual_profile_override(state: tauri::State<'_, AppState>) -> PublicState {
+    state.engine.clear_manual_override();
+    snapshot(&state)
+}
+
+#[tauri::command]
+fn set_auto_switch_blocked(state: tauri::State<'_, AppState>, blocked: bool) {
+    state.engine.set_auto_switch_blocked(blocked);
+}
+
+#[tauri::command]
+fn profile_program_conflicts(
+    state: tauri::State<'_, AppState>,
+    programs: Vec<String>,
+    exclude_profile_id: Option<String>,
+) -> Vec<profile_switch::ProgramConflict> {
+    let data = state.data.lock().unwrap();
+    profile_switch::find_program_conflicts(
+        &data.profiles,
+        &programs,
+        exclude_profile_id.as_deref(),
+    )
 }
 
 #[tauri::command]
@@ -217,6 +291,7 @@ fn delete_profile(
     }
     *data = next;
     drop(data);
+    state.engine.clear_override_for_profile(&profile_id);
     Ok(snapshot(&state))
 }
 
@@ -628,7 +703,13 @@ fn pick_import_profile(
         };
 
     let token = uuid::Uuid::new_v4().to_string();
-    let preview = import::preview(token.clone(), &parsed);
+    let mut preview = import::preview(token.clone(), &parsed);
+    {
+        let data = state.data.lock().unwrap();
+        let (_, conflicts) =
+            profile_switch::resolve_import_programs(&data.profiles, &parsed.profile.programs);
+        preview.program_conflicts = conflicts;
+    }
     let mut pending = state.pending_imports.lock().unwrap();
     pending.retain(|_, item| item.created.elapsed() < PENDING_IMPORT_TTL);
     pending.insert(
@@ -660,7 +741,7 @@ fn confirm_import_profile(
     if pending.created.elapsed() >= PENDING_IMPORT_TTL {
         return Err("i18n:import.tokenExpired".into());
     }
-    let prepared = import::prepare_for_save(&pending.parsed, &name).map_err(|issues| {
+    let mut prepared = import::prepare_for_save(&pending.parsed, &name).map_err(|issues| {
         issues
             .first()
             .map(|issue| format!("i18n:{}", issue.code))
@@ -669,6 +750,10 @@ fn confirm_import_profile(
 
     let mut data = state.data.lock().unwrap();
     let mut next = data.clone();
+    // A program link that already belongs to another profile is not applied.
+    let (kept_programs, _) =
+        profile_switch::resolve_import_programs(&next.profiles, &prepared.profile.programs);
+    prepared.profile.programs = kept_programs;
     let had_active = next
         .profiles
         .iter()
@@ -678,6 +763,7 @@ fn confirm_import_profile(
     next.bindings.extend(prepared.bindings);
     if !had_active {
         next.active_profile_id = prepared.profile.id.clone();
+        next.manual_profile_id = prepared.profile.id.clone();
     }
     store::save_imported_profile(&next, &prepared.profile)?;
     *data = next;
@@ -1010,10 +1096,14 @@ pub fn run() {
             get_state,
             set_engine_paused,
             create_profile,
+            update_profile,
             update_profile_keyboard,
             rename_profile,
             select_profile,
             delete_profile,
+            clear_manual_profile_override,
+            set_auto_switch_blocked,
+            profile_program_conflicts,
             reorder_profiles,
             create_macro,
             update_macro,

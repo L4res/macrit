@@ -166,6 +166,7 @@ function testPageHtml(scenario) {
         isDefault: false,
         keyboardSize: args.keyboardSize || "100",
         keyboardLayout: args.keyboardLayout || "abnt2",
+        programs: Array.isArray(args.programs) ? args.programs.slice() : [],
       });
       state.activeProfileId = id;
       return null;
@@ -202,6 +203,15 @@ function testPageHtml(scenario) {
       if (profile) profile.name = args.name;
       return null;
     }
+    if (command === "update_profile") {
+      const profile = state.profiles.find((item) => item.id === args.profileId);
+      if (profile) {
+        profile.name = args.name;
+        profile.programs = Array.isArray(args.programs) ? args.programs.slice() : [];
+      }
+      return null;
+    }
+    if (command === "profile_program_conflicts") return [];
     if (command === "set_binding") {
       const existing = activeBinding(args.device, args.buttonId);
       if (existing) {

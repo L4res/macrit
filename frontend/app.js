@@ -15,6 +15,7 @@
   const MouseLayout = window.MacritMouseLayout;
   const HomeCards = window.MacritHomeCards;
   const ExportProfile = window.MacritExportProfile || {};
+  const ProfilePrograms = window.MacritProfilePrograms || null;
   const PauseShortcut = window.MacritPauseShortcut || null;
   const SpecialKeys = window.MacritSpecialKeys;
   const MacroTypeIcons = window.MacritMacroTypeIcons || null;
@@ -169,6 +170,8 @@
     language: DEFAULT_LANGUAGE,
     profiles: [],
     activeProfileId: "default",
+    manualProfileId: "",
+    manualProfileOverride: null,
     macros: [],
     bindings: [],
     enginePaused: false,
@@ -249,6 +252,19 @@
           ? t("device.enginePausedEvent", { shortcut: pauseShortcutLabel() })
           : t("device.engineResumedEvent", { shortcut: pauseShortcutLabel() }),
       );
+    }).catch(() => {});
+    listenEnginePaused("profile-switched", async (event) => {
+      const payload = event?.payload || {};
+      try {
+        await loadState();
+      } catch {
+        return;
+      }
+      refreshProfileUi();
+      if (payload.switched) {
+        const name = payload.profileName || profileDisplayName();
+        toast(t("device.autoSwitched", { name }));
+      }
     }).catch(() => {});
   }
 
@@ -331,6 +347,21 @@
   // its old snapshot can never stay on top of the app blocking clicks.
   function isAnyModalOpen() {
     return modalRoot.childElementCount > 0 || Boolean(modalRoot.querySelector("dialog[open]"));
+  }
+
+  // The backend pauses profile auto-switching while any modal/settings dialog
+  // or the macro editor is open (recording and shortcut capture are already
+  // tracked by the engine itself).
+  let autoSwitchBlockedSent = null;
+  function autoSwitchShouldBlock() {
+    const hash = location.hash || "#/home";
+    return isAnyModalOpen() || hash.startsWith("#/editor");
+  }
+  function syncAutoSwitchBlocked() {
+    const blocked = autoSwitchShouldBlock();
+    if (blocked === autoSwitchBlockedSent) return;
+    autoSwitchBlockedSent = blocked;
+    invoke("set_auto_switch_blocked", { blocked }).catch(() => {});
   }
 
   function finishViewTransition(entry) {
@@ -538,6 +569,88 @@
 
   function profileDisplayName() {
     return activeProfile()?.name || t("device.noProfile");
+  }
+
+  function manualOverrideActive() {
+    return Boolean(S.manualProfileOverride && S.manualProfileOverride.profileId);
+  }
+
+  function manualAutoButtonMarkup() {
+    const label = t("device.autoSwitch");
+    return `<button type="button" class="btn btn-sm manual-auto-btn" data-clear-manual-override title="${esc(t("device.autoSwitchTooltip"))}" aria-label="${esc(t("device.autoSwitchTooltip"))}">${icon("restart_alt")}<span data-manual-auto-label>${esc(label)}</span></button>`;
+  }
+
+  // Adds/removes the "manual" badge and the "back to automatic" button without
+  // recreating the surrounding screen or changing the normal profile chip.
+  function syncManualOverrideChrome(root) {
+    if (!root) return;
+    const active = manualOverrideActive();
+    const badgeText = t("device.manualBadge");
+    const badgeTitle = t("device.manualOverrideTooltip");
+    root.querySelectorAll(".profile-btn, .user-chip").forEach((container) => {
+      let badge = container.querySelector("[data-manual-badge]");
+      if (active) {
+        if (!badge) {
+          badge = document.createElement("span");
+          badge.className = "manual-badge";
+          badge.dataset.manualBadge = "";
+          if (container.classList.contains("profile-btn") && container.lastElementChild) {
+            container.insertBefore(badge, container.lastElementChild);
+          } else {
+            container.appendChild(badge);
+          }
+        }
+        setTextIfChanged(badge, badgeText);
+        setAttrIfChanged(badge, "title", badgeTitle);
+      } else if (badge) {
+        badge.remove();
+      }
+    });
+    const actions = root.querySelector(".topbar-actions");
+    if (!actions) return;
+    let button = actions.querySelector("[data-clear-manual-override]");
+    if (active) {
+      if (!button) {
+        const template = document.createElement("template");
+        template.innerHTML = manualAutoButtonMarkup().trim();
+        button = template.content.firstElementChild;
+        const anchor = actions.querySelector('[data-nav="#/home"], #editor-back');
+        if (anchor) actions.insertBefore(button, anchor);
+        else actions.appendChild(button);
+      }
+      setAttrIfChanged(button, "title", t("device.autoSwitchTooltip"));
+      setAttrIfChanged(button, "aria-label", t("device.autoSwitchTooltip"));
+      setTextIfChanged(button.querySelector("[data-manual-auto-label]"), t("device.autoSwitch"));
+    } else if (button) {
+      button.remove();
+    }
+  }
+
+  function refreshProfileUi() {
+    if (String(location.hash || "").startsWith("#/editor")) {
+      syncManualOverrideChrome(app);
+      return;
+    }
+    if (isHomeRoute() && document.getElementById("home-screen")) {
+      updateHome();
+      return;
+    }
+    if (deviceView && deviceView.root && deviceView.root.isConnected) {
+      refreshDeviceView();
+      return;
+    }
+    render();
+  }
+
+  async function clearManualOverride() {
+    try {
+      await api("clear_manual_profile_override");
+      await loadState();
+      toast(t("device.autoSwitchRestored"));
+      refreshProfileUi();
+    } catch {
+      /* toast já exibido */
+    }
   }
 
   function keyboardSettings() {
@@ -823,6 +936,7 @@
       render();
     } else {
       location.hash = hash;
+      syncAutoSwitchBlocked();
     }
   }
 
@@ -1319,6 +1433,7 @@
       dialog.setAttribute("open", "");
     }
     if (toastRoot.childElementCount) raiseToastRoot();
+    syncAutoSwitchBlocked();
   }
 
   function openSettingsDialog() {
@@ -1934,6 +2049,8 @@
     const state = await invoke("get_state");
     S.profiles = state.profiles || [];
     S.activeProfileId = state.activeProfileId || "";
+    S.manualProfileId = state.manualProfileId || "";
+    S.manualProfileOverride = state.manualProfileOverride || null;
     S.macros = state.macros || [];
     S.bindings = state.bindings || [];
     S.enginePaused = !!state.enginePaused;
@@ -2006,6 +2123,7 @@
     }
     setTimeout(reportPauseShortcutFocus, 0);
     schedulePendingUpdate();
+    syncAutoSwitchBlocked();
   }
 
   function errorBox(el, message) {
@@ -2015,15 +2133,31 @@
     box.classList.add("show");
   }
 
-  function openProfileDialog({ afterCreate = null } = {}) {
-    const modal = openDialog({
-      title: t("profileDialog.title"),
-      subtitle: t("profileDialog.subtitle"),
-      body: `<div class="field">
-          <label class="field-label" for="new-profile-name">${esc(t("profileDialog.nameLabel"))}</label>
-          <input id="new-profile-name" class="input" maxlength="40" placeholder="${esc(t("profileDialog.namePlaceholder"))}" autocomplete="off" />
+  function profileProgramsMarkup() {
+    return `<div class="field profile-programs-field">
+        <span class="field-label">${esc(t("profileDialog.programsLabel"))}</span>
+        <p class="field-hint">${esc(t("profileDialog.programsHint"))}</p>
+        <ul class="program-list" data-program-list hidden></ul>
+        <p class="program-empty" data-program-empty>${esc(t("profileDialog.programsEmpty"))}</p>
+        <div class="program-actions">
+          <button type="button" class="btn btn-sm" id="pick-profile-program">${icon("folder_open")} <span>${esc(t("profileDialog.pickProgram"))}</span></button>
         </div>
-        <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:14px">
+        <div class="program-conflicts" data-program-conflicts role="alert" hidden></div>
+      </div>`;
+  }
+
+  function openProfileFormDialog({ profile = null, afterCreate = null } = {}) {
+    const editing = Boolean(profile);
+    const nameInputId = editing ? "rename-profile-name" : "new-profile-name";
+    const submitId = editing ? "confirm-rename-profile" : "confirm-create-profile";
+    const defaultSubmitLabel = editing ? t("common.save") : t("profileDialog.create");
+    const duplicateLabel = editing ? t("profile.renameAnyway") : t("profileDialog.createAnyway");
+    const duplicateWarningKey = editing
+      ? "profile.renameDuplicateWarning"
+      : "profileDialog.duplicateWarning";
+    const keyboardFields = editing
+      ? ""
+      : `<div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:14px">
           <div class="field">
             <label class="field-label" for="new-profile-keyboard-size">${esc(t("keyboard.profileSize"))}</label>
             <select id="new-profile-keyboard-size" class="select">
@@ -2036,17 +2170,92 @@
               ${KEYBOARD_LAYOUTS.map((item) => `<option value="${esc(item.id)}" ${item.id === DEFAULT_KEYBOARD_LAYOUT ? "selected" : ""}>${esc(t(item.labelKey))}</option>`).join("")}
             </select>
           </div>
+        </div>`;
+    const modal = openDialog({
+      title: editing ? t("profile.renameTitle") : t("profileDialog.title"),
+      subtitle: editing ? t("profile.renameSubtitle") : t("profileDialog.subtitle"),
+      body: `<div class="field">
+          <label class="field-label" for="${nameInputId}">${esc(t("profileDialog.nameLabel"))}</label>
+          <input id="${nameInputId}" class="input" maxlength="40" ${editing ? `value="${esc(profile.name)}"` : `placeholder="${esc(t("profileDialog.namePlaceholder"))}"`} autocomplete="off" />
         </div>
+        ${keyboardFields}
+        ${profileProgramsMarkup()}
         <div class="modal-error" role="alert"></div>`,
       footer: `<button type="button" class="btn btn-secondary" data-close-dialog>${esc(t("common.cancel"))}</button>
-        <button type="button" class="btn btn-primary" id="confirm-create-profile">${icon("add")} ${esc(t("profileDialog.create"))}</button>`,
+        <button type="button" class="btn btn-primary" id="${submitId}">${editing ? "" : `${icon("add")} `}<span>${esc(defaultSubmitLabel)}</span></button>`,
+      keepMenus: editing,
     });
 
-    const input = modal.querySelector("#new-profile-name");
+    const input = modal.querySelector(`#${nameInputId}`);
     const sizeSelect = modal.querySelector("#new-profile-keyboard-size");
     const layoutSelect = modal.querySelector("#new-profile-keyboard-layout");
-    const submitButton = modal.querySelector("#confirm-create-profile");
+    const submitButton = modal.querySelector(`#${submitId}`);
+    const programList = modal.querySelector("[data-program-list]");
+    const programEmpty = modal.querySelector("[data-program-empty]");
+    const conflictBox = modal.querySelector("[data-program-conflicts]");
+    const pickButton = modal.querySelector("#pick-profile-program");
     let duplicateAcknowledged = false;
+    let conflictAcknowledged = false;
+    let busy = false;
+    let programs = ProfilePrograms.sanitizePrograms(
+      editing && Array.isArray(profile.programs) ? profile.programs : [],
+    );
+    const resetAcks = () => {
+      duplicateAcknowledged = false;
+      conflictAcknowledged = false;
+      conflictBox.hidden = true;
+      conflictBox.innerHTML = "";
+      submitButton.textContent = defaultSubmitLabel;
+    };
+    const recomputeSubmitLabel = () => {
+      if (conflictAcknowledged) {
+        submitButton.textContent = t("profileDialog.moveProgram");
+      } else if (duplicateAcknowledged) {
+        submitButton.textContent = duplicateLabel;
+      } else {
+        submitButton.textContent = defaultSubmitLabel;
+      }
+    };
+    const renderPrograms = () => {
+      programList.hidden = programs.length === 0;
+      programEmpty.hidden = programs.length > 0;
+      programList.innerHTML = programs
+        .map((program, index) => {
+          const name = ProfilePrograms.displayName(program);
+          const removeLabel = t("profileDialog.removeProgram");
+          return `<li class="program-item">
+            <span class="program-item-icon">${icon("launch")}</span>
+            <span class="program-item-name" title="${esc(program)}">${esc(name)}</span>
+            <button type="button" class="icon-btn program-remove" data-remove-program="${index}" title="${esc(removeLabel)}" aria-label="${esc(removeLabel)}">${iconSvg("close")}</button>
+          </li>`;
+        })
+        .join("");
+    };
+    const findConflicts = async () => {
+      if (!programs.length) return [];
+      try {
+        const result = await invoke("profile_program_conflicts", {
+          programs,
+          excludeProfileId: editing ? profile.id : null,
+        });
+        return Array.isArray(result) ? result : [];
+      } catch {
+        const conflicts = [];
+        for (const program of programs) {
+          const owner = S.profiles.find(
+            (item) =>
+              item.id !== (editing ? profile.id : null) &&
+              ProfilePrograms.sanitizePrograms(item.programs || []).some((linked) =>
+                ProfilePrograms.sameProgramPath(linked, program),
+              ),
+          );
+          if (owner) {
+            conflicts.push({ program, profileId: owner.id, profileName: owner.name });
+          }
+        }
+        return conflicts;
+      }
+    };
     const submit = async () => {
       const name = input.value.trim();
       if (!name) {
@@ -2055,39 +2264,93 @@
         return;
       }
       const duplicate = S.profiles.some(
-        (profile) => profile.name.toLocaleLowerCase() === name.toLocaleLowerCase(),
+        (item) =>
+          (!editing || item.id !== profile.id) &&
+          item.name.toLocaleLowerCase() === name.toLocaleLowerCase(),
       );
       if (duplicate && !duplicateAcknowledged) {
         duplicateAcknowledged = true;
-        errorBox(modal, t("profileDialog.duplicateWarning", { name }));
-        submitButton.textContent = t("profileDialog.createAnyway");
+        errorBox(modal, t(duplicateWarningKey, { name }));
+        recomputeSubmitLabel();
         return;
       }
+      const conflicts = await findConflicts();
+      if (conflicts.length && !conflictAcknowledged) {
+        conflictAcknowledged = true;
+        conflictBox.innerHTML = conflicts
+          .map((conflict) => {
+            const programName = ProfilePrograms.displayName(conflict.program);
+            return `<p class="program-conflict"><strong title="${esc(conflict.program)}">${esc(programName)}</strong><span>${esc(t("profileDialog.programConflictWarning", { profile: conflict.profileName }))}</span></p>`;
+          })
+          .join("");
+        conflictBox.hidden = false;
+        recomputeSubmitLabel();
+        return;
+      }
+      if (busy) return;
+      busy = true;
       try {
-        await api("create_profile", {
-          name,
-          keyboardSize: sizeSelect.value,
-          keyboardLayout: layoutSelect.value,
-        });
+        if (editing) {
+          await api("update_profile", { profileId: profile.id, name, programs });
+        } else {
+          await api("create_profile", {
+            name,
+            keyboardSize: sizeSelect.value,
+            keyboardLayout: layoutSelect.value,
+            programs,
+          });
+        }
         closeDialog();
         await loadState();
-        toast(t("profileDialog.created", { name }));
+        if (editing) {
+          toast(t("profile.updatedToast", { name }));
+        } else {
+          toast(t("profileDialog.created", { name }));
+        }
         if (typeof afterCreate === "function") afterCreate();
         else refreshAfterStateChange();
       } catch {
         /* toast já exibido */
+      } finally {
+        busy = false;
       }
     };
+    renderPrograms();
+    pickButton.addEventListener("click", async () => {
+      try {
+        const picked = await api("pick_executable");
+        if (!picked) return;
+        programs = ProfilePrograms.addProgram(programs, picked);
+        resetAcks();
+        renderPrograms();
+      } catch {
+        /* toast já exibido */
+      }
+    });
+    programList.addEventListener("click", (event) => {
+      const target = event.target instanceof Element ? event.target : null;
+      const remove = target?.closest("[data-remove-program]");
+      if (!remove) return;
+      programs = ProfilePrograms.removeProgram(programs, Number(remove.dataset.removeProgram));
+      resetAcks();
+      renderPrograms();
+    });
     submitButton.addEventListener("click", submit);
     modal.querySelector("[data-close-dialog]").addEventListener("click", closeDialog);
     input.addEventListener("input", () => {
-      duplicateAcknowledged = false;
-      submitButton.textContent = t("profileDialog.create");
+      resetAcks();
     });
     input.addEventListener("keydown", (event) => {
       if (event.key === "Enter") submit();
     });
-    setTimeout(() => input.focus(), 30);
+    setTimeout(() => {
+      input.focus();
+      if (editing) input.select();
+    }, 30);
+  }
+
+  function openProfileDialog({ afterCreate = null } = {}) {
+    openProfileFormDialog({ profile: null, afterCreate });
   }
 
   function confirmAction({
@@ -2148,62 +2411,7 @@
   }
 
   function openRenameProfileDialog(profile) {
-    const modal = openDialog({
-      title: t("profile.renameTitle"),
-      subtitle: t("profile.renameSubtitle"),
-      body: `<div class="field">
-          <label class="field-label" for="rename-profile-name">${esc(t("profileDialog.nameLabel"))}</label>
-          <input id="rename-profile-name" class="input" maxlength="40" value="${esc(profile.name)}" autocomplete="off" />
-        </div>
-        <div class="modal-error" role="alert"></div>`,
-      footer: `<button type="button" class="btn btn-secondary" data-close-dialog>${esc(t("common.cancel"))}</button>
-        <button type="button" class="btn btn-primary" id="confirm-rename-profile">${esc(t("common.save"))}</button>`,
-      keepMenus: true,
-    });
-    const input = modal.querySelector("#rename-profile-name");
-    const submitButton = modal.querySelector("#confirm-rename-profile");
-    let duplicateAcknowledged = false;
-    const submit = async () => {
-      const name = input.value.trim();
-      if (!name) {
-        errorBox(modal, t("profileDialog.nameRequired"));
-        input.focus();
-        return;
-      }
-      const duplicate = S.profiles.some(
-        (item) =>
-          item.id !== profile.id &&
-          item.name.toLocaleLowerCase() === name.toLocaleLowerCase(),
-      );
-      if (duplicate && !duplicateAcknowledged) {
-        duplicateAcknowledged = true;
-        errorBox(modal, t("profile.renameDuplicateWarning", { name }));
-        submitButton.textContent = t("profile.renameAnyway");
-        return;
-      }
-      try {
-        await api("rename_profile", { profileId: profile.id, name });
-        closeDialog();
-        await loadState();
-        toast(t("profile.renamedToast", { name }));
-        refreshAfterStateChange();
-      } catch {
-        /* toast já exibido */
-      }
-    };
-    submitButton.addEventListener("click", submit);
-    modal.querySelector("[data-close-dialog]").addEventListener("click", closeDialog);
-    input.addEventListener("input", () => {
-      duplicateAcknowledged = false;
-      submitButton.textContent = t("common.save");
-    });
-    input.addEventListener("keydown", (event) => {
-      if (event.key === "Enter") submit();
-    });
-    setTimeout(() => {
-      input.focus();
-      input.select();
-    }, 30);
+    openProfileFormDialog({ profile });
   }
 
   function importIssueText(issue) {
@@ -2286,6 +2494,22 @@
         return `<p class="import-normalized">${icon("info")}<span>${esc(t(key, { count }))}</span></p>`;
       })
       .join("");
+    const programConflicts = Array.isArray(preview.programConflicts)
+      ? preview.programConflicts
+      : [];
+    const programConflictsMarkup = programConflicts.length
+      ? `<div class="import-program-conflicts">
+          <div class="import-sensitive-title">${icon("warning")}${esc(t("import.programConflictsTitle"))}</div>
+          <ul class="import-program-conflict-list">
+            ${programConflicts
+              .map((conflict) => {
+                const program = ProfilePrograms.displayName(conflict.program);
+                return `<li title="${esc(conflict.program)}">${esc(t("import.programConflictItem", { program, profile: conflict.profileName }))}</li>`;
+              })
+              .join("")}
+          </ul>
+        </div>`
+      : "";
 
     const modal = openDialog({
       title: t("import.title"),
@@ -2301,6 +2525,7 @@
           <div class="import-summary-item"><span>${esc(t("import.keyboard"))}</span><strong>${esc(t("import.keyboardValue", { size: t(`keyboardSize.${preview.keyboardSize}`), layout: t(`keyboardLayout.${preview.keyboardLayout}`) }))}</strong></div>
         </div>
         ${normalizedMarkup}
+        ${programConflictsMarkup}
         ${sensitiveMarkup}
         <div class="import-warning">${icon("shield")}<span>${esc(t("import.trustWarning"))}</span></div>
         <div class="modal-error" role="alert"></div>`,
@@ -2364,8 +2589,9 @@
     if (!profile) return;
 
     const launchPaths = ExportProfile.profileLaunchPaths(S.macros, profile.id);
-    if (launchPaths.length > 0) {
-      const proceed = await openExportPrivacyDialog(launchPaths);
+    const programPaths = ExportProfile.profileProgramPaths(profile);
+    if (launchPaths.length > 0 || programPaths.length > 0) {
+      const proceed = await openExportPrivacyDialog({ launchPaths, programPaths });
       if (!proceed) {
         focusProfileButton();
         return;
@@ -2391,7 +2617,7 @@
     }
   }
 
-  function openExportPrivacyDialog(paths) {
+  function openExportPrivacyDialog({ launchPaths = [], programPaths = [] } = {}) {
     return new Promise((resolve) => {
       let settled = false;
       const settle = (value) => {
@@ -2399,6 +2625,8 @@
         settled = true;
         resolve(value);
       };
+      const hasLaunches = launchPaths.length > 0;
+      const hasPrograms = programPaths.length > 0;
       const profile = activeProfile();
       const affectedMacros = new Set();
       for (const macro of S.macros) {
@@ -2408,25 +2636,59 @@
         }
       }
       const count = affectedMacros.size;
-      const shown = paths.slice(0, 3);
-      const modal = openDialog({
-        title: t("export.privacyTitle"),
-        subtitle: t("export.privacyIntro"),
-        body: `<div class="field">
-            <p style="margin:0;font-size:13px">${t(
-              count === 1 ? "export.privacyCount.one" : "export.privacyCount.many",
-              { count },
-            )}</p>
+      const shown = launchPaths.slice(0, 3);
+      const shownPrograms = programPaths.slice(0, 3);
+      const title = !hasLaunches && hasPrograms
+        ? t("export.privacyTitlePrograms")
+        : t("export.privacyTitle");
+      const subtitle = hasLaunches && hasPrograms
+        ? t("export.privacyIntroBoth")
+        : hasPrograms && !hasLaunches
+          ? t("export.privacyIntroPrograms")
+          : t("export.privacyIntro");
+      const launchesSection = hasLaunches
+        ? `<p style="margin:0;font-size:13px">${esc(t(
+            count === 1 ? "export.privacyCount.one" : "export.privacyCount.many",
+            { count },
+          ))}</p>
+          <ul class="import-sensitive-list">
+            ${shown
+              .map(
+                (path) =>
+                  `<li><span title="${esc(path)}">${esc(
+                    ExportProfile.truncateMiddle(path, 60),
+                  )}</span></li>`,
+              )
+              .join("")}
+          </ul>`
+        : "";
+      const programsSection = hasPrograms
+        ? `<div class="export-privacy-programs">
+            <p class="export-privacy-section-title">${esc(t("export.privacyProgramsTitle"))}</p>
+            <p style="margin:0;font-size:13px">${esc(t(
+              programPaths.length === 1
+                ? "export.privacyCountPrograms.one"
+                : "export.privacyCountPrograms.many",
+              { count: programPaths.length },
+            ))}</p>
             <ul class="import-sensitive-list">
-              ${shown
+              ${shownPrograms
                 .map(
-                  (path) =>
-                    `<li><span title="${esc(path)}">${esc(
-                      ExportProfile.truncateMiddle(path, 60),
+                  (programPath) =>
+                    `<li><span title="${esc(programPath)}">${esc(
+                      ExportProfile.truncateMiddle(programPath, 60),
                     )}</span></li>`,
                 )
                 .join("")}
             </ul>
+          </div>`
+        : "";
+      const modal = openDialog({
+        title,
+        subtitle,
+        body: `<div class="field">
+            ${launchesSection}
+            ${programsSection}
           </div>`,
         footer: `<button type="button" class="btn btn-secondary" data-close-dialog>${esc(t("common.cancel"))}</button>
           <button type="button" class="btn btn-primary" id="export-privacy-continue">${esc(t("export.exportAnyway"))}</button>`,
@@ -2988,6 +3250,7 @@
       "aria-label",
       t("device.profileChip", { name }),
     );
+    syncManualOverrideChrome(screen);
     const menu = screen.querySelector("#profile-menu");
     if (
       menu &&
@@ -3102,6 +3365,7 @@
     menu.dataset.profileSignature = profilesMenuSignature();
     menu.dataset.profileContentSignature = profilesMenuContentSignature();
     bindProfileMenu(menu);
+    syncManualOverrideChrome(app);
     document.querySelectorAll("[data-home-card]").forEach((card) => {
       homeCardSignatures.set(
         card,
@@ -4755,6 +5019,7 @@
       const canvasHint = view.querySelector(".canvas-hint");
       setTextIfChanged(canvasHint, canvasHintText(device));
     }
+    syncManualOverrideChrome(deviceView.root);
   }
 
   async function toggleEnginePause() {
@@ -5614,6 +5879,7 @@
     </div>`;
 
     bindSettingsButton();
+    syncManualOverrideChrome(app);
     const nameInput = document.getElementById("macro-name");
     nameInput.addEventListener("input", () => {
       editor.name = nameInput.value;
@@ -6156,6 +6422,7 @@
   /* ------------------------------------------------------------------ */
 
   function render() {
+    syncAutoSwitchBlocked();
     const hash = location.hash || "#/home";
     if (
       S.profiles.length === 0 &&
@@ -6393,6 +6660,13 @@
   );
 
   document.addEventListener("click", (event) => {
+    const clearManual = event.target instanceof Element
+      ? event.target.closest("[data-clear-manual-override]")
+      : null;
+    if (clearManual) {
+      clearManualOverride();
+      return;
+    }
     if (keepMenusForClick) {
       keepMenusForClick = false;
       return;

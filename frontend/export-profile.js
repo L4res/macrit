@@ -14,6 +14,26 @@
     return paths;
   }
 
+  function profileProgramPaths(profile) {
+    const result = [];
+    const seen = new Set();
+    for (const raw of (profile && profile.programs) || []) {
+      const trimmed = String(raw ?? "").trim();
+      if (!trimmed) continue;
+      const key = trimmed.replace(/\//g, "\\").toLocaleLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      result.push(trimmed);
+    }
+    return result;
+  }
+
+  function needsExportPrivacyWarning(macros, profile) {
+    const launchPaths = profileLaunchPaths(macros, profile && profile.id);
+    const programPaths = profileProgramPaths(profile);
+    return launchPaths.length > 0 || programPaths.length > 0;
+  }
+
   function withJsonExtension(path) {
     if (!path) return "";
     const parts = String(path).split(".");
@@ -32,6 +52,8 @@
 
   window.MacritExportProfile = {
     profileLaunchPaths,
+    profileProgramPaths,
+    needsExportPrivacyWarning,
     withJsonExtension,
     truncateMiddle,
   };

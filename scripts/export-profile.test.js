@@ -54,3 +54,30 @@ test("withJsonExtension normalizes wrong extensions to .json", () => {
   assert.strictEqual(ExportProfile.withJsonExtension("Perfil.txt"), "Perfil.json");
   assert.strictEqual(ExportProfile.withJsonExtension("perfil.TXT"), "perfil.json");
 });
+
+test("profileProgramPaths returns unique linked program paths of the profile", () => {
+  const paths = ExportProfile.profileProgramPaths({
+    id: "p1",
+    programs: [
+      "C:\\Jogos\\game.exe",
+      " C:\\Jogos\\game.exe ",
+      "C:\\Tools\\tool.exe",
+      "",
+      null,
+    ],
+  });
+  assert.deepEqual(Array.from(paths), ["C:\\Jogos\\game.exe", "C:\\Tools\\tool.exe"]);
+  assert.deepEqual(Array.from(ExportProfile.profileProgramPaths({ id: "p1" })), []);
+  assert.deepEqual(Array.from(ExportProfile.profileProgramPaths(null)), []);
+});
+
+test("needsExportPrivacyWarning is true for launch paths or linked programs", () => {
+  const profile = { id: "p1", programs: ["C:\\Jogos\\game.exe"] };
+  const macrosWithLaunch = [
+    { profile_id: "p1", actions: [{ kind: "launch", path: "C:\\App\\app.exe" }] },
+  ];
+  assert.equal(ExportProfile.needsExportPrivacyWarning([], { id: "p1", programs: [] }), false);
+  assert.equal(ExportProfile.needsExportPrivacyWarning(macrosWithLaunch, { id: "p1" }), true);
+  assert.equal(ExportProfile.needsExportPrivacyWarning([], profile), true);
+  assert.equal(ExportProfile.needsExportPrivacyWarning(macrosWithLaunch, profile), true);
+});

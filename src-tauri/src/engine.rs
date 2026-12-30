@@ -1,10 +1,11 @@
 use crate::keys;
 use crate::sound::{self, Cue, SoundSink, WindowsSound};
 use crate::model::{
-    validate_pause_shortcut, Action, AppData, Device, Macro, MacroType,
+    validate_pause_shortcut, Action, AppData, Device, Macro, MacroType, ManualOverride,
     PauseShortcut, PauseShortcutCaptureStatus, PauseShortcutPressed, ScrollDirection,
     SystemAction, NORMALIZED_INFINITE_DELAY_MS,
 };
+use crate::profile_switch::{self, FocusEvaluation, OverrideUpdate};
 use std::collections::{HashMap, HashSet};
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU32, Ordering};
@@ -13,8 +14,16 @@ use std::thread;
 use std::time::{Duration, Instant};
 use tauri::Emitter;
 
-use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
-use windows::Win32::System::Threading::{GetCurrentProcessId, GetCurrentThreadId};
+use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM, LRESULT, WPARAM};
+use windows::Win32::System::Threading::{
+    GetCurrentProcessId, GetCurrentThreadId, OpenProcess, QueryFullProcessImageNameW,
+    PROCESS_QUERY_LIMITED_INFORMATION,
+};
+use windows::Win32::UI::Accessibility::{SetWinEventHook, UnhookWinEvent, HWINEVENTHOOK};
+use windows::Win32::System::Diagnostics::ToolHelp::{
+    CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W,
+    TH32CS_SNAPPROCESS,
+};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetAsyncKeyState, MapVirtualKeyW, RegisterHotKey, SendInput, UnregisterHotKey, INPUT,
     INPUT_0, INPUT_KEYBOARD,
@@ -27,8 +36,9 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CallNextHookEx, DispatchMessageW, GetAncestor, GetForegroundWindow, GetMessageW,
-    GetWindowThreadProcessId, PeekMessageW, PostThreadMessageW, SetWindowsHookExW,
-    TranslateMessage, UnhookWindowsHookEx, WindowFromPoint, GA_ROOT, KBDLLHOOKSTRUCT,
+    GetWindowThreadProcessId, KillTimer, PeekMessageW, PostThreadMessageW, SetTimer,
+    SetWindowsHookExW, TranslateMessage, UnhookWindowsHookEx, WindowFromPoint, GA_ROOT,
+    KBDLLHOOKSTRUCT, EVENT_SYSTEM_FOREGROUND, WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS,
     LLKHF_EXTENDED, LLKHF_INJECTED,
     LLMHF_INJECTED, MSG, MSLLHOOKSTRUCT, PM_NOREMOVE, WH_KEYBOARD_LL, WH_MOUSE_LL, WM_APP,
     WM_HOTKEY,
@@ -50,6 +60,14 @@ const REFRESH_KEYBOARD_HOOK_MSG: u32 = WM_APP + 0x4D;
 // Avisa a thread dos hooks que o atalho configurado mudou e o RegisterHotKey
 // precisa ser refeito.
 const PAUSE_HOTKEY_CHANGED_MSG: u32 = WM_APP + 0x4E;
+// A janela em primeiro plano mudou (evento do Windows repassado à thread dos
+// hooks) ou o bloqueio da troca automática acabou.
+const FOREGROUND_CHANGED_MSG: u32 = WM_APP + 0x4F;
+const AUTO_SWITCH_RECHECK_MSG: u32 = WM_APP + 0x50;
+const AUTO_SWITCH_TIMER_ID: usize = 0x4D43;
+// Espera antes de trocar de perfil após a mudança de foco.
+const AUTO_SWITCH_DELAY_MS: u32 = 1000;
+const WM_TIMER: u32 = 0x0113;
 // O hook global e o fallback do webview podem entregar o mesmo key-up. Sem um
 // key-down entre eles, os dois viram um par pressionar/soltar sintético e o
 // Print aparece duplicado. Um key-up repetido dentro dessa janela é ignorado.
@@ -582,6 +600,15 @@ pub struct EngineShared {
     pause_capture: Mutex<ShortcutCaptureState>,
     text_field_focused: AtomicBool,
     pause_hotkey_failure: Mutex<Option<PauseHotkeyFailure>>,
+    // Troca automática de perfil: override manual (só em memória), bloqueio
+    // reportado pela interface (edição/diálogos) e último programa visto em
+    // primeiro plano fora do Macrit.
+    manual_override: Mutex<Option<ManualOverride>>,
+    auto_switch_blocked: AtomicBool,
+    last_foreground_program: Mutex<Option<String>>,
+    // Persistência usada pela troca automática; `None` nos testes para nunca
+    // tocar nos dados reais do usuário.
+    profile_saver: Option<Arc<dyn Fn(&AppData) -> Result<(), String> + Send + Sync>>,
     // Modificadores do atalho rastreados pelo próprio hook. Complementam
     // GetAsyncKeyState, que em alguns drivers não reflete o estado durante o
     // callback de baixo nível.
@@ -635,6 +662,14 @@ impl Engine {
             pause_capture: Mutex::new(ShortcutCaptureState::default()),
             text_field_focused: AtomicBool::new(false),
             pause_hotkey_failure: Mutex::new(None),
+            manual_override: Mutex::new(None),
+            auto_switch_blocked: AtomicBool::new(false),
+            last_foreground_program: Mutex::new(None),
+            profile_saver: Some(Arc::new(|data| {
+                crate::store::save_with_warnings(data)
+                    .map(|_| ())
+                    .map_err(|error| error.to_string())
+            })),
             hotkey_ctrl_left: AtomicBool::new(false),
             hotkey_ctrl_right: AtomicBool::new(false),
             hotkey_shift_left: AtomicBool::new(false),
@@ -704,17 +739,43 @@ impl Engine {
     }
 
     fn refresh_keyboard_hook(&self) {
+        self.post_hook_message(REFRESH_KEYBOARD_HOOK_MSG);
+    }
+
+    fn post_hook_message(&self, message: u32) {
         let thread_id = self.shared.hook_thread_id.load(Ordering::Relaxed);
         if thread_id == 0 {
             return;
         }
         unsafe {
-            let _ = PostThreadMessageW(thread_id, REFRESH_KEYBOARD_HOOK_MSG, WPARAM(0), LPARAM(0));
+            let _ = PostThreadMessageW(thread_id, message, WPARAM(0), LPARAM(0));
         }
     }
 
+    pub fn manual_override(&self) -> Option<ManualOverride> {
+        self.shared.manual_override()
+    }
+
+    pub fn clear_manual_override(&self) {
+        self.shared.clear_manual_override();
+    }
+
+    pub fn clear_override_for_profile(&self, profile_id: &str) {
+        self.shared.clear_override_for_profile(profile_id);
+    }
+
+    pub fn note_manual_profile_selection(&self) {
+        self.shared.note_manual_profile_selection();
+    }
+
+    pub fn set_auto_switch_blocked(&self, blocked: bool) {
+        self.shared.set_auto_switch_blocked(blocked);
+    }
+
     pub fn stop_recording(&self, drop_stop_click: bool) -> Vec<Action> {
-        self.shared.finish_recording(drop_stop_click)
+        let actions = self.shared.finish_recording(drop_stop_click);
+        self.shared.post_hook_message(AUTO_SWITCH_RECHECK_MSG);
+        actions
     }
 
     pub fn recording_status(&self) -> (bool, usize) {
@@ -776,11 +837,14 @@ impl Engine {
     }
 
     pub fn cancel_pause_shortcut_capture(&self) -> PauseShortcutCaptureStatus {
-        self.shared.cancel_pause_shortcut_capture()
+        let status = self.shared.cancel_pause_shortcut_capture();
+        self.shared.post_hook_message(AUTO_SWITCH_RECHECK_MSG);
+        status
     }
 
     pub fn clear_pause_shortcut_capture(&self) {
         self.shared.clear_pause_shortcut_capture();
+        self.shared.post_hook_message(AUTO_SWITCH_RECHECK_MSG);
     }
 
     pub fn pause_shortcut_capture_status(&self) -> PauseShortcutCaptureStatus {
@@ -805,6 +869,170 @@ fn is_this_process_window(hwnd: HWND) -> bool {
 }
 
 impl EngineShared {
+    fn post_hook_message(&self, message: u32) {
+        let thread_id = self.hook_thread_id.load(Ordering::Relaxed);
+        if thread_id == 0 {
+            return;
+        }
+        unsafe {
+            let _ = PostThreadMessageW(thread_id, message, WPARAM(0), LPARAM(0));
+        }
+    }
+
+    fn manual_override(&self) -> Option<ManualOverride> {
+        self.manual_override.lock().unwrap().clone()
+    }
+
+    fn clear_manual_override(&self) {
+        self.manual_override.lock().unwrap().take();
+        self.post_hook_message(AUTO_SWITCH_RECHECK_MSG);
+    }
+
+    fn clear_override_for_profile(&self, profile_id: &str) {
+        let mut guard = self.manual_override.lock().unwrap();
+        if guard
+            .as_ref()
+            .map(|item| item.profile_id == profile_id)
+            .unwrap_or(false)
+        {
+            guard.take();
+        }
+    }
+
+    fn set_auto_switch_blocked(&self, blocked: bool) {
+        self.auto_switch_blocked.store(blocked, Ordering::SeqCst);
+        self.post_hook_message(AUTO_SWITCH_RECHECK_MSG);
+    }
+
+    fn note_manual_profile_selection(&self) {
+        let last = self.last_foreground_program.lock().unwrap().clone();
+        let update = {
+            let data = self.data.lock().unwrap();
+            profile_switch::manual_override_after_selection(
+                &data.profiles,
+                &data.active_profile_id,
+                last.as_deref(),
+            )
+        };
+        let mut guard = self.manual_override.lock().unwrap();
+        match update {
+            OverrideUpdate::Keep => {}
+            OverrideUpdate::Clear => {
+                guard.take();
+            }
+            OverrideUpdate::Set(value) => {
+                *guard = Some(value);
+            }
+        }
+    }
+
+    fn auto_switch_blocked_now(&self) -> bool {
+        self.auto_switch_blocked.load(Ordering::SeqCst)
+            || self.recording.lock().unwrap().active
+            || self.capture_active()
+    }
+
+    fn emit_profile_state(&self, profile_id: &str, switched: bool) {
+        let Some(app) = &self.app else {
+            return;
+        };
+        let name = self
+            .data
+            .lock()
+            .unwrap()
+            .profiles
+            .iter()
+            .find(|profile| profile.id == profile_id)
+            .map(|profile| profile.name.clone())
+            .unwrap_or_default();
+        let _ = app.emit(
+            "profile-switched",
+            serde_json::json!({
+                "profileId": profile_id,
+                "profileName": name,
+                "switched": switched,
+            }),
+        );
+    }
+
+    /// Avalia e aplica a troca automática usando apenas o estado atual. Os
+    /// parâmetros permitem testar a regra sem depender da janela real.
+    pub(crate) fn apply_auto_switch(
+        &self,
+        foreground_program: Option<&str>,
+        app_in_foreground: bool,
+        override_alive: bool,
+    ) -> bool {
+        let (profiles, active, manual, current_override) = {
+            let data = self.data.lock().unwrap();
+            (
+                data.profiles.clone(),
+                data.active_profile_id.clone(),
+                data.manual_profile_id.clone(),
+                self.manual_override.lock().unwrap().clone(),
+            )
+        };
+        let blocked = self.auto_switch_blocked_now();
+        let evaluation: FocusEvaluation = profile_switch::evaluate_focus(
+            &profiles,
+            &active,
+            &manual,
+            current_override.as_ref(),
+            foreground_program,
+            app_in_foreground,
+            blocked,
+            override_alive,
+        );
+
+        if evaluation.clear_override {
+            let mut guard = self.manual_override.lock().unwrap();
+            if *guard == current_override {
+                guard.take();
+            }
+        }
+
+        let Some(target) = evaluation.target_profile_id else {
+            if evaluation.clear_override {
+                self.emit_profile_state(&active, false);
+            }
+            return false;
+        };
+        if app_in_foreground || blocked || target == active {
+            if evaluation.clear_override {
+                self.emit_profile_state(&active, false);
+            }
+            return false;
+        }
+        if !profiles.iter().any(|profile| profile.id == target) {
+            return false;
+        }
+
+        let mut data = self.data.lock().unwrap();
+        // Revalida depois de obter o lock: o usuário pode ter trocado de
+        // perfil manualmente enquanto o timer disparava.
+        if self.auto_switch_blocked_now()
+            || data.active_profile_id == target
+            || data.active_profile_id != active
+            || !data.profiles.iter().any(|profile| profile.id == target)
+        {
+            return false;
+        }
+        data.active_profile_id = target.clone();
+        if let Some(saver) = &self.profile_saver {
+            if let Err(error) = saver(&data) {
+                data.active_profile_id = active;
+                eprintln!("[macrit] nao foi possivel salvar a troca automatica de perfil: {error}");
+                return false;
+            }
+        }
+        drop(data);
+        // Mesmo caminho da troca manual: para macros e solta teclas; o estado
+        // de pausa do motor não é alterado.
+        self.stop_all();
+        self.emit_profile_state(&target, true);
+        true
+    }
+
     fn start_recording(&self) {
         let mut rec = self.recording.lock().unwrap();
         *rec = RecordingState::new();
@@ -2518,6 +2746,170 @@ unsafe fn sync_pause_hotkey(shared: &EngineShared, shortcut: &PauseShortcut) {
     }
 }
 
+/// Caminho do executável do processo, quando acessível.
+fn process_path(pid: u32) -> Option<String> {
+    unsafe {
+        let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
+        let mut buffer = vec![0u16; 32768];
+        let mut length = buffer.len() as u32;
+        let result = QueryFullProcessImageNameW(
+            handle,
+            windows::Win32::System::Threading::PROCESS_NAME_WIN32,
+            windows::core::PWSTR(buffer.as_mut_ptr()),
+            &mut length,
+        );
+        let _ = CloseHandle(handle);
+        result.ok()?;
+        Some(String::from_utf16_lossy(&buffer[..length as usize]))
+    }
+}
+
+/// Programa da janela em primeiro plano. `(true, None)` quando o próprio
+/// Macrit está em foco; `(false, None)` para janelas sem processo legível
+/// (por exemplo a área de trabalho).
+fn query_foreground() -> (bool, Option<String>) {
+    unsafe {
+        let foreground = GetForegroundWindow();
+        if foreground.0.is_null() {
+            return (false, None);
+        }
+        if is_this_process_window(foreground) {
+            return (true, None);
+        }
+        let mut pid = 0u32;
+        GetWindowThreadProcessId(foreground, Some(&mut pid));
+        if pid == 0 {
+            return (false, None);
+        }
+        (false, process_path(pid))
+    }
+}
+
+/// Verifica se o executável ainda está aberto (para encerrar o modo manual
+/// quando o programa vinculado é fechado).
+fn is_program_running(program: &str) -> bool {
+    let target_key = profile_switch::program_key(program);
+    let target_name = profile_switch::file_name_lower(program);
+    let target_is_path = std::path::Path::new(program.trim()).is_file();
+    unsafe {
+        let Ok(snapshot) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else {
+            return true;
+        };
+        let mut entry = PROCESSENTRY32W {
+            dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32,
+            ..Default::default()
+        };
+        let mut found = false;
+        let mut more = Process32FirstW(snapshot, &mut entry).is_ok();
+        while more {
+            let end = entry
+                .szExeFile
+                .iter()
+                .position(|character| *character == 0)
+                .unwrap_or(entry.szExeFile.len());
+            let exe_name = String::from_utf16_lossy(&entry.szExeFile[..end]).to_lowercase();
+            if exe_name == target_name {
+                if !target_is_path {
+                    found = true;
+                    break;
+                }
+                if let Some(path) = process_path(entry.th32ProcessID) {
+                    if profile_switch::program_key(&path) == target_key {
+                        found = true;
+                        break;
+                    }
+                }
+            }
+            entry.dwSize = std::mem::size_of::<PROCESSENTRY32W>() as u32;
+            more = Process32NextW(snapshot, &mut entry).is_ok();
+        }
+        let _ = CloseHandle(snapshot);
+        found
+    }
+}
+
+unsafe extern "system" fn foreground_event_proc(
+    _hook: HWINEVENTHOOK,
+    _event: u32,
+    _hwnd: HWND,
+    _id_object: i32,
+    _id_child: i32,
+    _thread: u32,
+    _time: u32,
+) {
+    let Some(shared) = ENGINE.get() else {
+        return;
+    };
+    let thread_id = shared.hook_thread_id.load(Ordering::Relaxed);
+    if thread_id != 0 {
+        let _ = PostThreadMessageW(thread_id, FOREGROUND_CHANGED_MSG, WPARAM(0), LPARAM(0));
+    }
+}
+
+fn cancel_auto_switch_timer() {
+    unsafe {
+        let _ = KillTimer(None, AUTO_SWITCH_TIMER_ID);
+    }
+}
+
+fn schedule_auto_switch_timer() {
+    unsafe {
+        let _ = KillTimer(None, AUTO_SWITCH_TIMER_ID);
+        let _ = SetTimer(None, AUTO_SWITCH_TIMER_ID, AUTO_SWITCH_DELAY_MS, None);
+    }
+}
+
+/// Reage à mudança de foco: guarda o último programa (fora do Macrit) e
+/// agenda a verificação após ~1 s. Enquanto o Macrit estiver em foco ou a
+/// troca estiver bloqueada, nenhum timer fica ativo.
+fn handle_foreground_change(shared: &EngineShared) {
+    cancel_auto_switch_timer();
+    let (app_in_foreground, program) = query_foreground();
+    if app_in_foreground {
+        return;
+    }
+    if let Some(program) = &program {
+        *shared.last_foreground_program.lock().unwrap() = Some(program.clone());
+    }
+    if shared.auto_switch_blocked_now() {
+        return;
+    }
+    schedule_auto_switch_timer();
+}
+
+/// Chamado quando um bloqueio termina (edição, gravação, captura): se houver
+/// outro programa em foco, reagenda a troca para ~1 s depois.
+fn request_auto_switch_recheck(shared: &EngineShared) {
+    cancel_auto_switch_timer();
+    let (app_in_foreground, program) = query_foreground();
+    if app_in_foreground {
+        return;
+    }
+    if let Some(program) = &program {
+        *shared.last_foreground_program.lock().unwrap() = Some(program.clone());
+    }
+    if shared.auto_switch_blocked_now() {
+        return;
+    }
+    schedule_auto_switch_timer();
+}
+
+fn run_auto_switch_tick(shared: &EngineShared) {
+    let (app_in_foreground, program) = query_foreground();
+    if app_in_foreground {
+        return;
+    }
+    if shared.auto_switch_blocked_now() {
+        return;
+    }
+    let override_state = shared.manual_override.lock().unwrap().clone();
+    let override_alive = override_state
+        .as_ref()
+        .map(|item| is_program_running(&item.program))
+        .unwrap_or(false);
+    shared.apply_auto_switch(program.as_deref(), false, override_alive);
+}
+
 fn run_hooks(shared: Arc<EngineShared>) {
     unsafe {
         // Forces creation of this thread's message queue before other threads
@@ -2532,6 +2924,21 @@ fn run_hooks(shared: Arc<EngineShared>) {
             .hook_thread_id
             .store(GetCurrentThreadId(), Ordering::Relaxed);
         sync_pause_hotkey(&shared, &shared.pause_shortcut_value());
+        // Evento de mudança de foco do Windows, entregue de forma passiva na
+        // fila desta thread (sem polling).
+        let foreground_hook = SetWinEventHook(
+            EVENT_SYSTEM_FOREGROUND,
+            EVENT_SYSTEM_FOREGROUND,
+            None,
+            Some(foreground_event_proc),
+            0,
+            0,
+            WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS,
+        );
+        let has_foreground_hook = !foreground_hook.0.is_null();
+        if has_foreground_hook {
+            handle_foreground_change(&shared);
+        }
         let mut keyboard = SetWindowsHookExW(WH_KEYBOARD_LL, Some(keyboard_proc), None, 0);
         let mouse = SetWindowsHookExW(WH_MOUSE_LL, Some(mouse_proc), None, 0);
         match (&keyboard, &mouse) {
@@ -2562,6 +2969,22 @@ fn run_hooks(shared: Arc<EngineShared>) {
                 sync_pause_hotkey(&shared, &shared.pause_shortcut_value());
                 continue;
             }
+            if msg.message == FOREGROUND_CHANGED_MSG {
+                handle_foreground_change(&shared);
+                continue;
+            }
+            if msg.message == AUTO_SWITCH_RECHECK_MSG {
+                request_auto_switch_recheck(&shared);
+                continue;
+            }
+            if msg.message == WM_TIMER && msg.wParam.0 == AUTO_SWITCH_TIMER_ID {
+                cancel_auto_switch_timer();
+                let shared_tick = shared.clone();
+                thread::spawn(move || {
+                    run_auto_switch_tick(&shared_tick);
+                });
+                continue;
+            }
             if msg.message == WM_HOTKEY && msg.wParam.0 as i32 == PAUSE_HOTKEY_ID {
                 // Evita alternar duas vezes quando o hook já tratou a tecla.
                 // O atalho também funciona durante a gravação; nesse caso os
@@ -2582,6 +3005,9 @@ fn run_hooks(shared: Arc<EngineShared>) {
             }
             let _ = TranslateMessage(&msg);
             DispatchMessageW(&msg);
+        }
+        if has_foreground_hook {
+            let _ = UnhookWinEvent(foreground_hook);
         }
     }
 }
@@ -3343,6 +3769,10 @@ mod tests {
             pause_capture: Mutex::new(ShortcutCaptureState::default()),
             text_field_focused: AtomicBool::new(false),
             pause_hotkey_failure: Mutex::new(None),
+            manual_override: Mutex::new(None),
+            auto_switch_blocked: AtomicBool::new(false),
+            last_foreground_program: Mutex::new(None),
+            profile_saver: None,
             hotkey_ctrl_left: AtomicBool::new(false),
             hotkey_ctrl_right: AtomicBool::new(false),
             hotkey_shift_left: AtomicBool::new(false),
@@ -4983,5 +5413,152 @@ mod tests {
             ]
         );
         assert!(shared.pressed.lock().unwrap().is_empty());
+    }
+
+    fn linked_profile(id: &str, name: &str, programs: &[&str]) -> crate::model::Profile {
+        crate::model::Profile {
+            id: id.into(),
+            name: name.into(),
+            is_default: false,
+            keyboard_size: crate::model::DEFAULT_KEYBOARD_SIZE.into(),
+            keyboard_layout: crate::model::DEFAULT_KEYBOARD_LAYOUT.into(),
+            programs: programs.iter().map(|item| item.to_string()).collect(),
+        }
+    }
+
+    fn data_with_linked_profiles() -> (Arc<Mutex<AppData>>, Arc<EngineShared>) {
+        let (shared, data) = test_shared();
+        let mut guard = data.lock().unwrap();
+        guard.profiles = vec![
+            linked_profile("default", "Default", &[]),
+            linked_profile("games", "Jogos", &[r"C:\Games\game.exe"]),
+            linked_profile("work", "Trabalho", &[r"C:\Work\office.exe"]),
+        ];
+        guard.active_profile_id = "default".into();
+        guard.manual_profile_id = "work".into();
+        drop(guard);
+        (data, shared)
+    }
+
+    #[test]
+    fn auto_switch_stops_running_macros_and_preserves_pause() {
+        let (data, shared) = data_with_linked_profiles();
+        shared.paused.store(true, Ordering::SeqCst);
+        let cancel = Arc::new(CancelToken::new());
+        shared.running.lock().unwrap().insert(
+            "m1".into(),
+            Arc::new(Execution {
+                macro_id: "m1".into(),
+                macro_type: MacroType::Once,
+                cancel: cancel.clone(),
+                physical: "keyboard:30:false".into(),
+            }),
+        );
+        let switched = shared.apply_auto_switch(Some(r"C:\Games\game.exe"), false, false);
+        assert!(switched);
+        assert_eq!(data.lock().unwrap().active_profile_id, "games");
+        assert!(cancel.is_cancelled());
+        assert!(shared.paused.load(Ordering::SeqCst));
+        // Automatic switching never changes the last hand-picked profile.
+        assert_eq!(data.lock().unwrap().manual_profile_id, "work");
+    }
+
+    #[test]
+    fn auto_switch_does_not_switch_when_app_or_blocked_or_recording() {
+        let (data, shared) = data_with_linked_profiles();
+
+        assert!(!shared.apply_auto_switch(Some(r"C:\Games\game.exe"), true, false));
+        assert_eq!(data.lock().unwrap().active_profile_id, "default");
+
+        shared.set_auto_switch_blocked(true);
+        assert!(!shared.apply_auto_switch(Some(r"C:\Games\game.exe"), false, false));
+        assert_eq!(data.lock().unwrap().active_profile_id, "default");
+        shared.set_auto_switch_blocked(false);
+
+        shared.recording.lock().unwrap().active = true;
+        assert!(!shared.apply_auto_switch(Some(r"C:\Games\game.exe"), false, false));
+        assert_eq!(data.lock().unwrap().active_profile_id, "default");
+        shared.recording.lock().unwrap().active = false;
+
+        // Once unblocked, the linked program switches after the timer tick.
+        assert!(shared.apply_auto_switch(Some(r"C:\Games\game.exe"), false, false));
+        assert_eq!(data.lock().unwrap().active_profile_id, "games");
+    }
+
+    #[test]
+    fn unlinked_program_returns_to_last_manual_profile() {
+        let (data, shared) = data_with_linked_profiles();
+        data.lock().unwrap().active_profile_id = "games".into();
+        assert!(shared.apply_auto_switch(Some(r"C:\Other\app.exe"), false, false));
+        assert_eq!(data.lock().unwrap().active_profile_id, "work");
+        // Desktop/no process also counts as no linked program.
+        data.lock().unwrap().active_profile_id = "default".into();
+        assert!(shared.apply_auto_switch(None, false, false));
+        assert_eq!(data.lock().unwrap().active_profile_id, "work");
+    }
+
+    #[test]
+    fn manual_override_wins_until_program_closes_then_link_applies() {
+        let (data, shared) = data_with_linked_profiles();
+        // User had the linked game in the background, opened Macrit and chose
+        // Trabalho by hand.
+        *shared.last_foreground_program.lock().unwrap() = Some(r"C:\Games\game.exe".into());
+        data.lock().unwrap().active_profile_id = "work".into();
+        shared.note_manual_profile_selection();
+        let manual = shared.manual_override().unwrap();
+        assert_eq!(manual.profile_id, "work");
+
+        // Game open: override wins over the link even if active went elsewhere.
+        data.lock().unwrap().active_profile_id = "default".into();
+        assert!(shared.apply_auto_switch(Some(r"C:\Games\game.exe"), false, true));
+        assert_eq!(data.lock().unwrap().active_profile_id, "work");
+        assert!(shared.manual_override().is_some());
+
+        // Game closed: override clears and the automatic link applies.
+        assert!(shared.apply_auto_switch(Some(r"C:\Games\game.exe"), false, false));
+        assert_eq!(data.lock().unwrap().active_profile_id, "games");
+        assert!(shared.manual_override().is_none());
+    }
+
+    #[test]
+    fn choosing_the_automatic_profile_by_hand_leaves_manual_mode() {
+        let (data, shared) = data_with_linked_profiles();
+        *shared.manual_override.lock().unwrap() = Some(ManualOverride {
+            program: r"C:\Games\game.exe".into(),
+            profile_id: "work".into(),
+        });
+        *shared.last_foreground_program.lock().unwrap() = Some(r"C:\Games\game.exe".into());
+        data.lock().unwrap().active_profile_id = "games".into();
+        shared.note_manual_profile_selection();
+        assert!(shared.manual_override().is_none());
+    }
+
+    #[test]
+    fn clear_override_and_delete_profile_cleanup() {
+        let (data, shared) = data_with_linked_profiles();
+        *shared.manual_override.lock().unwrap() = Some(ManualOverride {
+            program: r"C:\Games\game.exe".into(),
+            profile_id: "work".into(),
+        });
+        shared.clear_override_for_profile("games");
+        assert!(shared.manual_override().is_some());
+        shared.clear_override_for_profile("work");
+        assert!(shared.manual_override().is_none());
+
+        *shared.manual_override.lock().unwrap() = Some(ManualOverride {
+            program: r"C:\Games\game.exe".into(),
+            profile_id: "work".into(),
+        });
+        shared.clear_manual_override();
+        assert!(shared.manual_override().is_none());
+
+        let mut guard = data.lock().unwrap();
+        assert!(!guard.delete_profile("games").unwrap());
+        guard.normalize();
+        assert!(guard.profiles.iter().all(|p| p.id != "games"));
+        assert!(guard
+            .profiles
+            .iter()
+            .all(|p| p.programs.iter().all(|program| !program.contains("game.exe"))));
     }
 }

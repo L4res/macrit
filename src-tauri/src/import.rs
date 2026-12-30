@@ -90,6 +90,8 @@ pub struct ImportPreview {
     pub launches: Vec<ImportLaunch>,
     pub system_actions: Vec<ImportSystemAction>,
     pub normalized: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub program_conflicts: Vec<crate::profile_switch::ImportProgramConflict>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -629,6 +631,34 @@ pub fn parse_profile_json(raw: &str) -> Result<ParsedImport, Vec<ImportIssue>> {
         DEFAULT_KEYBOARD_LAYOUT.to_string()
     };
 
+    let mut programs: Vec<String> = Vec::new();
+    if let Some(programs_value) = root.get("programs") {
+        match programs_value.as_array() {
+            Some(values) => {
+                for value in values {
+                    match value.as_str() {
+                        Some(text) => {
+                            let trimmed = text.trim();
+                            if trimmed.is_empty() {
+                                continue;
+                            }
+                            if trimmed.chars().count() > MAX_LAUNCH_PATH_CHARS {
+                                issues.push(invalid("import.textTooLong", "perfil.programs"));
+                            } else {
+                                programs.push(trimmed.to_string());
+                            }
+                        }
+                        None => issues.push(invalid("import.invalidField", "programs")),
+                    }
+                }
+            }
+            None => issues.push(invalid("import.invalidField", "programs")),
+        }
+    }
+    programs = crate::profile_switch::sanitize_programs(
+        programs.iter().map(|program| program.as_str()),
+    );
+
     let mut profile_name = None;
     if let Some(name) = name {
         profile_name = trimmed_limited(
@@ -748,6 +778,7 @@ pub fn parse_profile_json(raw: &str) -> Result<ParsedImport, Vec<ImportIssue>> {
     file.profile.name = profile_name.unwrap_or_else(|| "Perfil".to_string());
     file.profile.keyboard_size = keyboard_size;
     file.profile.keyboard_layout = keyboard_layout;
+    file.profile.programs = programs;
 
     let mut normalized = Vec::new();
     if adjusted_infinite > 0 {
@@ -806,6 +837,7 @@ pub fn prepare_for_save(
         is_default: false,
         keyboard_size: parsed.profile.keyboard_size.clone(),
         keyboard_layout: parsed.profile.keyboard_layout.clone(),
+        programs: parsed.profile.programs.clone(),
     };
     let profile_id = profile.id.clone();
     // Macro IDs are regenerated too. The engine looks macros up by ID, so
@@ -872,6 +904,7 @@ pub fn preview(token: String, parsed: &ParsedImport) -> ImportPreview {
         launches,
         system_actions,
         normalized: parsed.normalized.clone(),
+        program_conflicts: Vec::new(),
     }
 }
 
@@ -1502,5 +1535,31 @@ mod tests {
         let prepared = prepare_for_save(&parsed, "Jogos").unwrap();
         assert_ne!(prepared.profile.id, "p1");
         assert_ne!(prepared.profile.id, "default");
+    }
+
+    #[test]
+    fn imported_programs_are_validated_and_kept_in_prepared_profile() {
+        let raw = valid_file().replace(
+            "\"macroOrder\"",
+            "\"programs\": [\"C:\\\\Games\\\\game.exe\", \"\", \"C:\\\\Other\\\\x.exe\"],\n                \"macroOrder\"",
+        );
+        let parsed = parse_profile_json(&raw).unwrap();
+        assert_eq!(
+            parsed.profile.programs,
+            vec![r"C:\Games\game.exe".to_string(), r"C:\Other\x.exe".to_string()]
+        );
+        let prepared = prepare_for_save(&parsed, "Jogos").unwrap();
+        assert_eq!(prepared.profile.programs, parsed.profile.programs);
+
+        let bad_type = valid_file().replace(
+            "\"macroOrder\"",
+            "\"programs\": \"C:\\\\Games\\\\game.exe\",\n                \"macroOrder\"",
+        );
+        assert!(parse_profile_json(&bad_type).is_err());
+        let bad_item = valid_file().replace(
+            "\"macroOrder\"",
+            "\"programs\": [42],\n                \"macroOrder\"",
+        );
+        assert!(parse_profile_json(&bad_item).is_err());
     }
 }

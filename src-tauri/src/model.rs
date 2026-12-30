@@ -432,6 +432,10 @@ pub struct Profile {
     pub keyboard_size: String,
     #[serde(default = "default_keyboard_layout")]
     pub keyboard_layout: String,
+    /// Executable paths linked to this profile. Optional so old profile files
+    /// keep opening unchanged; a program belongs to at most one profile.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub programs: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -482,6 +486,9 @@ pub struct AppData {
     pub macro_sound_volume: u8,
     #[serde(default = "default_sound_volume")]
     pub macro_sound_last_volume: u8,
+    /// Last profile chosen by hand (never changed by automatic switching).
+    #[serde(default)]
+    pub manual_profile_id: String,
 }
 
 /// Small index stored in `settings.json`. It deliberately does not duplicate
@@ -531,6 +538,8 @@ pub struct SettingsFile {
         skip_serializing_if = "Option::is_none"
     )]
     pub macro_sound_last_volume: Option<u8>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub manual_profile_id: String,
 }
 
 impl Default for SettingsFile {
@@ -548,6 +557,7 @@ impl Default for SettingsFile {
             sound_last_volume: None,
             macro_sound_volume: None,
             macro_sound_last_volume: None,
+            manual_profile_id: String::new(),
         }
     }
 }
@@ -610,6 +620,7 @@ impl AppData {
                 is_default: false,
                 keyboard_size: default_keyboard_size(),
                 keyboard_layout: default_keyboard_layout(),
+                programs: Vec::new(),
             }],
             active_profile_id: DEFAULT_PROFILE_ID.to_string(),
             macros: Vec::new(),
@@ -623,6 +634,7 @@ impl AppData {
             sound_last_volume: DEFAULT_SOUND_VOLUME,
             macro_sound_volume: DEFAULT_SOUND_VOLUME,
             macro_sound_last_volume: DEFAULT_SOUND_VOLUME,
+            manual_profile_id: String::new(),
         }
     }
 }
@@ -689,6 +701,9 @@ impl AppData {
         };
         let was_active = self.active_profile_id == profile_id;
         self.profiles.remove(index);
+        if self.manual_profile_id == profile_id {
+            self.manual_profile_id.clear();
+        }
         self.macros.retain(|m| m.profile_id != profile_id);
         self.bindings.retain(|b| b.profile_id != profile_id);
         if was_active {
@@ -772,11 +787,26 @@ impl AppData {
             profile.is_default = false;
             profile.keyboard_size = normalize_keyboard_size(&profile.keyboard_size);
             profile.keyboard_layout = normalize_keyboard_layout(&profile.keyboard_layout);
+            let mut seen_programs = HashSet::new();
+            profile.programs.retain_mut(|program| {
+                let trimmed = program.trim().to_string();
+                if trimmed.is_empty() || !seen_programs.insert(trimmed.to_lowercase()) {
+                    return false;
+                }
+                *program = trimmed;
+                true
+            });
         }
         if self.profiles.is_empty() {
             self.active_profile_id.clear();
-        } else if !self.profiles.iter().any(|p| p.id == self.active_profile_id) {
-            self.active_profile_id = self.profiles[0].id.clone();
+            self.manual_profile_id.clear();
+        } else {
+            if !self.profiles.iter().any(|p| p.id == self.active_profile_id) {
+                self.active_profile_id = self.profiles[0].id.clone();
+            }
+            if !self.profiles.iter().any(|p| p.id == self.manual_profile_id) {
+                self.manual_profile_id.clear();
+            }
         }
 
         let profile_ids: HashSet<String> = self.profiles.iter().map(|p| p.id.clone()).collect();
@@ -813,6 +843,15 @@ impl AppData {
     }
 }
 
+/// Runtime-only manual override: while the linked program stays open, its
+/// automatically chosen profile is replaced by the one chosen by hand.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ManualOverride {
+    pub program: String,
+    pub profile_id: String,
+}
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PublicState {
@@ -830,6 +869,8 @@ pub struct PublicState {
     pub sound_last_volume: u8,
     pub macro_sound_volume: u8,
     pub macro_sound_last_volume: u8,
+    pub manual_profile_id: String,
+    pub manual_profile_override: Option<ManualOverride>,
     #[serde(default)]
     pub warnings: Vec<StartupWarning>,
 }
@@ -1040,6 +1081,7 @@ mod tests {
             is_default: false,
             keyboard_size: "80".into(),
             keyboard_layout: "usQwerty".into(),
+            programs: Vec::new(),
         });
         data.macros.push(Macro {
             id: "m1".into(),
@@ -1155,6 +1197,7 @@ mod tests {
             is_default: false,
             keyboard_size: "100".into(),
             keyboard_layout: "abnt2".into(),
+            programs: Vec::new(),
         });
         let active = data.active_profile_id.clone();
         let macros = serde_json::to_value(&data.macros).unwrap();
@@ -1483,6 +1526,7 @@ mod tests {
             is_default: false,
             keyboard_size: "100".into(),
             keyboard_layout: "abnt2".into(),
+            programs: Vec::new(),
         });
         data.macros.push(Macro {
             id: "m-default".into(),
@@ -1602,5 +1646,41 @@ mod tests {
         assert!(keys::is_known_keyboard_id(&binding.button_id));
         assert_eq!(keys::vk_from_id("MetaRight"), Some(0x5C));
         assert_eq!(keys::id_from_vk(0x5C), "MetaRight");
+    }
+
+    #[test]
+    fn profile_programs_are_optional_normalized_and_removed_with_the_profile() {
+        // Old profile file without the optional field still opens.
+        let old: Profile = serde_json::from_str(
+            r#"{"id":"p1","name":"Old","isDefault":false,"keyboardSize":"100","keyboardLayout":"abnt2"}"#,
+        )
+        .unwrap();
+        assert!(old.programs.is_empty());
+
+        let mut data = AppData::default();
+        data.manual_profile_id = "missing".into();
+        data.normalize();
+        assert!(data.manual_profile_id.is_empty());
+
+        data.profiles.push(Profile {
+            id: "p1".into(),
+            name: "Games".into(),
+            is_default: false,
+            keyboard_size: "100".into(),
+            keyboard_layout: "abnt2".into(),
+            programs: vec![" C:\\Games\\game.exe ".into(), "".into(), "c:\\games\\GAME.EXE".into()],
+        });
+        data.manual_profile_id = "p1".into();
+        data.normalize();
+        assert_eq!(data.manual_profile_id, "p1");
+        assert_eq!(data.profiles[1].programs, vec![r"C:\Games\game.exe".to_string()]);
+
+        data.delete_profile("p1").unwrap();
+        assert!(data.manual_profile_id.is_empty());
+        assert!(data.profiles.iter().all(|profile| profile.id != "p1"));
+        assert!(data
+            .profiles
+            .iter()
+            .all(|profile| profile.programs.is_empty()));
     }
 }

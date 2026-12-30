@@ -108,6 +108,7 @@ fn build_export_file(
             is_default: false,
             keyboard_size: profile.keyboard_size.clone(),
             keyboard_layout: profile.keyboard_layout.clone(),
+            programs: profile.programs.clone(),
         },
         macro_order,
         macros,
@@ -373,6 +374,10 @@ mod tests {
         let mut data = default_data();
         add_macro(&mut data, "m1", "Abrir jogo", Some("C:\\Jogos\\jogo.exe"));
         add_macro(&mut data, "m2", "Sistema", None);
+        data.profiles[0].programs = vec![
+            "C:\\Jogos\\jogo.exe".to_string(),
+            "C:\\Tools\\tool.exe".to_string(),
+        ];
         data.bindings.push(Binding {
             profile_id: DEFAULT_PROFILE_ID.to_string(),
             device: Device::Keyboard,
@@ -396,6 +401,13 @@ mod tests {
         assert_eq!(file.macro_order, vec!["m1", "m2"]);
         assert_eq!(file.macros.len(), 2);
         assert_eq!(file.bindings.len(), 1);
+        assert_eq!(
+            file.profile.programs,
+            vec![
+                "C:\\Jogos\\jogo.exe".to_string(),
+                "C:\\Tools\\tool.exe".to_string()
+            ]
+        );
         // O perfil de origem não é alterado.
         assert_eq!(data.profiles[0].id, DEFAULT_PROFILE_ID);
         assert!(!data.profiles[0].is_default);

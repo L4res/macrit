@@ -122,6 +122,15 @@ function testPageHtml() {
       if (profile) profile.name = args.name;
       return null;
     }
+    if (command === "update_profile") {
+      const profile = state.profiles.find((item) => item.id === args.profileId);
+      if (profile) {
+        profile.name = args.name;
+        profile.programs = Array.isArray(args.programs) ? args.programs.slice() : [];
+      }
+      return null;
+    }
+    if (command === "profile_program_conflicts") return [];
     if (command === "set_settings") {
       state.closeToTray = Boolean(args.closeToTray);
       state.startWithWindows = Boolean(args.startWithWindows);

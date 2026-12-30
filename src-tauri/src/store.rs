@@ -522,6 +522,7 @@ fn load_new_format(root: &Path, warnings: &mut Vec<StartupWarning>) -> Result<Ap
         macro_sound_last_volume: settings
             .macro_sound_last_volume
             .unwrap_or(DEFAULT_SOUND_VOLUME),
+        manual_profile_id: settings.manual_profile_id,
     };
     if data.normalize() > 0 {
         warnings.push(StartupWarning::new("infiniteDelayNormalized"));
@@ -878,6 +879,7 @@ fn save_to(
         sound_last_volume: Some(data.sound_last_volume),
         macro_sound_volume: Some(data.macro_sound_volume),
         macro_sound_last_volume: Some(data.macro_sound_last_volume),
+        manual_profile_id: data.manual_profile_id.clone(),
     };
     write_json_atomic(&settings_file(root), &settings)?;
 
@@ -1033,6 +1035,7 @@ fn save_imported_profile_to(root: &Path, data: &AppData, profile: &Profile) -> R
         sound_last_volume: Some(data.sound_last_volume),
         macro_sound_volume: Some(data.macro_sound_volume),
         macro_sound_last_volume: Some(data.macro_sound_last_volume),
+        manual_profile_id: data.manual_profile_id.clone(),
     };
     if let Err(error) = write_json_atomic(&settings_file(root), &settings) {
         let _ = remove_with_retry(&target);
@@ -1077,6 +1080,7 @@ mod tests {
             is_default: false,
             keyboard_size: DEFAULT_KEYBOARD_SIZE.into(),
             keyboard_layout: DEFAULT_KEYBOARD_LAYOUT.into(),
+            programs: Vec::new(),
         }
     }
 
@@ -1988,6 +1992,48 @@ mod tests {
     }
 
     #[test]
+    fn linked_programs_and_manual_profile_persist_and_old_files_still_open() {
+        let root = temp_root();
+        let mut data = AppData::fresh("pt-BR");
+        data.profiles[0].programs = vec![r"C:\Games\game.exe".to_string()];
+        data.manual_profile_id = data.profiles[0].id.clone();
+        save_to(&root, &data, true).unwrap();
+
+        let (loaded, _) = load_from(&root);
+        assert_eq!(loaded.profiles[0].programs, vec![r"C:\Games\game.exe".to_string()]);
+        assert_eq!(loaded.manual_profile_id, data.manual_profile_id);
+
+        // settings.json without manualProfileId and profile without programs
+        // (older versions) continue to load.
+        let settings_raw = fs::read_to_string(settings_file(&root)).unwrap();
+        let mut settings_value: serde_json::Value =
+            serde_json::from_str(&settings_raw).unwrap();
+        settings_value
+            .as_object_mut()
+            .unwrap()
+            .remove("manualProfileId");
+        fs::write(
+            settings_file(&root),
+            serde_json::to_string_pretty(&settings_value).unwrap(),
+        )
+        .unwrap();
+        for entry in fs::read_dir(profiles_dir(&root)).unwrap() {
+            let path = entry.unwrap().path();
+            if path.extension().and_then(|ext| ext.to_str()) != Some("json") {
+                continue;
+            }
+            let raw = fs::read_to_string(&path).unwrap();
+            let mut value: serde_json::Value = serde_json::from_str(&raw).unwrap();
+            value.as_object_mut().unwrap().remove("programs");
+            fs::write(&path, serde_json::to_string_pretty(&value).unwrap()).unwrap();
+        }
+        let (legacy, _) = load_from(&root);
+        assert!(legacy.manual_profile_id.is_empty());
+        assert!(legacy.profiles[0].programs.is_empty());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn reordered_profiles_persist_across_reopen() {
         let root = temp_root();
         let mut data = AppData::fresh("pt-BR");
@@ -1998,6 +2044,7 @@ mod tests {
                 is_default: false,
                 keyboard_size: "100".into(),
                 keyboard_layout: "abnt2".into(),
+                programs: Vec::new(),
             });
         }
         data.reorder_profiles(&["p2".into(), "p1".into(), "default".into()])
