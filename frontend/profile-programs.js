@@ -60,6 +60,26 @@
     return sanitizePrograms(list);
   }
 
+  function searchText(value) {
+    return String(value ?? "")
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .toLocaleLowerCase()
+      .trim();
+  }
+
+  // Busca por nome do .exe ou título da janela, sem diferenciar maiúsculas ou
+  // acentos. Cada palavra digitada precisa aparecer em algum dos dois campos.
+  function filterOpenPrograms(items, query) {
+    const list = Array.isArray(items) ? items : [];
+    const terms = searchText(query).split(/\s+/).filter(Boolean);
+    if (!terms.length) return list.slice();
+    return list.filter((item) => {
+      const haystack = `${searchText(item?.name)} ${searchText(item?.title)}`;
+      return terms.every((term) => haystack.includes(term));
+    });
+  }
+
   window.MacritProfilePrograms = {
     basename,
     normalizePathKey,
@@ -68,5 +88,6 @@
     displayName,
     addProgram,
     removeProgram,
+    filterOpenPrograms,
   };
 })();

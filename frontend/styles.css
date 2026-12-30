@@ -4852,6 +4852,15 @@ dialog.modal-backdrop {
   margin-top: 14px;
 }
 
+/* Mesmo tamanho, peso e cor do título do modal ("Editar perfil"). */
+.profile-programs-title {
+  font-family: var(--font-display);
+  font-size: 18px;
+  font-weight: 700;
+  color: var(--on-surface);
+  line-height: 1.25;
+}
+
 .program-list {
   display: flex;
   flex-direction: column;
@@ -4905,11 +4914,116 @@ dialog.modal-backdrop {
 .program-empty {
   margin: 0;
   color: var(--on-surface-variant);
-  font-size: 12px;
+  font-size: 11px;
+  line-height: 1.45;
 }
 
 .program-actions {
   display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.open-programs-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+  border: 1px solid var(--outline-variant);
+  border-radius: var(--radius);
+  background: var(--surface-container);
+}
+
+.open-programs-panel[hidden] {
+  display: none;
+}
+
+.open-programs-toolbar {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.open-programs-search {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.open-programs-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 220px;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.open-programs-list[hidden],
+.open-programs-status[hidden] {
+  display: none;
+}
+
+.open-program-row {
+  margin: 0;
+}
+
+.open-program-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  width: 100%;
+  padding: 7px 8px;
+  border: 1px solid transparent;
+  border-radius: var(--radius);
+  background: transparent;
+  color: var(--on-surface);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.open-program-item:hover:not(:disabled),
+.open-program-item:focus-visible {
+  border-color: var(--outline-variant);
+  background: var(--surface-high);
+}
+
+.open-program-item:disabled {
+  cursor: not-allowed;
+  opacity: 0.65;
+}
+
+.open-program-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.open-program-name {
+  overflow: hidden;
+  color: var(--on-surface);
+  font-size: 12px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.open-program-title,
+.open-program-reason {
+  overflow: hidden;
+  color: var(--on-surface-variant);
+  font-size: 11px;
+  line-height: 1.4;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.open-program-reason {
+  color: var(--error);
+  white-space: normal;
 }
 
 .program-conflicts {

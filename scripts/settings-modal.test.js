@@ -1,4 +1,4 @@
-/*
+﻿/*
  * Headless regression test for the redesigned Settings dialog:
  * sidebar navigation + Aparência / Geral / Atalho e sons areas, fixed height,
  * theme tiles in a 5-column grid, segmented language selector, sound lines,
@@ -79,6 +79,8 @@ function initialState() {
     soundLastVolume: 50,
     macroSoundVolume: 50,
     macroSoundLastVolume: 50,
+    profileSoundVolume: 50,
+    profileSoundLastVolume: 50,
     pauseShortcut: { ctrl: true, alt: false, shift: true, key: "KeyM" },
     warnings: [],
   };
@@ -97,7 +99,7 @@ function testPageHtml() {
     if (command === "set_ui_language") return null;
     if (command === "set_settings") return { closeToTray: Boolean(args.closeToTray), startWithWindows: Boolean(args.startWithWindows) };
     if (command === "set_sound_settings") {
-      for (const key of ["soundVolume", "soundLastVolume", "macroSoundVolume", "macroSoundLastVolume"]) {
+      for (const key of ["soundVolume", "soundLastVolume", "macroSoundVolume", "macroSoundLastVolume", "profileSoundVolume", "profileSoundLastVolume"]) {
         if (key in args) state[key] = args[key];
       }
       return null;
@@ -500,10 +502,10 @@ test("settings dialog uses the two-column layout with fixed height, tiles, segme
     assert.deepEqual(shortcutSound.keycaps, ["Ctrl", "Shift", "M"]);
     assert.equal(shortcutSound.resetHidden, true, "reset only shows when shortcut is not default");
     assert.equal(shortcutSound.soundSectionTitle, "Sons");
-    assert.deepEqual(shortcutSound.lineTitles, ["Pausar e retomar", "Ativar macro"]);
-    assert.equal(shortcutSound.lineCount, 2);
-    assert.deepEqual(shortcutSound.testIcons, [1, 1]);
-    assert.deepEqual(shortcutSound.testTexts, ["", ""]);
+    assert.deepEqual(shortcutSound.lineTitles, ["Pausar e retomar", "Ativar macro", "Trocar perfil"]);
+    assert.equal(shortcutSound.lineCount, 3);
+    assert.deepEqual(shortcutSound.testIcons, [1, 1, 1]);
+    assert.deepEqual(shortcutSound.testTexts, ["", "", ""]);
     const shortcutLayout = await evaluate(cdp, layoutSnapshot());
     assert.ok(Math.abs(shortcutLayout.height - fixedHeight) < 0.5, "height must not jump between areas");
     assert.equal(shortcutLayout.panelOverflowX, 0);

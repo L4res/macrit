@@ -1,4 +1,4 @@
-/*
+﻿/*
  * Headless regression tests for overlay layering with native modal dialogs:
  * toasts stay visible in the top layer above a modal/settings dialog, menus
  * close cleanly when a dialog opens and keep working afterwards, and controls
@@ -79,6 +79,8 @@ function initialState() {
     soundLastVolume: 50,
     macroSoundVolume: 50,
     macroSoundLastVolume: 50,
+    profileSoundVolume: 50,
+    profileSoundLastVolume: 50,
     pauseShortcut: { ctrl: true, alt: false, shift: true, key: "KeyM" },
     warnings: [],
   };

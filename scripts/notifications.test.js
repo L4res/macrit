@@ -20,22 +20,25 @@ const i18n = Object.fromEntries(
   }),
 );
 
-test("Notifications section and both independent lines exist in all languages", () => {
+test("Notifications section and all three independent lines exist in all languages", () => {
   const expected = {
     "pt-BR": {
       section: "Sons",
       pause: "Pausar e retomar",
       macro: "Ativar macro",
+      profile: "Trocar perfil",
     },
     es: {
       section: "Sonidos",
       pause: "Pausar y reanudar",
       macro: "Activar macro",
+      profile: "Cambiar de perfil",
     },
     en: {
       section: "Sounds",
       pause: "Pause and resume",
       macro: "Macro activation",
+      profile: "Profile switch",
     },
   };
   for (const language of languages) {
@@ -43,19 +46,24 @@ test("Notifications section and both independent lines exist in all languages", 
     assert.equal(strings["settings.notification"], expected[language].section);
     assert.equal(strings["settings.sound.pause.title"], expected[language].pause);
     assert.equal(strings["settings.sound.macro.title"], expected[language].macro);
+    assert.equal(strings["settings.sound.profile.title"], expected[language].profile);
     assert.ok(strings["settings.sound.pause.desc"]);
     assert.ok(strings["settings.sound.macro.desc"]);
+    assert.ok(strings["settings.sound.profile.desc"]);
   }
 });
 
-test("both sound lines reuse the same component and alternate between their two cues", () => {
+test("all sound lines reuse the same component and keep their cues", () => {
   assert.match(appJs, /const SOUND_LINES = \[/);
   assert.match(appJs, /SOUND_LINES\.map\(soundLineMarkup\)/);
   assert.match(appJs, /testKinds: \["resume", "pause"\]/);
   assert.match(appJs, /testKinds: \["macro_activate", "macro_deactivate"\]/);
+  assert.match(appJs, /testKinds: \["profile_switch"\]/);
   assert.match(appJs, /macroSoundVolume: S\.macroSoundVolume/);
   assert.match(appJs, /macroSoundLastVolume: S\.macroSoundLastVolume/);
-  assert.match(appJs, /const soundTestIndices = \{ pause: 0, macro: 0 \};/);
+  assert.match(appJs, /profileSoundVolume: S\.profileSoundVolume/);
+  assert.match(appJs, /profileSoundLastVolume: S\.profileSoundLastVolume/);
+  assert.match(appJs, /const soundTestIndices = \{ pause: 0, macro: 0, profile: 0 \};/);
   assert.match(appJs, /const index = soundTestIndices\[line\.id\];/);
   assert.match(appJs, /const kind = line\.testKinds\[index\];/);
   assert.match(
@@ -88,6 +96,7 @@ test("test_sound plays one cue at a time using the line volume", () => {
     ["pause", "Cue::Pause"],
     ["macro_activate", "Cue::MacroActivate"],
     ["macro_deactivate", "Cue::MacroDeactivate"],
+    ["profile_switch", "Cue::ProfileSwitch"],
   ]) {
     assert.match(libRs, new RegExp(`"${kind}" => sound::${cue}`));
   }
@@ -96,6 +105,7 @@ test("test_sound plays one cue at a time using the line volume", () => {
     engineRs,
     /Cue::MacroActivate \| Cue::MacroDeactivate => data\.macro_sound_volume/,
   );
+  assert.match(engineRs, /Cue::ProfileSwitch => data\.profile_sound_volume/);
   assert.match(engineRs, /sound::play_async\(cue, volume\);/);
   assert.doesNotMatch(soundRs, /play_test_sequence_async|play_macro_test_sequence_async/);
 });

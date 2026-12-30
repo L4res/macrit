@@ -486,6 +486,10 @@ pub struct AppData {
     pub macro_sound_volume: u8,
     #[serde(default = "default_sound_volume")]
     pub macro_sound_last_volume: u8,
+    #[serde(default = "default_sound_volume")]
+    pub profile_sound_volume: u8,
+    #[serde(default = "default_sound_volume")]
+    pub profile_sound_last_volume: u8,
     /// Last profile chosen by hand (never changed by automatic switching).
     #[serde(default)]
     pub manual_profile_id: String,
@@ -538,6 +542,18 @@ pub struct SettingsFile {
         skip_serializing_if = "Option::is_none"
     )]
     pub macro_sound_last_volume: Option<u8>,
+    #[serde(
+        default,
+        deserialize_with = "deserialize_optional_sound_volume",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub profile_sound_volume: Option<u8>,
+    #[serde(
+        default,
+        deserialize_with = "deserialize_optional_sound_last_volume",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub profile_sound_last_volume: Option<u8>,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub manual_profile_id: String,
 }
@@ -557,6 +573,8 @@ impl Default for SettingsFile {
             sound_last_volume: None,
             macro_sound_volume: None,
             macro_sound_last_volume: None,
+            profile_sound_volume: None,
+            profile_sound_last_volume: None,
             manual_profile_id: String::new(),
         }
     }
@@ -634,6 +652,8 @@ impl AppData {
             sound_last_volume: DEFAULT_SOUND_VOLUME,
             macro_sound_volume: DEFAULT_SOUND_VOLUME,
             macro_sound_last_volume: DEFAULT_SOUND_VOLUME,
+            profile_sound_volume: DEFAULT_SOUND_VOLUME,
+            profile_sound_last_volume: DEFAULT_SOUND_VOLUME,
             manual_profile_id: String::new(),
         }
     }
@@ -869,6 +889,8 @@ pub struct PublicState {
     pub sound_last_volume: u8,
     pub macro_sound_volume: u8,
     pub macro_sound_last_volume: u8,
+    pub profile_sound_volume: u8,
+    pub profile_sound_last_volume: u8,
     pub manual_profile_id: String,
     pub manual_profile_override: Option<ManualOverride>,
     #[serde(default)]

@@ -522,6 +522,12 @@ fn load_new_format(root: &Path, warnings: &mut Vec<StartupWarning>) -> Result<Ap
         macro_sound_last_volume: settings
             .macro_sound_last_volume
             .unwrap_or(DEFAULT_SOUND_VOLUME),
+        profile_sound_volume: settings
+            .profile_sound_volume
+            .unwrap_or(DEFAULT_SOUND_VOLUME),
+        profile_sound_last_volume: settings
+            .profile_sound_last_volume
+            .unwrap_or(DEFAULT_SOUND_VOLUME),
         manual_profile_id: settings.manual_profile_id,
     };
     if data.normalize() > 0 {
@@ -879,6 +885,8 @@ fn save_to(
         sound_last_volume: Some(data.sound_last_volume),
         macro_sound_volume: Some(data.macro_sound_volume),
         macro_sound_last_volume: Some(data.macro_sound_last_volume),
+        profile_sound_volume: Some(data.profile_sound_volume),
+        profile_sound_last_volume: Some(data.profile_sound_last_volume),
         manual_profile_id: data.manual_profile_id.clone(),
     };
     write_json_atomic(&settings_file(root), &settings)?;
@@ -1035,6 +1043,8 @@ fn save_imported_profile_to(root: &Path, data: &AppData, profile: &Profile) -> R
         sound_last_volume: Some(data.sound_last_volume),
         macro_sound_volume: Some(data.macro_sound_volume),
         macro_sound_last_volume: Some(data.macro_sound_last_volume),
+        profile_sound_volume: Some(data.profile_sound_volume),
+        profile_sound_last_volume: Some(data.profile_sound_last_volume),
         manual_profile_id: data.manual_profile_id.clone(),
     };
     if let Err(error) = write_json_atomic(&settings_file(root), &settings) {
@@ -1787,10 +1797,14 @@ mod tests {
         assert_eq!(data.sound_last_volume, DEFAULT_SOUND_VOLUME);
         assert_eq!(data.macro_sound_volume, DEFAULT_SOUND_VOLUME);
         assert_eq!(data.macro_sound_last_volume, DEFAULT_SOUND_VOLUME);
+        assert_eq!(data.profile_sound_volume, DEFAULT_SOUND_VOLUME);
+        assert_eq!(data.profile_sound_last_volume, DEFAULT_SOUND_VOLUME);
         data.sound_volume = 80;
         data.sound_last_volume = 65;
         data.macro_sound_volume = 35;
         data.macro_sound_last_volume = 45;
+        data.profile_sound_volume = 70;
+        data.profile_sound_last_volume = 55;
         save_to(&root, &data, true).unwrap();
 
         // The optional fields live in settings.json, not in profiles.
@@ -1799,6 +1813,8 @@ mod tests {
         assert!(raw.contains("soundLastVolume"));
         assert!(raw.contains("macroSoundVolume"));
         assert!(raw.contains("macroSoundLastVolume"));
+        assert!(raw.contains("profileSoundVolume"));
+        assert!(raw.contains("profileSoundLastVolume"));
         assert!(!fs::read_to_string(profile_path(&root, DEFAULT_PROFILE_ID))
             .unwrap()
             .contains("soundVolume"));
@@ -1809,6 +1825,8 @@ mod tests {
         assert_eq!(loaded.sound_last_volume, 65);
         assert_eq!(loaded.macro_sound_volume, 35);
         assert_eq!(loaded.macro_sound_last_volume, 45);
+        assert_eq!(loaded.profile_sound_volume, 70);
+        assert_eq!(loaded.profile_sound_last_volume, 55);
 
         // Missing fields: defaults without bumping the file version.
         fs::write(
@@ -1821,11 +1839,13 @@ mod tests {
         assert_eq!(loaded.sound_last_volume, DEFAULT_SOUND_VOLUME);
         assert_eq!(loaded.macro_sound_volume, DEFAULT_SOUND_VOLUME);
         assert_eq!(loaded.macro_sound_last_volume, DEFAULT_SOUND_VOLUME);
+        assert_eq!(loaded.profile_sound_volume, DEFAULT_SOUND_VOLUME);
+        assert_eq!(loaded.profile_sound_last_volume, DEFAULT_SOUND_VOLUME);
 
         // Invalid values: fall back to default without corrupting the index.
         fs::write(
             settings_file(&root),
-            r#"{"version":1,"activeProfileId":"default","soundVolume":500,"soundLastVolume":-3,"macroSoundVolume":500,"macroSoundLastVolume":0}"#,
+            r#"{"version":1,"activeProfileId":"default","soundVolume":500,"soundLastVolume":-3,"macroSoundVolume":500,"macroSoundLastVolume":0,"profileSoundVolume":500,"profileSoundLastVolume":0}"#,
         )
         .unwrap();
         let (loaded, warnings) = load_from(&root);
@@ -1834,6 +1854,8 @@ mod tests {
         assert_eq!(loaded.sound_last_volume, DEFAULT_SOUND_VOLUME);
         assert_eq!(loaded.macro_sound_volume, DEFAULT_SOUND_VOLUME);
         assert_eq!(loaded.macro_sound_last_volume, DEFAULT_SOUND_VOLUME);
+        assert_eq!(loaded.profile_sound_volume, DEFAULT_SOUND_VOLUME);
+        assert_eq!(loaded.profile_sound_last_volume, DEFAULT_SOUND_VOLUME);
         fs::remove_dir_all(root).unwrap();
     }
 

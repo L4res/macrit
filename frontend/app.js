@@ -193,6 +193,8 @@
     soundLastVolume: 50,
     macroSoundVolume: 50,
     macroSoundLastVolume: 50,
+    profileSoundVolume: 50,
+    profileSoundLastVolume: 50,
     shownWarnings: new Set(),
     appVersion: "",
     updateDialogOpen: false,
@@ -1115,10 +1117,10 @@
 
   const SOUND_DEFAULT_VOLUME = 50;
   let soundSaveTimer = null;
-  const soundTestTimers = { pause: null, macro: null };
-  const soundTestIndices = { pause: 0, macro: 0 };
+  const soundTestTimers = { pause: null, macro: null, profile: null };
+  const soundTestIndices = { pause: 0, macro: 0, profile: 0 };
 
-  // As duas linhas independentes de Notificações usam o mesmo componente.
+  // As três linhas independentes de Notificações usam o mesmo componente.
   const SOUND_LINES = [
     {
       id: "pause",
@@ -1136,6 +1138,15 @@
       volumeField: "macroSoundVolume",
       lastField: "macroSoundLastVolume",
       testKinds: ["macro_activate", "macro_deactivate"],
+      testMs: 450,
+    },
+    {
+      id: "profile",
+      titleKey: "settings.sound.profile.title",
+      descKey: "settings.sound.profile.desc",
+      volumeField: "profileSoundVolume",
+      lastField: "profileSoundLastVolume",
+      testKinds: ["profile_switch"],
       testMs: 450,
     },
   ];
@@ -1186,6 +1197,8 @@
       soundLastVolume: S.soundLastVolume,
       macroSoundVolume: S.macroSoundVolume,
       macroSoundLastVolume: S.macroSoundLastVolume,
+      profileSoundVolume: S.profileSoundVolume,
+      profileSoundLastVolume: S.profileSoundLastVolume,
     }).catch(() => {});
   }
 
@@ -2075,6 +2088,8 @@
     S.soundLastVolume = normalizeSoundLastVolume(state.soundLastVolume);
     S.macroSoundVolume = normalizeSoundVolume(state.macroSoundVolume);
     S.macroSoundLastVolume = normalizeSoundLastVolume(state.macroSoundLastVolume);
+    S.profileSoundVolume = normalizeSoundVolume(state.profileSoundVolume);
+    S.profileSoundLastVolume = normalizeSoundLastVolume(state.profileSoundLastVolume);
     (state.warnings || []).forEach((warning) => {
       const key = `${warning.code}:${warning.name || ""}`;
       if (S.shownWarnings.has(key)) return;
@@ -2148,12 +2163,21 @@
 
   function profileProgramsMarkup() {
     return `<div class="field profile-programs-field">
-        <span class="field-label">${esc(t("profileDialog.programsLabel"))}</span>
+        <span class="profile-programs-title">${esc(t("profileDialog.programsLabel"))}</span>
         <p class="field-hint">${esc(t("profileDialog.programsHint"))}</p>
         <ul class="program-list" data-program-list hidden></ul>
         <p class="program-empty" data-program-empty>${esc(t("profileDialog.programsEmpty"))}</p>
         <div class="program-actions">
           <button type="button" class="btn btn-sm" id="pick-profile-program">${icon("folder_open")} <span>${esc(t("profileDialog.pickProgram"))}</span></button>
+          <button type="button" class="btn btn-sm" id="open-profile-programs" aria-expanded="false" aria-controls="open-programs-panel">${icon("list")} <span>${esc(t("profileDialog.openPrograms"))}</span></button>
+        </div>
+        <div class="open-programs-panel" id="open-programs-panel" data-open-programs hidden>
+          <div class="open-programs-toolbar">
+            <input type="search" class="input open-programs-search" data-open-programs-search placeholder="${esc(t("profileDialog.openProgramsSearch"))}" aria-label="${esc(t("profileDialog.openProgramsSearch"))}" autocomplete="off" />
+            <button type="button" class="btn btn-sm" data-open-programs-refresh>${icon("restart_alt")} <span>${esc(t("profileDialog.openProgramsRefresh"))}</span></button>
+          </div>
+          <p class="program-empty open-programs-status" data-open-programs-status hidden></p>
+          <ul class="open-programs-list" data-open-programs-list hidden></ul>
         </div>
         <div class="program-conflicts" data-program-conflicts role="alert" hidden></div>
       </div>`;
@@ -2207,6 +2231,16 @@
     const programEmpty = modal.querySelector("[data-program-empty]");
     const conflictBox = modal.querySelector("[data-program-conflicts]");
     const pickButton = modal.querySelector("#pick-profile-program");
+    const openProgramsButton = modal.querySelector("#open-profile-programs");
+    const openProgramsPanel = modal.querySelector("[data-open-programs]");
+    const openProgramsSearch = modal.querySelector("[data-open-programs-search]");
+    const openProgramsRefresh = modal.querySelector("[data-open-programs-refresh]");
+    const openProgramsList = modal.querySelector("[data-open-programs-list]");
+    const openProgramsStatus = modal.querySelector("[data-open-programs-status]");
+    let openPrograms = [];
+    let openProgramsLoading = false;
+    let openProgramsFailed = false;
+    let openProgramsRequest = 0;
     let duplicateAcknowledged = false;
     let conflictAcknowledged = false;
     let busy = false;
@@ -2243,6 +2277,67 @@
           </li>`;
         })
         .join("");
+    };
+    const renderOpenPrograms = () => {
+      const filtered = ProfilePrograms.filterOpenPrograms(openPrograms, openProgramsSearch.value);
+      openProgramsList.innerHTML = filtered
+        .map((item, index) => {
+          const readable = Boolean(item.path);
+          const reason = readable
+            ? ""
+            : item.reason === "unreadable"
+              ? t("profileDialog.openProgramsUnreadable")
+              : t("profileDialog.openProgramsError");
+          return `<li class="open-program-row">
+            <button type="button" class="open-program-item" data-open-program="${index}" ${readable ? "" : "disabled"}>
+              <span class="program-item-icon">${icon("launch")}</span>
+              <span class="open-program-copy">
+                <span class="open-program-name">${esc(item.name)}</span>
+                <span class="open-program-title">${esc(item.title)}</span>
+                ${readable ? "" : `<span class="open-program-reason">${esc(reason)}</span>`}
+              </span>
+            </button>
+          </li>`;
+        })
+        .join("");
+      let message = "";
+      if (openProgramsLoading) message = t("profileDialog.openProgramsLoading");
+      else if (openProgramsFailed) message = t("profileDialog.openProgramsError");
+      else if (!filtered.length) message = t("profileDialog.openProgramsEmpty");
+      openProgramsStatus.hidden = !message;
+      openProgramsStatus.textContent = message;
+      openProgramsList.hidden = Boolean(message);
+    };
+    const loadOpenPrograms = async () => {
+      const request = ++openProgramsRequest;
+      openProgramsLoading = true;
+      openProgramsFailed = false;
+      renderOpenPrograms();
+      try {
+        const result = await invoke("list_open_programs");
+        if (request !== openProgramsRequest) return;
+        openPrograms = Array.isArray(result) ? result : [];
+      } catch {
+        if (request !== openProgramsRequest) return;
+        openPrograms = [];
+        openProgramsFailed = true;
+      } finally {
+        if (request === openProgramsRequest) {
+          openProgramsLoading = false;
+          renderOpenPrograms();
+        }
+      }
+    };
+    const setOpenProgramsVisible = (visible) => {
+      openProgramsPanel.hidden = !visible;
+      openProgramsButton.setAttribute("aria-expanded", visible ? "true" : "false");
+      if (visible) {
+        loadOpenPrograms();
+        setTimeout(() => openProgramsSearch.focus(), 0);
+      } else {
+        openProgramsRequest += 1;
+        openProgramsLoading = false;
+      }
     };
     const findConflicts = async () => {
       if (!programs.length) return [];
@@ -2329,6 +2424,23 @@
       }
     };
     renderPrograms();
+    openProgramsButton.addEventListener("click", () => {
+      setOpenProgramsVisible(openProgramsPanel.hidden);
+    });
+    openProgramsSearch.addEventListener("input", renderOpenPrograms);
+    openProgramsRefresh.addEventListener("click", loadOpenPrograms);
+    openProgramsList.addEventListener("click", (event) => {
+      const target = event.target instanceof Element ? event.target : null;
+      const button = target?.closest("[data-open-program]");
+      if (!button || button.disabled) return;
+      const filtered = ProfilePrograms.filterOpenPrograms(openPrograms, openProgramsSearch.value);
+      const item = filtered[Number(button.dataset.openProgram)];
+      if (!item?.path) return;
+      programs = ProfilePrograms.addProgram(programs, item.path);
+      resetAcks();
+      renderPrograms();
+      setOpenProgramsVisible(false);
+    });
     pickButton.addEventListener("click", async () => {
       try {
         const picked = await api("pick_executable");

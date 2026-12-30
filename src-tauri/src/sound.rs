@@ -24,7 +24,8 @@ const MACRO_AMPLITUDE_FACTOR: f32 = 0.7;
 /// macro; sons de macro se interrompem entre si e não tocam durante um som de
 /// pausar/retomar ainda em andamento.
 const PRIORITY_MACRO: u8 = 1;
-const PRIORITY_CONTROL: u8 = 2;
+const PRIORITY_PROFILE: u8 = 2;
+const PRIORITY_CONTROL: u8 = 3;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Cue {
@@ -36,19 +37,22 @@ pub enum Cue {
     MacroActivate,
     /// Desligar macro Alternar: toque curto e descendente (740 → 520 Hz, 90 ms).
     MacroDeactivate,
+    /// Trocar perfil: três notas rápidas ascendentes em onda triangular.
+    ProfileSwitch,
 }
 
 impl Cue {
     fn priority(self) -> u8 {
         match self {
             Cue::Resume | Cue::Pause => PRIORITY_CONTROL,
+            Cue::ProfileSwitch => PRIORITY_PROFILE,
             Cue::MacroActivate | Cue::MacroDeactivate => PRIORITY_MACRO,
         }
     }
 
     fn amplitude_factor(self) -> f32 {
         match self {
-            Cue::Resume | Cue::Pause => 1.0,
+            Cue::Resume | Cue::Pause | Cue::ProfileSwitch => 1.0,
             Cue::MacroActivate | Cue::MacroDeactivate => MACRO_AMPLITUDE_FACTOR,
         }
     }
@@ -59,6 +63,7 @@ impl Cue {
             Cue::Pause => 180,
             Cue::MacroActivate => 80,
             Cue::MacroDeactivate => 90,
+            Cue::ProfileSwitch => 165,
         }
     }
 }
@@ -83,6 +88,22 @@ fn samples_for(seconds: f32) -> usize {
 /// Uma nota (ou deslize de frequência) com ataque linear de 5 ms e
 /// decaimento suave até zero, para não estalar no início nem no fim.
 fn tone(start_hz: f32, end_hz: f32, duration_ms: u32, release_ms: u32) -> Vec<f32> {
+    tone_with_shape(start_hz, end_hz, duration_ms, release_ms, false)
+}
+
+/// Onda triangular com o mesmo envelope de `tone`; usada no som de troca de
+/// perfil para ter um timbre claramente diferente dos sons senoidais.
+fn triangle_tone(start_hz: f32, end_hz: f32, duration_ms: u32, release_ms: u32) -> Vec<f32> {
+    tone_with_shape(start_hz, end_hz, duration_ms, release_ms, true)
+}
+
+fn tone_with_shape(
+    start_hz: f32,
+    end_hz: f32,
+    duration_ms: u32,
+    release_ms: u32,
+    triangle: bool,
+) -> Vec<f32> {
     let total = samples_for(duration_ms as f32 / 1000.0);
     let attack = ((ATTACK_SECONDS * SAMPLE_RATE as f32).round() as usize)
         .clamp(1, total.saturating_sub(1).max(1));
@@ -100,7 +121,12 @@ fn tone(start_hz: f32, end_hz: f32, duration_ms: u32, release_ms: u32) -> Vec<f3
         } else {
             1.0
         };
-        out.push(phase.sin() * envelope);
+        let oscillator = if triangle {
+            (2.0 / std::f32::consts::PI) * phase.sin().asin()
+        } else {
+            phase.sin()
+        };
+        out.push(oscillator * envelope);
         phase += std::f32::consts::TAU * frequency / SAMPLE_RATE as f32;
         if phase > std::f32::consts::TAU {
             phase -= std::f32::consts::TAU;
@@ -123,6 +149,13 @@ fn cue_wave(cue: Cue) -> Vec<f32> {
         Cue::MacroActivate => tone(990.0, 990.0, 80, 65),
         // 740 Hz → 520 Hz, 90 ms, curto e mais grave.
         Cue::MacroDeactivate => tone(740.0, 520.0, 90, 70),
+        // Dó5, Mi5 e Sol5 rápidos (55 ms cada), em onda triangular.
+        Cue::ProfileSwitch => {
+            let mut wave = triangle_tone(523.25, 523.25, 55, 10);
+            wave.extend(triangle_tone(659.25, 659.25, 55, 10));
+            wave.extend(triangle_tone(783.99, 783.99, 55, 15));
+            wave
+        }
     }
 }
 
@@ -268,11 +301,21 @@ pub fn stop_async() {
 /// Interrompe apenas um som de macro em reprodução; um som de Pausar/Retomar
 /// em andamento é preservado.
 pub fn stop_macro_async() {
+    stop_priority_async(PRIORITY_MACRO);
+}
+
+/// Interrompe apenas o som de troca de perfil em reprodução; Pausar/Retomar
+/// em andamento é preservado.
+pub fn stop_profile_async() {
+    stop_priority_async(PRIORITY_PROFILE);
+}
+
+fn stop_priority_async(priority: u8) {
     let mut current = PRIORITY.lock().unwrap_or_else(|error| error.into_inner());
-    let is_macro = current
-        .map(|state| state.priority == PRIORITY_MACRO)
+    let matches = current
+        .map(|state| state.priority == priority)
         .unwrap_or(false);
-    if !is_macro {
+    if !matches {
         return;
     }
     *current = None;
@@ -353,6 +396,7 @@ mod tests {
             Cue::Pause,
             Cue::MacroActivate,
             Cue::MacroDeactivate,
+            Cue::ProfileSwitch,
         ] {
             assert!(samples(cue, 0).is_empty());
             assert!(wav_bytes(cue, 0).len() == 44);
@@ -386,6 +430,47 @@ mod tests {
             assert!(macro_peak < pause_peak * 0.8, "{macro_peak} vs {pause_peak}");
             assert!(macro_peak > pause_peak * 0.5, "{macro_peak} vs {pause_peak}");
         }
+    }
+
+    #[test]
+    fn profile_switch_is_three_quick_rising_triangle_notes_and_distinct() {
+        let pcm = samples(Cue::ProfileSwitch, 100);
+        let duration_ms = pcm.len() as f32 * 1000.0 / SAMPLE_RATE as f32;
+        assert!((160.0..=175.0).contains(&duration_ms), "{duration_ms}");
+        assert_eq!(pcm.first(), Some(&0));
+        assert_eq!(pcm.last(), Some(&0));
+        let triangle = triangle_tone(523.25, 523.25, 55, 10);
+        let sine = tone(523.25, 523.25, 55, 10);
+        assert_ne!(triangle, sine);
+        for cue in [
+            Cue::Resume,
+            Cue::Pause,
+            Cue::MacroActivate,
+            Cue::MacroDeactivate,
+        ] {
+            assert_ne!(pcm, samples(cue, 100));
+        }
+    }
+
+    #[test]
+    fn priority_order_keeps_control_above_profile_and_profile_above_macro() {
+        let now = Instant::now();
+        let control = Some(PlaybackPriority {
+            priority: PRIORITY_CONTROL,
+            until: now + Duration::from_millis(140),
+        });
+        let profile = Some(PlaybackPriority {
+            priority: PRIORITY_PROFILE,
+            until: now + Duration::from_millis(165),
+        });
+        let macro_state = Some(PlaybackPriority {
+            priority: PRIORITY_MACRO,
+            until: now + Duration::from_millis(80),
+        });
+        assert!(!should_start(PRIORITY_PROFILE, control, now));
+        assert!(!should_start(PRIORITY_MACRO, profile, now));
+        assert!(should_start(PRIORITY_PROFILE, macro_state, now));
+        assert!(should_start(PRIORITY_CONTROL, profile, now));
     }
 
     #[test]

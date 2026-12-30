@@ -1,4 +1,4 @@
-/*
+﻿/*
  * Headless regression tests for the update popup and modal top layer.
  *
  * The real frontend runs in headless Chromium/Edge with the Tauri API mocked
@@ -82,6 +82,8 @@ function initialState() {
     soundLastVolume: 50,
     macroSoundVolume: 50,
     macroSoundLastVolume: 50,
+    profileSoundVolume: 50,
+    profileSoundLastVolume: 50,
     pauseShortcut: { ctrl: true, alt: false, shift: true, key: "KeyM" },
     warnings: [],
   };

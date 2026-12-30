@@ -4,6 +4,7 @@ mod export;
 mod import;
 mod keys;
 mod model;
+mod open_programs;
 mod profile_switch;
 mod sound;
 mod store;
@@ -76,6 +77,8 @@ fn snapshot(state: &AppState) -> PublicState {
         sound_last_volume: data.sound_last_volume,
         macro_sound_volume: data.macro_sound_volume,
         macro_sound_last_volume: data.macro_sound_last_volume,
+        profile_sound_volume: data.profile_sound_volume,
+        profile_sound_last_volume: data.profile_sound_last_volume,
         manual_profile_id: data.manual_profile_id.clone(),
         manual_profile_override: state.engine.manual_override(),
         warnings: state.warnings.lock().unwrap().clone(),
@@ -124,6 +127,7 @@ fn create_profile(
             .unwrap_or(DEFAULT_KEYBOARD_LAYOUT),
     );
     let mut data = state.data.lock().unwrap();
+    let previous_active = data.active_profile_id.clone();
     // Repeat names are allowed because every profile is identified by its own
     // ID/file. The frontend warns before creating a duplicate name.
     let profile_id = uuid::Uuid::new_v4().to_string();
@@ -137,7 +141,7 @@ fn create_profile(
     });
     // The UI already asked before moving a program that belonged to another
     // profile; assign_programs applies that move to keep the link unique.
-    profile_switch::assign_programs(&mut data, &profile_id, &programs.unwrap_or_default());
+    let linked = profile_switch::assign_programs(&mut data, &profile_id, &programs.unwrap_or_default());
     data.active_profile_id = profile_id.clone();
     data.manual_profile_id = profile_id.clone();
     let profile = data
@@ -148,8 +152,14 @@ fn create_profile(
         .unwrap();
     save_locked(&state, &data)?;
     drop(data);
-    state.engine.stop_all();
-    state.engine.note_manual_profile_selection();
+    if linked.is_empty() {
+        state.engine.stop_all();
+        state.engine.note_manual_profile_selection();
+    } else {
+        // Programa recém-vinculado: ativa mesmo com o Macrit em foco e sem
+        // entrar em modo manual.
+        state.engine.force_activate_profile(&previous_active);
+    }
     Ok(profile)
 }
 
@@ -168,11 +178,29 @@ fn update_profile(
         return Err("O nome do perfil deve ter no máximo 40 caracteres.".into());
     }
     let mut data = state.data.lock().unwrap();
-    if !data.profiles.iter().any(|profile| profile.id == profile_id) {
+    let previous_active = data.active_profile_id.clone();
+    let Some(old_programs) = data
+        .profiles
+        .iter()
+        .find(|profile| profile.id == profile_id)
+        .map(|profile| profile.programs.clone())
+    else {
         return Err("Perfil não encontrado.".into());
-    }
+    };
+    let mut newly_linked = false;
     if let Some(programs) = programs {
+        let old_keys: std::collections::HashSet<String> = old_programs
+            .iter()
+            .map(|program| profile_switch::program_key(program))
+            .collect();
+        newly_linked = profile_switch::sanitize_programs(programs.iter().map(|p| p.as_str()))
+            .iter()
+            .any(|program| !old_keys.contains(&profile_switch::program_key(program)));
         profile_switch::assign_programs(&mut data, &profile_id, &programs);
+    }
+    if newly_linked {
+        data.active_profile_id = profile_id.clone();
+        data.manual_profile_id = profile_id.clone();
     }
     let Some(profile) = data.profiles.iter_mut().find(|p| p.id == profile_id) else {
         return Err("Perfil não encontrado.".into());
@@ -180,6 +208,11 @@ fn update_profile(
     profile.name = name;
     let updated = profile.clone();
     save_locked(&state, &data)?;
+    drop(data);
+    if newly_linked {
+        // Ativação forçada ao adicionar um programa novo; não cria override.
+        state.engine.force_activate_profile(&previous_active);
+    }
     Ok(updated)
 }
 
@@ -237,12 +270,14 @@ fn select_profile(
     if !data.profiles.iter().any(|p| p.id == profile_id) {
         return Err("Perfil não encontrado.".into());
     }
+    let previous_active = data.active_profile_id.clone();
     data.active_profile_id = profile_id.clone();
-    data.manual_profile_id = profile_id;
+    data.manual_profile_id = profile_id.clone();
     save_locked(&state, &data)?;
     drop(data);
     state.engine.stop_all();
     state.engine.note_manual_profile_selection();
+    state.engine.notify_profile_changed(previous_active != profile_id);
     Ok(snapshot(&state))
 }
 
@@ -280,8 +315,10 @@ fn delete_profile(
     // profile cannot keep executing in the background.
     state.engine.stop_all();
     let mut data = state.data.lock().unwrap();
+    let previous_active = data.active_profile_id.clone();
     let mut next = data.clone();
     next.delete_profile(&profile_id)?;
+    let active_changed = next.active_profile_id != previous_active;
     save_locked(&state, &next)?;
     // Each profile has its own file; read it back to confirm the profile file
     // is really gone from disk before accepting the deletion in memory.
@@ -292,6 +329,7 @@ fn delete_profile(
     *data = next;
     drop(data);
     state.engine.clear_override_for_profile(&profile_id);
+    state.engine.notify_profile_changed(active_changed);
     Ok(snapshot(&state))
 }
 
@@ -814,17 +852,23 @@ fn set_sound_settings(
     sound_last_volume: i64,
     macro_sound_volume: i64,
     macro_sound_last_volume: i64,
+    profile_sound_volume: i64,
+    profile_sound_last_volume: i64,
 ) -> Result<PublicState, String> {
     let sound_volume = model::normalize_sound_volume(sound_volume);
     let sound_last_volume = model::normalize_sound_last_volume(sound_last_volume);
     let macro_sound_volume = model::normalize_sound_volume(macro_sound_volume);
     let macro_sound_last_volume = model::normalize_sound_last_volume(macro_sound_last_volume);
+    let profile_sound_volume = model::normalize_sound_volume(profile_sound_volume);
+    let profile_sound_last_volume = model::normalize_sound_last_volume(profile_sound_last_volume);
     {
         let mut data = state.data.lock().unwrap();
         if data.sound_volume == sound_volume
             && data.sound_last_volume == sound_last_volume
             && data.macro_sound_volume == macro_sound_volume
             && data.macro_sound_last_volume == macro_sound_last_volume
+            && data.profile_sound_volume == profile_sound_volume
+            && data.profile_sound_last_volume == profile_sound_last_volume
         {
             return Ok(snapshot(&state));
         }
@@ -832,12 +876,16 @@ fn set_sound_settings(
         data.sound_last_volume = sound_last_volume;
         data.macro_sound_volume = macro_sound_volume;
         data.macro_sound_last_volume = macro_sound_last_volume;
+        data.profile_sound_volume = profile_sound_volume;
+        data.profile_sound_last_volume = profile_sound_last_volume;
         save_locked(&state, &data)?;
     }
-    // Mutar (volume 0) interrompe na hora qualquer som em reprodução; mutar
-    // apenas a linha de macros não corta um som de Pausar/Retomar.
+    // Mutar (volume 0) interrompe na hora o som daquela linha; a linha de
+    // Pausar/Retomar continua tendo prioridade sobre as demais.
     if sound_volume == 0 {
         state.engine.stop_sound();
+    } else if profile_sound_volume == 0 {
+        state.engine.stop_profile_sound();
     } else if macro_sound_volume == 0 {
         state.engine.stop_macro_sound();
     }
@@ -851,9 +899,15 @@ fn test_sound(state: tauri::State<'_, AppState>, kind: String) {
         "pause" => sound::Cue::Pause,
         "macro_activate" => sound::Cue::MacroActivate,
         "macro_deactivate" => sound::Cue::MacroDeactivate,
+        "profile_switch" => sound::Cue::ProfileSwitch,
         _ => return,
     };
     state.engine.play_test_sound(cue);
+}
+
+#[tauri::command]
+fn list_open_programs() -> Vec<open_programs::OpenProgram> {
+    open_programs::list_open_programs()
 }
 
 #[tauri::command]
@@ -1132,6 +1186,7 @@ pub fn run() {
             set_settings,
             set_sound_settings,
             test_sound,
+            list_open_programs,
             set_ui_language,
             updater::get_app_version,
             updater::check_for_update,

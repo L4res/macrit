@@ -71,6 +71,36 @@ pub fn same_program(a: &str, b: &str) -> bool {
     program_key(a) == program_key(b)
 }
 
+/// Compara um programa vinculado com o programa observado em foco. Quando o
+/// caminho do processo em foco não pode ser lido (por exemplo, app elevado), o
+/// motor fornece só o nome do `.exe`; nesse caso o vínculo é reconhecido pelo
+/// nome do arquivo. O mesmo vale para vínculos antigos gravados só com o nome.
+pub fn program_matches(linked: &str, observed: &str) -> bool {
+    let linked = linked.trim().trim_matches('"');
+    let observed = observed.trim().trim_matches('"');
+    if linked.is_empty() || observed.is_empty() {
+        return false;
+    }
+    let linked_has_dir = linked.contains(['\\', '/']);
+    let observed_has_dir = observed.contains(['\\', '/']);
+    if linked_has_dir && observed_has_dir {
+        return comparison_path(linked) == comparison_path(observed);
+    }
+    file_name_lower(linked) == file_name_lower(observed)
+}
+
+/// Caminho normalizado para comparar dois programas com pasta: usa o caminho
+/// canônico quando o arquivo existe e o caminho literal normalizado quando não.
+fn comparison_path(program: &str) -> String {
+    let path = Path::new(program);
+    if path.is_file() {
+        let canonical = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+        normalize_full_path(&canonical)
+    } else {
+        normalize_full_path(path)
+    }
+}
+
 /// Remove vazios e duplicados dentro da mesma lista, preservando o caminho
 /// original escolhido pelo usuário.
 pub fn sanitize_programs<'a, I>(programs: I) -> Vec<String>
@@ -206,10 +236,8 @@ pub fn evaluate_focus(
             clear_override,
         };
     };
-    let key = program_key(program);
-
     if let Some(override_value) = effective_override {
-        if program_key(&override_value.program) == key
+        if program_matches(&override_value.program, program)
             && profiles
                 .iter()
                 .any(|profile| profile.id == override_value.profile_id)
@@ -223,7 +251,7 @@ pub fn evaluate_focus(
 
     if let Some(owner) = profiles
         .iter()
-        .find(|profile| profile.programs.iter().any(|item| program_key(item) == key))
+        .find(|profile| profile.programs.iter().any(|item| program_matches(item, program)))
     {
         return FocusEvaluation {
             target_profile_id: Some(owner.id.clone()),
@@ -253,10 +281,9 @@ pub fn manual_override_after_selection(
     if program.trim().is_empty() {
         return OverrideUpdate::Keep;
     }
-    let key = program_key(program);
     let owner = profiles
         .iter()
-        .find(|profile| profile.programs.iter().any(|item| program_key(item) == key));
+        .find(|profile| profile.programs.iter().any(|item| program_matches(item, program)));
     let Some(owner) = owner else {
         return OverrideUpdate::Keep;
     };
@@ -453,6 +480,29 @@ mod tests {
         );
         assert_eq!(eval.target_profile_id.as_deref(), Some("games"));
         assert!(eval.clear_override);
+    }
+
+    #[test]
+    fn focus_falls_back_to_exe_name_when_the_full_path_is_unreadable() {
+        let profiles = vec![
+            profile("default", "Default", &[]),
+            profile("games", "Jogos", &[r"C:\Games\game.exe"]),
+        ];
+        let eval = evaluate_focus(
+            &profiles,
+            "default",
+            "default",
+            None,
+            Some("GAME.EXE"),
+            false,
+            false,
+            false,
+        );
+        assert_eq!(eval.target_profile_id.as_deref(), Some("games"));
+        assert!(program_matches(r"C:\Games\game.exe", "game.exe"));
+        assert!(program_matches("game.exe", r"C:\Games\game.exe"));
+        assert!(!program_matches(r"C:\Games\game.exe", r"C:\Other\game.exe"));
+        assert!(!program_matches(r"C:\Games\game.exe", "other.exe"));
     }
 
     #[test]

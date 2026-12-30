@@ -1,4 +1,4 @@
-const test = require("node:test");
+﻿const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
@@ -88,6 +88,28 @@ test("addProgram and removeProgram keep a clean list", () => {
   ]);
 });
 
+test("filterOpenPrograms searches name and title ignoring case and accents", () => {
+  const items = [
+    { name: "notepad.exe", title: "Sem título - Bloco de Notas" },
+    { name: "Game.exe", title: "Jogo — Configurações" },
+    { name: "Code.exe", title: "projeto — Visual Studio Code" },
+  ];
+  assert.equal(ProfilePrograms.filterOpenPrograms(items, "").length, 3);
+  assert.deepEqual(
+    Array.from(ProfilePrograms.filterOpenPrograms(items, "bloco")).map((item) => item.name),
+    ["notepad.exe"],
+  );
+  assert.deepEqual(
+    Array.from(ProfilePrograms.filterOpenPrograms(items, "CONFIGURACOES")).map((item) => item.name),
+    ["Game.exe"],
+  );
+  assert.deepEqual(
+    Array.from(ProfilePrograms.filterOpenPrograms(items, "code projeto")).map((item) => item.name),
+    ["Code.exe"],
+  );
+  assert.equal(ProfilePrograms.filterOpenPrograms(items, "ausente").length, 0);
+});
+
 test("displayName returns the executable file name", () => {
   assert.equal(ProfilePrograms.displayName("C:\\Jogos\\game.exe"), "game.exe");
   assert.equal(ProfilePrograms.displayName(""), "");
@@ -101,13 +123,16 @@ test("frontend app wires the linked-program dialogs and automatic switch events"
   assert.ok(app.includes('api("update_profile"'));
   assert.ok(app.includes('api("pick_executable")'));
   assert.ok(app.includes('invoke("profile_program_conflicts"'));
+  assert.ok(app.includes('invoke("list_open_programs"'));
+  assert.ok(app.includes('t("profileDialog.openPrograms")'));
+  assert.ok(app.includes('ProfilePrograms.filterOpenPrograms'));
   assert.ok(app.includes('api("clear_manual_profile_override")'));
   assert.ok(app.includes('invoke("set_auto_switch_blocked"'));
   assert.ok(app.includes('listenEnginePaused("profile-switched"'));
   assert.ok(app.includes('t("profileDialog.programsLabel")'));
   assert.ok(app.includes('t("device.autoSwitch")'));
   assert.ok(app.includes('t("import.programConflictItem"'));
-  assert.ok(app.includes('t("export.privacyIntroBoth")'));
+  assert.ok(app.includes('t("export.privacyIntroBoth"'));
 });
 
 test("all linked-program texts exist in the three languages", () => {
@@ -124,6 +149,13 @@ test("all linked-program texts exist in the three languages", () => {
     "profileDialog.programsHint",
     "profileDialog.programsEmpty",
     "profileDialog.pickProgram",
+    "profileDialog.openPrograms",
+    "profileDialog.openProgramsSearch",
+    "profileDialog.openProgramsRefresh",
+    "profileDialog.openProgramsLoading",
+    "profileDialog.openProgramsEmpty",
+    "profileDialog.openProgramsError",
+    "profileDialog.openProgramsUnreadable",
     "profileDialog.removeProgram",
     "profileDialog.programConflictWarning",
     "profileDialog.moveProgram",
