@@ -3840,7 +3840,16 @@ body.step-dragging {
   overscroll-behavior: contain;
 }
 
+#recording-banner {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+}
+
 .recording-banner {
+  position: sticky;
+  top: 0;
+  z-index: 2;
   display: flex;
   align-items: flex-start;
   gap: 10px;
@@ -3848,7 +3857,9 @@ body.step-dragging {
   margin-bottom: 8px;
   border: 1px solid var(--danger-border-soft-3);
   border-radius: var(--radius);
-  background: var(--danger-soft-6);
+  background:
+    linear-gradient(var(--danger-soft-6), var(--danger-soft-6)),
+    var(--surface-container);
   color: var(--error);
   font-size: 12px;
 }
@@ -3905,6 +3916,31 @@ body.step-dragging {
 .step:hover {
   background: var(--surface-high);
   border-color: var(--outline-variant);
+}
+
+.step-readonly .drag-handle,
+.step-readonly .step-key {
+  cursor: default;
+}
+
+.step-readonly .step-key:hover {
+  border-color: var(--outline-variant);
+  color: var(--on-surface);
+}
+
+.step-readonly-field,
+.step-readonly-select {
+  display: inline-flex;
+  align-items: center;
+  cursor: default;
+}
+
+.step-readonly-field {
+  padding: 0 8px;
+}
+
+.step-readonly-select {
+  justify-content: center;
 }
 
 .step.dragover {

@@ -781,9 +781,8 @@ impl Engine {
         actions
     }
 
-    pub fn recording_status(&self) -> (bool, usize) {
-        let rec = self.shared.recording.lock().unwrap();
-        (rec.active, rec.actions.len())
+    pub fn recording_status(&self) -> (bool, usize, Vec<Action>) {
+        self.shared.recording_status()
     }
 
     /// Records a key reported by the webview. The global low-level hook also
@@ -1010,6 +1009,24 @@ impl EngineShared {
         let mut rec = self.recording.lock().unwrap();
         *rec = RecordingState::new();
         rec.active = true;
+    }
+
+    fn recording_status(&self) -> (bool, usize, Vec<Action>) {
+        // Clona sob o lock (operação curta) e só depois aplica a remoção do
+        // clique final, para não prender o hook enquanto monta a prévia.
+        let (active, mut actions) = {
+            let rec = self.recording.lock().unwrap();
+            (rec.active, rec.actions.clone())
+        };
+        if active {
+            // Enquanto grava, a prévia usa a mesma regra do botão "Parar":
+            // o clique final em M1 (e os atrasos em volta dele) não aparece.
+            // Se o F9 encerrar a captura (active=false), o stop_recording não
+            // descarta clique nenhum e a prévia passa a mostrar o estado real.
+            remove_trailing_primary_click(&mut actions);
+        }
+        let count = actions.len();
+        (active, count, actions)
     }
 
     fn stop_all(&self) {
@@ -3563,6 +3580,49 @@ mod tests {
         );
         assert!(rec.down_keys.is_empty());
         assert!(rec.down_order.is_empty());
+    }
+
+    #[test]
+    fn live_status_matches_the_final_actions_without_the_stop_click() {
+        let (shared, _data) = test_shared();
+        shared.start_recording();
+        {
+            let mut rec = shared.recording.lock().unwrap();
+            rec.actions = vec![
+                Action::Key {
+                    id: "KeyA".into(),
+                    label: "A".into(),
+                    down: true,
+                },
+                Action::Delay {
+                    ms: 100,
+                    unit: Default::default(),
+                },
+                Action::Mouse {
+                    button: "M1".into(),
+                    label: "Clique primário".into(),
+                    down: true,
+                },
+                Action::Mouse {
+                    button: "M1".into(),
+                    label: "Clique primário".into(),
+                    down: false,
+                },
+            ];
+        }
+        let (active, count, preview) = shared.recording_status();
+        assert!(active);
+        assert_eq!(count, 1);
+        assert_eq!(preview.len(), 1);
+        assert!(matches!(&preview[0], Action::Key { id, down: true, .. } if id == "KeyA"));
+
+        // F9 halts the capture without dropping clicks: the status then shows
+        // the raw actions that the subsequent stop_recording(false) returns.
+        shared.recording.lock().unwrap().active = false;
+        let (active, count, preview) = shared.recording_status();
+        assert!(!active);
+        assert_eq!(count, 4);
+        assert_eq!(preview.len(), 4);
     }
 
     #[test]

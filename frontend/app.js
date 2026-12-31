@@ -5373,6 +5373,7 @@
   /* ------------------------------------------------------------------ */
 
   const DelayUnits = window.MacritDelayUnits;
+  const RecordingPreview = window.MacritRecordingPreview;
 
   function delayFormat(ms, unit) {
     return DelayUnits.formatDelayValue(ms, unit, S.language);
@@ -5466,6 +5467,8 @@
           },
           dirty: false,
           recording: false,
+          recordingPreview: [],
+          followRecording: true,
           capture: null,
           fixedDelay: false,
           fixedDelayMs: 1,
@@ -5485,6 +5488,8 @@
       original: { name: "", type, actions: [] },
       dirty: false,
       recording: false,
+      recordingPreview: [],
+      followRecording: true,
       capture: null,
       fixedDelay: false,
       fixedDelayMs: 1,
@@ -5532,21 +5537,27 @@
     return t("editor.delayUnitAriaLabel", { unit: delayUnitFullLabel(unit) });
   }
 
-  function stepMarkup(action, index, blocked = false) {
+  function stepMarkup(action, index, blocked = false, readOnly = false) {
     let content = "";
-    const capturing = S.editor?.capture?.index === index;
+    const capturing = !readOnly && S.editor?.capture?.index === index;
     if (action.kind === "key") {
       const label = capturing ? t("editor.press") : keyLabel(action.id);
       const direction = action.down ? t("editor.pressDown") : t("editor.release");
+      const keyMarkup = readOnly
+        ? `<span class="step-key static">${esc(label)}</span>`
+        : `<button type="button" class="step-key ${capturing ? "capturing" : ""}" data-edit-key="${index}" title="${esc(`${keyFullLabel(action.id)} — ${t("editor.changeKeyTitle")}`)}">${esc(label)}</button>`;
       content = `<span class="step-icon">${icon("keyboard")}</span>
-        <button type="button" class="step-key ${capturing ? "capturing" : ""}" data-edit-key="${index}" title="${esc(`${keyFullLabel(action.id)} — ${t("editor.changeKeyTitle")}`)}">${esc(label)}</button>
+        ${keyMarkup}
         <span class="step-dir" title="${esc(direction)}">${icon(action.down ? "south" : "north")}</span>
         <span class="step-label" style="color:var(--on-surface-variant);font-size:10px">${esc(direction)}</span>`;
     } else if (action.kind === "mouse") {
       const label = capturing ? t("editor.press") : action.button || "M1";
       const direction = action.down ? t("editor.pressDown") : t("editor.release");
+      const keyMarkup = readOnly
+        ? `<span class="step-key static">${esc(label)}</span>`
+        : `<button type="button" class="step-key ${capturing ? "capturing" : ""}" data-edit-key="${index}" title="${esc(t("editor.changeMouseTitle"))}">${esc(label)}</button>`;
       content = `<span class="step-icon">${icon("mouse")}</span>
-        <button type="button" class="step-key ${capturing ? "capturing" : ""}" data-edit-key="${index}" title="${esc(t("editor.changeMouseTitle"))}">${esc(label)}</button>
+        ${keyMarkup}
         <span class="step-dir" title="${esc(direction)}">${icon(action.down ? "south" : "north")}</span>
         <span class="step-label" style="color:var(--on-surface-variant);font-size:10px">${esc(action.label || t("editor.click"))} • ${esc(direction)}</span>`;
     } else if (action.kind === "delay" || action.kind === "delayInfinite") {
@@ -5574,7 +5585,12 @@
         .join("");
       const field = isInfinite
         ? `<span class="step-delay-infinite" title="${esc(t("editor.infiniteTooltip", { shortcut: pauseShortcutLabel() }))}">∞</span>`
-        : `<input class="step-delay-input" type="text" inputmode="decimal" autocomplete="off" spellcheck="false" value="${esc(delayFormat(displayMs, unit))}" data-delay-index="${index}" aria-label="${esc(t("editor.delayAria"))}" ${locked ? "disabled" : ""} />`;
+        : readOnly
+          ? `<span class="step-delay-input step-readonly-field">${esc(delayFormat(displayMs, unit))}</span>`
+          : `<input class="step-delay-input" type="text" inputmode="decimal" autocomplete="off" spellcheck="false" value="${esc(delayFormat(displayMs, unit))}" data-delay-index="${index}" aria-label="${esc(t("editor.delayAria"))}" ${locked ? "disabled" : ""} />`;
+      const unitField = readOnly
+        ? `<span class="step-unit-select step-readonly-select" title="${esc(unitTitle)}">${esc(delayUnitLabel(unit))}</span>`
+        : `<select class="step-unit-select" data-delay-unit="${index}" aria-label="${esc(delayUnitAriaLabel(unit))}" title="${esc(unitTitle)}" ${locked ? "disabled" : ""}>${unitOptions}</select>`;
       const notes = [];
       if (isInfinite) {
         notes.push(`<span class="step-note step-note-infinite">${esc(t("editor.infiniteNextSteps"))}</span>`);
@@ -5584,7 +5600,7 @@
       }
       content = `<span class="step-icon">${icon("hourglass_empty")}</span>
         ${field}
-        <select class="step-unit-select" data-delay-unit="${index}" aria-label="${esc(delayUnitAriaLabel(unit))}" title="${esc(unitTitle)}" ${locked ? "disabled" : ""}>${unitOptions}</select>
+        ${unitField}
         <span class="step-label" style="color:var(--on-surface-variant);font-size:10px">${esc(t("editor.delay"))}</span>
         ${notes.join("")}`;
     } else if (action.kind === "launch") {
@@ -5599,23 +5615,32 @@
       const down = action.direction === "down";
       const label = t(down ? "editor.scrollDown" : "editor.scrollUp");
       const clicks = Math.max(1, Number(action.clicks) || 1);
+      const scrollButton = readOnly
+        ? `<span class="step-key static">${esc(label)}</span>`
+        : `<button type="button" class="step-key" data-toggle-scroll="${index}" title="${esc(t("editor.scrollToggleTitle"))}">${esc(label)}</button>`;
+      const scrollField = readOnly
+        ? `<span class="step-delay-input step-readonly-field">${clicks}</span>`
+        : `<input class="step-delay-input" type="number" min="1" max="100000" value="${clicks}" data-scroll-index="${index}" aria-label="${esc(t("editor.scrollCountAria"))}" title="${esc(t("editor.scrollDistanceHint"))}" />`;
       content = `<span class="step-icon">${icon(down ? "south" : "north", "step-scroll-arrow")}</span>
-        <button type="button" class="step-key" data-toggle-scroll="${index}" title="${esc(t("editor.scrollToggleTitle"))}">${esc(label)}</button>
-        <input class="step-delay-input" type="number" min="1" max="100000" value="${clicks}" data-scroll-index="${index}" aria-label="${esc(t("editor.scrollCountAria"))}" title="${esc(t("editor.scrollDistanceHint"))}" />
+        ${scrollButton}
+        ${scrollField}
         <span class="step-unit">${esc(scrollClicksLabel(clicks))}</span>`;
     }
-    return `<div class="step${blocked ? " step-blocked" : ""}" draggable="false" data-step-index="${index}">
-      <span class="step-no">${index + 1}</span>
-      <span class="drag-handle" title="${esc(t("editor.dragReorder"))}">${reorderArrowsIcon()}</span>
-      <span class="step-content">${content}</span>
-      <span class="step-actions">
+    const actions = readOnly
+      ? ""
+      : `<span class="step-actions">
         ${
           action.kind === "launch"
             ? `<button type="button" class="icon-btn" data-change-launch="${index}" title="${esc(t("editor.changeApp"))}" aria-label="${esc(t("editor.changeApp"))}">${iconSvg("folder_open")}</button>`
             : ""
         }
         <button type="button" class="icon-btn danger" data-remove-step="${index}" title="${esc(t("editor.removeStep"))}" aria-label="${esc(t("editor.removeStep"))}">${iconSvg("delete")}</button>
-      </span>
+      </span>`;
+    return `<div class="step${blocked ? " step-blocked" : ""}${readOnly ? " step-readonly" : ""}" draggable="false" data-step-index="${index}">
+      <span class="step-no">${index + 1}</span>
+      <span class="drag-handle" title="${esc(t("editor.dragReorder"))}">${reorderArrowsIcon()}</span>
+      <span class="step-content">${content}</span>
+      ${actions}
     </div>`;
   }
 
@@ -5641,20 +5666,25 @@
     const timeline = document.getElementById("timeline");
     if (!timeline) return;
     const editor = S.editor;
-    if (!editor.actions.length) {
+    const readOnly = !!editor.recording;
+    const preview = readOnly && Array.isArray(editor.recordingPreview) ? editor.recordingPreview : [];
+    const actions = readOnly ? editor.actions.concat(preview) : editor.actions;
+    if (!actions.length) {
       timeline.innerHTML = `<div class="timeline-empty">${icon("playlist_add")}${t("editor.emptyTimeline")}</div>`;
       return;
     }
-    const firstInfinite = editor.actions.findIndex((action) => action && action.kind === "delayInfinite");
-    timeline.innerHTML = editor.actions
+    const firstInfinite = actions.findIndex((action) => action && action.kind === "delayInfinite");
+    timeline.innerHTML = actions
       .map((action, index) =>
         stepMarkup(
           action,
           index,
           firstInfinite !== -1 && index > firstInfinite && action.kind !== "delayInfinite",
+          readOnly,
         ),
       )
       .join("");
+    if (readOnly) return;
     timeline.querySelectorAll("[data-remove-step]").forEach((btn) =>
       btn.addEventListener("click", () => {
         editor.actions.splice(Number(btn.dataset.removeStep), 1);
@@ -6136,6 +6166,23 @@
       renderSteps();
     });
 
+    const timelineBox = document.querySelector(".timeline-box");
+    if (timelineBox) {
+      timelineBox.addEventListener(
+        "scroll",
+        () => {
+          const current = S.editor;
+          if (!current?.recording) return;
+          current.followRecording = RecordingPreview.isNearBottom(
+            timelineBox.scrollTop,
+            timelineBox.scrollHeight,
+            timelineBox.clientHeight,
+          );
+        },
+        { passive: true },
+      );
+    }
+
     renderSteps();
     renderRecordingBanner();
     if (editor.recording) startRecordingPoll();
@@ -6219,6 +6266,14 @@
     }
   }
 
+  function updateRecordingCount(count) {
+    const el = document.getElementById("rec-count");
+    if (!el) return;
+    el.textContent = t(count === 1 ? "editor.captureCount.one" : "editor.captureCount.many", {
+      count,
+    });
+  }
+
   function renderRecordingBanner() {
     updateEditorFooterButtons();
     const el = document.getElementById("recording-banner");
@@ -6227,30 +6282,93 @@
       el.innerHTML = "";
       return;
     }
-    const countText = t("editor.captureCount.many", { count: 0 });
+    const count = Array.isArray(S.editor.recordingPreview) ? S.editor.recordingPreview.length : 0;
+    const countText = t(count === 1 ? "editor.captureCount.one" : "editor.captureCount.many", {
+      count,
+    });
     el.innerHTML = `<div class="recording-banner">${t("editor.recordingBanner", { count: countText })}</div>`;
+  }
+
+  function updateRecordingPreview(rawActions) {
+    const editor = S.editor;
+    if (!editor?.recording) return;
+    const next = RecordingPreview.normalizeRecordedActions(rawActions || [], editor);
+    const previous = Array.isArray(editor.recordingPreview) ? editor.recordingPreview : [];
+    const diff = RecordingPreview.diffRecordedActions(previous, next);
+    const timeline = document.getElementById("timeline");
+    const offset = editor.actions.length;
+    const changed = diff.firstChanged < Math.min(previous.length, next.length) || previous.length !== next.length;
+
+    if (timeline && changed) {
+      const minLength = Math.min(previous.length, next.length);
+      const all = editor.actions.concat(next);
+      const firstInfinite = all.findIndex((action) => action && action.kind === "delayInfinite");
+      // Remove only the surplus preview rows at the end (for example when the
+      // trailing stop click is filtered out).
+      for (let index = previous.length - 1; index >= next.length; index -= 1) {
+        const row = timeline.querySelector(`.step[data-step-index="${offset + index}"]`);
+        if (row) row.remove();
+      }
+      // Replace only rows whose content changed (the growing last delay or
+      // the merged scroll count), keeping all other nodes untouched.
+      for (let index = diff.firstChanged; index < minLength; index += 1) {
+        const absoluteIndex = offset + index;
+        const row = timeline.querySelector(`.step[data-step-index="${absoluteIndex}"]`);
+        if (!row) continue;
+        const blocked =
+          firstInfinite !== -1 && absoluteIndex > firstInfinite && next[index].kind !== "delayInfinite";
+        row.outerHTML = stepMarkup(next[index], absoluteIndex, blocked, true);
+      }
+      // Append new steps in a single batch.
+      if (next.length > minLength) {
+        const empty = timeline.querySelector(".timeline-empty");
+        if (empty) empty.remove();
+        const markup = next
+          .slice(minLength)
+          .map((action, itemIndex) => {
+            const absoluteIndex = offset + minLength + itemIndex;
+            const blocked =
+              firstInfinite !== -1 &&
+              absoluteIndex > firstInfinite &&
+              action.kind !== "delayInfinite";
+            return stepMarkup(action, absoluteIndex, blocked, true);
+          })
+          .join("");
+        timeline.insertAdjacentHTML("beforeend", markup);
+      }
+      if (!next.length && !editor.actions.length && !timeline.querySelector(".step")) {
+        timeline.innerHTML = `<div class="timeline-empty">${icon("playlist_add")}${t("editor.emptyTimeline")}</div>`;
+      }
+    }
+
+    editor.recordingPreview = next;
+    updateRecordingCount(next.length);
+
+    if (changed && editor.followRecording && timeline) {
+      const box = timeline.closest(".timeline-box");
+      if (box) box.scrollTop = box.scrollHeight;
+    }
   }
 
   function startRecordingPoll() {
     clearInterval(recordingTimer);
+    let busy = false;
     recordingTimer = setInterval(async () => {
-      if (!S.editor?.recording) return;
+      if (!S.editor?.recording || busy) return;
+      busy = true;
       try {
         const status = await invoke("recording_status");
-        const el = document.getElementById("rec-count");
-        if (el) {
-          el.textContent = t(
-            status.count === 1 ? "editor.captureCount.one" : "editor.captureCount.many",
-            { count: status.count },
-          );
-        }
+        if (!S.editor?.recording) return;
+        updateRecordingPreview(status.actions || []);
         if (!status.active && S.editor.recording) {
           await stopRecording();
         }
       } catch {
         /* ignora falhas de polling */
+      } finally {
+        busy = false;
       }
-    }, 400);
+    }, 150);
   }
 
   async function startRecording() {
@@ -6258,11 +6376,14 @@
     try {
       await api("start_recording");
       S.editor.recording = true;
+      S.editor.recordingPreview = [];
+      S.editor.followRecording = true;
       S.editor.capture = null;
       // Remove o foco do botão que iniciou a gravação (que agora é "Parar"),
       // para que Espaço/Enter não encerrem a captura sem querer.
       focusRecordingSurface();
       setTimeout(focusRecordingSurface, 0);
+      renderSteps();
       renderRecordingBanner();
       const btn = document.getElementById("record-btn");
       if (btn) {
@@ -6288,22 +6409,18 @@
       S.editor.recording = false;
       clearInterval(recordingTimer);
       recordingTimer = null;
+      const editor = S.editor;
       if (actions.length) {
-        const editor = S.editor;
-        const incoming = actions.map((action) => {
-          if (action.kind !== "delay") return action;
-          if (editor.fixedDelay) {
-            const copy = { kind: "delay", ms: editor.fixedDelayMs, unit: editor.fixedDelayUnit };
-            editor.fixedDelayOriginal.set(copy, { ms: copy.ms, unit: copy.unit });
-            return copy;
-          }
-          // Recorded delays get the automatic unit for their duration.
-          return { kind: "delay", ms: Number(action.ms) || 50 };
-        });
-        DelayUnits.ensureDelayUnits(incoming);
-        S.editor.actions.push(...incoming);
-        S.editor.dirty = true;
+        const incoming = RecordingPreview.normalizeRecordedActions(
+          actions,
+          editor,
+          editor.fixedDelayOriginal,
+        );
+        editor.actions.push(...incoming);
+        editor.dirty = true;
       }
+      editor.recordingPreview = [];
+      editor.followRecording = true;
       renderSteps();
       renderRecordingBanner();
       const btn = document.getElementById("record-btn");

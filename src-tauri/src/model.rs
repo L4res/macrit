@@ -950,6 +950,8 @@ pub struct PauseHotkeyStatus {
 pub struct RecordingStatus {
     pub active: bool,
     pub count: usize,
+    #[serde(default)]
+    pub actions: Vec<Action>,
 }
 
 #[cfg(test)]

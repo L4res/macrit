@@ -1,6 +1,6 @@
 [package]
 name = "macrit"
-version = "1.0.16"
+version = "1.0.17"
 description = "Macrit - Central de Macros"
 authors = ["Macrit"]
 license = "MIT"

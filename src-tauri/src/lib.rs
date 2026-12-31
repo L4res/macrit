@@ -563,8 +563,12 @@ fn disable_binding(
 #[tauri::command]
 fn start_recording(state: tauri::State<'_, AppState>) -> RecordingStatus {
     state.engine.start_recording();
-    let (active, count) = state.engine.recording_status();
-    RecordingStatus { active, count }
+    let (active, count, actions) = state.engine.recording_status();
+    RecordingStatus {
+        active,
+        count,
+        actions,
+    }
 }
 
 #[tauri::command]
@@ -579,8 +583,12 @@ fn stop_recording(
 
 #[tauri::command]
 fn recording_status(state: tauri::State<'_, AppState>) -> RecordingStatus {
-    let (active, count) = state.engine.recording_status();
-    RecordingStatus { active, count }
+    let (active, count, actions) = state.engine.recording_status();
+    RecordingStatus {
+        active,
+        count,
+        actions,
+    }
 }
 
 #[tauri::command]
