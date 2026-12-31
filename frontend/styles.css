@@ -949,8 +949,6 @@ body.profile-dragging .profile-row {
   gap: 2px;
   width: 100%;
   margin-top: auto;
-  padding-top: 6px;
-  border-top: 1px solid var(--outline-variant);
 }
 
 .settings-coffee {
@@ -966,7 +964,6 @@ body.profile-dragging .profile-row {
   color: var(--on-surface-variant);
   font-family: var(--font-body);
   font-size: 13px;
-  font-weight: 600;
   line-height: 1.3;
   cursor: pointer;
   transition: background-color 100ms ease-out, color 100ms ease-out;
@@ -993,6 +990,8 @@ body.profile-dragging .profile-row {
   display: flex;
   align-items: stretch;
   width: 100%;
+  margin-top: 4px;
+  border-top: 1px solid var(--outline-variant);
 }
 
 .settings-version-row {
