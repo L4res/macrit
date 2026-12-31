@@ -172,7 +172,6 @@
     profiles: [],
     activeProfileId: "default",
     manualProfileId: "",
-    manualProfileOverride: null,
     macros: [],
     bindings: [],
     enginePaused: false,
@@ -186,6 +185,7 @@
     editor: null,
     closeToTray: false,
     startWithWindows: false,
+    autoSwitchProfiles: true,
     pauseShortcut: { ctrl: true, alt: false, shift: true, key: "KeyM" },
     pauseHotkeyStatus: { failed: false, shortcut: null, error: null, signature: "" },
     pauseHotkeyToastSignature: "",
@@ -574,64 +574,8 @@
     return activeProfile()?.name || t("device.noProfile");
   }
 
-  function manualOverrideActive() {
-    return Boolean(S.manualProfileOverride && S.manualProfileOverride.profileId);
-  }
-
-  function manualAutoButtonMarkup() {
-    const label = t("device.autoSwitch");
-    return `<button type="button" class="btn btn-sm manual-auto-btn" data-clear-manual-override title="${esc(t("device.autoSwitchTooltip"))}" aria-label="${esc(t("device.autoSwitchTooltip"))}">${icon("restart_alt")}<span data-manual-auto-label>${esc(label)}</span></button>`;
-  }
-
-  // Adds/removes the "manual" badge and the "back to automatic" button without
-  // recreating the surrounding screen or changing the normal profile chip.
-  function syncManualOverrideChrome(root) {
-    if (!root) return;
-    const active = manualOverrideActive();
-    const badgeText = t("device.manualBadge");
-    const badgeTitle = t("device.manualOverrideTooltip");
-    root.querySelectorAll(".profile-btn, .user-chip").forEach((container) => {
-      let badge = container.querySelector("[data-manual-badge]");
-      if (active) {
-        if (!badge) {
-          badge = document.createElement("span");
-          badge.className = "manual-badge";
-          badge.dataset.manualBadge = "";
-          if (container.classList.contains("profile-btn") && container.lastElementChild) {
-            container.insertBefore(badge, container.lastElementChild);
-          } else {
-            container.appendChild(badge);
-          }
-        }
-        setTextIfChanged(badge, badgeText);
-        setAttrIfChanged(badge, "title", badgeTitle);
-      } else if (badge) {
-        badge.remove();
-      }
-    });
-    const actions = root.querySelector(".topbar-actions");
-    if (!actions) return;
-    let button = actions.querySelector("[data-clear-manual-override]");
-    if (active) {
-      if (!button) {
-        const template = document.createElement("template");
-        template.innerHTML = manualAutoButtonMarkup().trim();
-        button = template.content.firstElementChild;
-        const anchor = actions.querySelector('[data-nav="#/home"], #editor-back');
-        if (anchor) actions.insertBefore(button, anchor);
-        else actions.appendChild(button);
-      }
-      setAttrIfChanged(button, "title", t("device.autoSwitchTooltip"));
-      setAttrIfChanged(button, "aria-label", t("device.autoSwitchTooltip"));
-      setTextIfChanged(button.querySelector("[data-manual-auto-label]"), t("device.autoSwitch"));
-    } else if (button) {
-      button.remove();
-    }
-  }
-
   function refreshProfileUi() {
     if (String(location.hash || "").startsWith("#/editor")) {
-      syncManualOverrideChrome(app);
       return;
     }
     if (isHomeRoute() && document.getElementById("home-screen")) {
@@ -643,17 +587,6 @@
       return;
     }
     render();
-  }
-
-  async function clearManualOverride() {
-    try {
-      await api("clear_manual_profile_override");
-      await loadState();
-      toast(t("device.autoSwitchRestored"));
-      refreshProfileUi();
-    } catch {
-      /* toast já exibido */
-    }
   }
 
   function keyboardSettings() {
@@ -1353,6 +1286,7 @@
     </div>`;
     return `<section class="settings-block" id="settings-general-section">
       <div class="settings-toggle-list">
+        ${toggle("autoSwitchProfiles", "settings.autoSwitchProfiles.title", "settings.autoSwitchProfiles.desc", S.autoSwitchProfiles)}
         ${toggle("startWithWindows", "settings.startWithWindows.title", "settings.startWithWindows.desc", S.startWithWindows)}
         ${toggle("closeToTray", "settings.closeToTray.title", "settings.closeToTray.desc", S.closeToTray)}
         <div class="settings-toggle settings-action-row">
@@ -2017,11 +1951,13 @@
   }
 
   function syncSettingsToggles() {
+    const values = {
+      autoSwitchProfiles: S.autoSwitchProfiles,
+      startWithWindows: S.startWithWindows,
+      closeToTray: S.closeToTray,
+    };
     document.querySelectorAll("[data-setting-toggle]").forEach((button) => {
-      const enabled =
-        button.dataset.settingToggle === "startWithWindows"
-          ? S.startWithWindows
-          : S.closeToTray;
+      const enabled = Boolean(values[button.dataset.settingToggle]);
       button.setAttribute("aria-checked", enabled ? "true" : "false");
     });
   }
@@ -2030,15 +1966,18 @@
     const next = {
       closeToTray: S.closeToTray,
       startWithWindows: S.startWithWindows,
+      autoSwitchProfiles: S.autoSwitchProfiles,
     };
     next[key] = !next[key];
     try {
       const state = await api("set_settings", {
         closeToTray: next.closeToTray,
         startWithWindows: next.startWithWindows,
+        autoSwitchProfiles: next.autoSwitchProfiles,
       });
       S.closeToTray = !!state.closeToTray;
       S.startWithWindows = !!state.startWithWindows;
+      S.autoSwitchProfiles = state.autoSwitchProfiles !== false;
     } catch {
       /* o toast de erro já foi exibido */
     }
@@ -2076,13 +2015,13 @@
     S.profiles = state.profiles || [];
     S.activeProfileId = state.activeProfileId || "";
     S.manualProfileId = state.manualProfileId || "";
-    S.manualProfileOverride = state.manualProfileOverride || null;
     S.macros = state.macros || [];
     S.bindings = state.bindings || [];
     S.enginePaused = !!state.enginePaused;
     S.recording = !!state.recording;
     S.closeToTray = !!state.closeToTray;
     S.startWithWindows = !!state.startWithWindows;
+    S.autoSwitchProfiles = state.autoSwitchProfiles !== false;
     S.pauseShortcut = normalizePauseShortcut(state.pauseShortcut);
     S.soundVolume = normalizeSoundVolume(state.soundVolume);
     S.soundLastVolume = normalizeSoundLastVolume(state.soundLastVolume);
@@ -2237,6 +2176,8 @@
     const openProgramsRefresh = modal.querySelector("[data-open-programs-refresh]");
     const openProgramsList = modal.querySelector("[data-open-programs-list]");
     const openProgramsStatus = modal.querySelector("[data-open-programs-status]");
+    const programIcons = new Map();
+    const programIconsRequested = new Set();
     let openPrograms = [];
     let openProgramsLoading = false;
     let openProgramsFailed = false;
@@ -2263,6 +2204,10 @@
         submitButton.textContent = defaultSubmitLabel;
       }
     };
+    const programIconMarkup = (source) =>
+      source
+        ? `<img class="program-icon-img" src="${esc(source)}" alt="" draggable="false" />`
+        : icon("launch");
     const renderPrograms = () => {
       programList.hidden = programs.length === 0;
       programEmpty.hidden = programs.length > 0;
@@ -2270,13 +2215,37 @@
         .map((program, index) => {
           const name = ProfilePrograms.displayName(program);
           const removeLabel = t("profileDialog.removeProgram");
+          const source = programIcons.get(ProfilePrograms.normalizePathKey(program));
           return `<li class="program-item">
-            <span class="program-item-icon">${icon("launch")}</span>
+            <span class="program-item-icon">${programIconMarkup(source)}</span>
             <span class="program-item-name" title="${esc(program)}">${esc(name)}</span>
             <button type="button" class="icon-btn program-remove" data-remove-program="${index}" title="${esc(removeLabel)}" aria-label="${esc(removeLabel)}">${iconSvg("close")}</button>
           </li>`;
         })
         .join("");
+    };
+    const loadProgramIcons = async (paths) => {
+      const missing = [];
+      for (const path of paths || []) {
+        const key = ProfilePrograms.normalizePathKey(path);
+        if (!key || programIcons.has(key) || programIconsRequested.has(key)) continue;
+        programIconsRequested.add(key);
+        missing.push(path);
+      }
+      if (!missing.length) return;
+      try {
+        const result = await invoke("program_icons", { paths: missing });
+        for (const path of missing) {
+          const key = ProfilePrograms.normalizePathKey(path);
+          const source = result && typeof result[path] === "string" ? result[path] : "";
+          programIcons.set(key, source);
+        }
+      } catch {
+        for (const path of missing) {
+          programIcons.set(ProfilePrograms.normalizePathKey(path), "");
+        }
+      }
+      if (modal.isConnected) renderPrograms();
     };
     const renderOpenPrograms = () => {
       const filtered = ProfilePrograms.filterOpenPrograms(openPrograms, openProgramsSearch.value);
@@ -2290,7 +2259,7 @@
               : t("profileDialog.openProgramsError");
           return `<li class="open-program-row">
             <button type="button" class="open-program-item" data-open-program="${index}" ${readable ? "" : "disabled"}>
-              <span class="program-item-icon">${icon("launch")}</span>
+              <span class="program-item-icon">${programIconMarkup(item.icon)}</span>
               <span class="open-program-copy">
                 <span class="open-program-name">${esc(item.name)}</span>
                 <span class="open-program-title">${esc(item.title)}</span>
@@ -2317,6 +2286,11 @@
         const result = await invoke("list_open_programs");
         if (request !== openProgramsRequest) return;
         openPrograms = Array.isArray(result) ? result : [];
+        for (const item of openPrograms) {
+          if (item?.path && typeof item.icon === "string" && item.icon) {
+            programIcons.set(ProfilePrograms.normalizePathKey(item.path), item.icon);
+          }
+        }
       } catch {
         if (request !== openProgramsRequest) return;
         openPrograms = [];
@@ -2424,6 +2398,7 @@
       }
     };
     renderPrograms();
+    loadProgramIcons(programs);
     openProgramsButton.addEventListener("click", () => {
       setOpenProgramsVisible(openProgramsPanel.hidden);
     });
@@ -2437,6 +2412,8 @@
       const item = filtered[Number(button.dataset.openProgram)];
       if (!item?.path) return;
       programs = ProfilePrograms.addProgram(programs, item.path);
+      const iconKey = ProfilePrograms.normalizePathKey(item.path);
+      if (!programIcons.has(iconKey)) programIcons.set(iconKey, item.icon || "");
       resetAcks();
       renderPrograms();
       setOpenProgramsVisible(false);
@@ -2448,6 +2425,7 @@
         programs = ProfilePrograms.addProgram(programs, picked);
         resetAcks();
         renderPrograms();
+        loadProgramIcons([picked]);
       } catch {
         /* toast já exibido */
       }
@@ -3375,7 +3353,6 @@
       "aria-label",
       t("device.profileChip", { name }),
     );
-    syncManualOverrideChrome(screen);
     const menu = screen.querySelector("#profile-menu");
     if (
       menu &&
@@ -3490,7 +3467,6 @@
     menu.dataset.profileSignature = profilesMenuSignature();
     menu.dataset.profileContentSignature = profilesMenuContentSignature();
     bindProfileMenu(menu);
-    syncManualOverrideChrome(app);
     document.querySelectorAll("[data-home-card]").forEach((card) => {
       homeCardSignatures.set(
         card,
@@ -5144,7 +5120,6 @@
       const canvasHint = view.querySelector(".canvas-hint");
       setTextIfChanged(canvasHint, canvasHintText(device));
     }
-    syncManualOverrideChrome(deviceView.root);
   }
 
   async function toggleEnginePause() {
@@ -6004,7 +5979,6 @@
     </div>`;
 
     bindSettingsButton();
-    syncManualOverrideChrome(app);
     const nameInput = document.getElementById("macro-name");
     nameInput.addEventListener("input", () => {
       editor.name = nameInput.value;
@@ -6785,13 +6759,6 @@
   );
 
   document.addEventListener("click", (event) => {
-    const clearManual = event.target instanceof Element
-      ? event.target.closest("[data-clear-manual-override]")
-      : null;
-    if (clearManual) {
-      clearManualOverride();
-      return;
-    }
     if (keepMenusForClick) {
       keepMenusForClick = false;
       return;

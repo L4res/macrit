@@ -2,7 +2,7 @@
 //! perfil conforme a janela em foco. As consultas ao sistema operacional ficam
 //! no motor (`engine.rs`); aqui tudo é testável sem Windows real.
 
-use crate::model::{AppData, ManualOverride, Profile};
+use crate::model::{AppData, Profile};
 use serde::Serialize;
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
@@ -20,21 +20,6 @@ pub struct ProgramConflict {
     pub program: String,
     pub profile_id: String,
     pub profile_name: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct FocusEvaluation {
-    /// Perfil que deve ficar ativo; `None` quando não há alvo válido.
-    pub target_profile_id: Option<String>,
-    /// O programa do override manual não existe mais (foi fechado).
-    pub clear_override: bool,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum OverrideUpdate {
-    Keep,
-    Clear,
-    Set(ManualOverride),
 }
 
 fn normalize_full_path(path: &Path) -> String {
@@ -201,25 +186,50 @@ pub fn resolve_import_programs(
     (kept, conflicts)
 }
 
-#[allow(clippy::too_many_arguments)]
+/// Perfil cujo programa vinculado corresponde ao programa observado. Primeiro
+/// compara o caminho completo; se nenhum caminho bater (por exemplo, o Discord
+/// mudou de pasta ao atualizar), usa o nome do `.exe` somente quando um único
+/// perfil tem vínculo com esse nome.
+pub fn profile_for_program<'a>(profiles: &'a [Profile], program: &str) -> Option<&'a Profile> {
+    let observed = program.trim().trim_matches('"');
+    if observed.is_empty() {
+        return None;
+    }
+    let observed_has_dir = observed.contains(['\\', '/']);
+    if observed_has_dir {
+        let exact = profiles.iter().find(|profile| {
+            profile.programs.iter().any(|item| {
+                let linked = item.trim().trim_matches('"');
+                linked.contains(['\\', '/']) && program_matches(linked, observed)
+            })
+        });
+        if let Some(profile) = exact {
+            return Some(profile);
+        }
+    }
+    let name = file_name_lower(observed);
+    let mut by_name = profiles
+        .iter()
+        .filter(|profile| profile.programs.iter().any(|item| file_name_lower(item) == name));
+    let first = by_name.next()?;
+    if by_name.next().is_some() {
+        return None;
+    }
+    Some(first)
+}
+
+/// Avalia qual perfil deve ficar ativo para o programa em primeiro plano.
+/// Sem vínculo reconhecido (ou sem programa em foco), volta ao último perfil
+/// escolhido à mão. Macrit em foco ou bloqueado nunca troca.
 pub fn evaluate_focus(
     profiles: &[Profile],
-    active_profile_id: &str,
     manual_profile_id: &str,
-    override_state: Option<&ManualOverride>,
     foreground_program: Option<&str>,
     app_in_foreground: bool,
     blocked: bool,
-    override_program_still_running: bool,
-) -> FocusEvaluation {
-    let clear_override = override_state.is_some() && !override_program_still_running;
-    let effective_override = override_state.filter(|_| override_program_still_running);
-
+) -> Option<String> {
     if app_in_foreground || blocked {
-        return FocusEvaluation {
-            target_profile_id: None,
-            clear_override,
-        };
+        return None;
     }
 
     let manual_target = if !manual_profile_id.is_empty()
@@ -231,70 +241,12 @@ pub fn evaluate_focus(
     };
 
     let Some(program) = foreground_program else {
-        return FocusEvaluation {
-            target_profile_id: manual_target,
-            clear_override,
-        };
+        return manual_target;
     };
-    if let Some(override_value) = effective_override {
-        if program_matches(&override_value.program, program)
-            && profiles
-                .iter()
-                .any(|profile| profile.id == override_value.profile_id)
-        {
-            return FocusEvaluation {
-                target_profile_id: Some(override_value.profile_id.clone()),
-                clear_override,
-            };
-        }
+    if let Some(owner) = profile_for_program(profiles, program) {
+        return Some(owner.id.clone());
     }
-
-    if let Some(owner) = profiles
-        .iter()
-        .find(|profile| profile.programs.iter().any(|item| program_matches(item, program)))
-    {
-        return FocusEvaluation {
-            target_profile_id: Some(owner.id.clone()),
-            clear_override,
-        };
-    }
-
-    let _ = active_profile_id;
-    FocusEvaluation {
-        target_profile_id: manual_target,
-        clear_override,
-    }
-}
-
-/// Decide o override manual após uma escolha explícita de perfil. Se o último
-/// programa em foco pertence a um perfil:
-/// - escolher o mesmo perfil que o automático escolheria continua automático;
-/// - escolher outro perfil cria/atualiza o override para aquele programa.
-pub fn manual_override_after_selection(
-    profiles: &[Profile],
-    selected_profile_id: &str,
-    last_foreground_program: Option<&str>,
-) -> OverrideUpdate {
-    let Some(program) = last_foreground_program else {
-        return OverrideUpdate::Keep;
-    };
-    if program.trim().is_empty() {
-        return OverrideUpdate::Keep;
-    }
-    let owner = profiles
-        .iter()
-        .find(|profile| profile.programs.iter().any(|item| program_matches(item, program)));
-    let Some(owner) = owner else {
-        return OverrideUpdate::Keep;
-    };
-    if owner.id == selected_profile_id {
-        OverrideUpdate::Clear
-    } else {
-        OverrideUpdate::Set(ManualOverride {
-            program: program.to_string(),
-            profile_id: selected_profile_id.to_string(),
-        })
-    }
+    manual_target
 }
 
 #[cfg(test)]
@@ -387,99 +339,44 @@ mod tests {
     }
 
     #[test]
-    fn focus_evaluation_covers_links_manual_fallback_and_override() {
+    fn focus_evaluation_covers_links_and_manual_fallback() {
         let profiles = vec![
             profile("default", "Default", &[]),
             profile("games", "Jogos", &[r"C:\Games\game.exe"]),
             profile("work", "Trabalho", &[r"C:\Work\office.exe"]),
         ];
 
-        // Linked program switches to its profile.
-        let eval = evaluate_focus(
+        // Linked program always switches to its profile, even if chosen by hand before.
+        let target = evaluate_focus(
             &profiles,
             "default",
-            "default",
-            None,
             Some(r"C:\Games\game.exe"),
             false,
             false,
-            false,
         );
-        assert_eq!(eval.target_profile_id.as_deref(), Some("games"));
-        assert!(!eval.clear_override);
+        assert_eq!(target.as_deref(), Some("games"));
 
         // Unlinked program returns to the last manually chosen profile.
-        let eval = evaluate_focus(
+        let target = evaluate_focus(
             &profiles,
-            "games",
             "work",
-            None,
             Some(r"C:\Other\app.exe"),
             false,
             false,
-            false,
         );
-        assert_eq!(eval.target_profile_id.as_deref(), Some("work"));
+        assert_eq!(target.as_deref(), Some("work"));
 
         // Macrit focused or blocked: never switches.
         for (app, blocked) in [(true, false), (false, true)] {
-            let eval = evaluate_focus(
+            let target = evaluate_focus(
                 &profiles,
                 "default",
-                "work",
-                None,
                 Some(r"C:\Games\game.exe"),
                 app,
                 blocked,
-                false,
             );
-            assert_eq!(eval.target_profile_id, None);
+            assert_eq!(target, None);
         }
-
-        // Override wins for its program while the program is still open.
-        let over = ManualOverride {
-            program: r"C:\Games\game.exe".into(),
-            profile_id: "work".into(),
-        };
-        let eval = evaluate_focus(
-            &profiles,
-            "games",
-            "games",
-            Some(&over),
-            Some(r"C:\Games\game.exe"),
-            false,
-            false,
-            true,
-        );
-        assert_eq!(eval.target_profile_id.as_deref(), Some("work"));
-        assert!(!eval.clear_override);
-
-        // Another linked program still follows its own link.
-        let eval = evaluate_focus(
-            &profiles,
-            "work",
-            "games",
-            Some(&over),
-            Some(r"C:\Work\office.exe"),
-            false,
-            false,
-            true,
-        );
-        assert_eq!(eval.target_profile_id.as_deref(), Some("work"));
-
-        // Closed override program: override is cleared and the link applies.
-        let eval = evaluate_focus(
-            &profiles,
-            "work",
-            "games",
-            Some(&over),
-            Some(r"C:\Games\game.exe"),
-            false,
-            false,
-            false,
-        );
-        assert_eq!(eval.target_profile_id.as_deref(), Some("games"));
-        assert!(eval.clear_override);
     }
 
     #[test]
@@ -488,17 +385,8 @@ mod tests {
             profile("default", "Default", &[]),
             profile("games", "Jogos", &[r"C:\Games\game.exe"]),
         ];
-        let eval = evaluate_focus(
-            &profiles,
-            "default",
-            "default",
-            None,
-            Some("GAME.EXE"),
-            false,
-            false,
-            false,
-        );
-        assert_eq!(eval.target_profile_id.as_deref(), Some("games"));
+        let target = evaluate_focus(&profiles, "default", Some("GAME.EXE"), false, false);
+        assert_eq!(target.as_deref(), Some("games"));
         assert!(program_matches(r"C:\Games\game.exe", "game.exe"));
         assert!(program_matches("game.exe", r"C:\Games\game.exe"));
         assert!(!program_matches(r"C:\Games\game.exe", r"C:\Other\game.exe"));
@@ -506,30 +394,44 @@ mod tests {
     }
 
     #[test]
-    fn manual_selection_only_overrides_when_different_from_automatic() {
+    fn focus_uses_unique_exe_name_when_the_linked_path_changed() {
         let profiles = vec![
             profile("default", "Default", &[]),
-            profile("games", "Jogos", &[r"C:\Games\game.exe"]),
-            profile("work", "Trabalho", &[]),
+            profile("discord", "Discord", &[r"C:\Users\A\AppData\Local\Discord\app-1.0.9000\Discord.exe"]),
+            profile("nuvio", "Nuvio", &[r"C:\Program Files\Nuvio\Nuvio.exe"]),
         ];
-        // Different profile: override for the linked program.
-        assert_eq!(
-            manual_override_after_selection(&profiles, "work", Some(r"C:\Games\game.exe")),
-            OverrideUpdate::Set(ManualOverride {
-                program: r"C:\Games\game.exe".into(),
-                profile_id: "work".into()
-            })
+        // Discord updated and now runs from a different versioned folder.
+        let target = evaluate_focus(
+            &profiles,
+            "default",
+            Some(r"C:\Users\A\AppData\Local\Discord\app-1.0.9275\Discord.exe"),
+            false,
+            false,
         );
-        // Same profile the linked program would pick: remains automatic.
-        assert_eq!(
-            manual_override_after_selection(&profiles, "games", Some(r"C:\Games\game.exe")),
-            OverrideUpdate::Clear
+        assert_eq!(target.as_deref(), Some("discord"));
+
+        // Two profiles linking the same exe name make the name ambiguous; no switch.
+        let ambiguous = vec![
+            profile("default", "Default", &[]),
+            profile("a", "A", &[r"C:\A\game.exe"]),
+            profile("b", "B", &[r"D:\B\Game.exe"]),
+        ];
+        let target = evaluate_focus(
+            &ambiguous,
+            "default",
+            Some(r"E:\Elsewhere\game.exe"),
+            false,
+            false,
         );
-        // Unlinked program: nothing to override.
-        assert_eq!(
-            manual_override_after_selection(&profiles, "work", Some(r"C:\Other\app.exe")),
-            OverrideUpdate::Keep
+        assert_eq!(target.as_deref(), Some("default"));
+        // An exact full path still wins even when the same exe name exists elsewhere.
+        let target = evaluate_focus(
+            &ambiguous,
+            "default",
+            Some(r"C:\A\game.exe"),
+            false,
+            false,
         );
-        assert_eq!(manual_override_after_selection(&profiles, "work", None), OverrideUpdate::Keep);
+        assert_eq!(target.as_deref(), Some("a"));
     }
 }

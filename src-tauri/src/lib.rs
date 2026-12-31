@@ -72,6 +72,7 @@ fn snapshot(state: &AppState) -> PublicState {
         language: data.language.clone(),
         close_to_tray: data.close_to_tray,
         start_with_windows: data.start_with_windows,
+        auto_switch_profiles: data.auto_switch_profiles,
         pause_shortcut: data.pause_shortcut.clone(),
         sound_volume: data.sound_volume,
         sound_last_volume: data.sound_last_volume,
@@ -80,7 +81,6 @@ fn snapshot(state: &AppState) -> PublicState {
         profile_sound_volume: data.profile_sound_volume,
         profile_sound_last_volume: data.profile_sound_last_volume,
         manual_profile_id: data.manual_profile_id.clone(),
-        manual_profile_override: state.engine.manual_override(),
         warnings: state.warnings.lock().unwrap().clone(),
     }
 }
@@ -154,7 +154,6 @@ fn create_profile(
     drop(data);
     if linked.is_empty() {
         state.engine.stop_all();
-        state.engine.note_manual_profile_selection();
     } else {
         // Programa recém-vinculado: ativa mesmo com o Macrit em foco e sem
         // entrar em modo manual.
@@ -276,15 +275,8 @@ fn select_profile(
     save_locked(&state, &data)?;
     drop(data);
     state.engine.stop_all();
-    state.engine.note_manual_profile_selection();
     state.engine.notify_profile_changed(previous_active != profile_id);
     Ok(snapshot(&state))
-}
-
-#[tauri::command]
-fn clear_manual_profile_override(state: tauri::State<'_, AppState>) -> PublicState {
-    state.engine.clear_manual_override();
-    snapshot(&state)
 }
 
 #[tauri::command]
@@ -328,7 +320,6 @@ fn delete_profile(
     }
     *data = next;
     drop(data);
-    state.engine.clear_override_for_profile(&profile_id);
     state.engine.notify_profile_changed(active_changed);
     Ok(snapshot(&state))
 }
@@ -830,6 +821,7 @@ fn set_settings(
     state: tauri::State<'_, AppState>,
     close_to_tray: bool,
     start_with_windows: bool,
+    auto_switch_profiles: bool,
 ) -> Result<PublicState, String> {
     // Só mexe no registro quando o valor realmente muda. Assim, alternar
     // "fechar para a bandeja" não reativa uma inicialização desligada no
@@ -840,6 +832,7 @@ fn set_settings(
     let mut data = state.data.lock().unwrap();
     data.close_to_tray = close_to_tray;
     data.start_with_windows = autostart::is_enabled();
+    data.auto_switch_profiles = auto_switch_profiles;
     save_locked(&state, &data)?;
     drop(data);
     Ok(snapshot(&state))
@@ -908,6 +901,11 @@ fn test_sound(state: tauri::State<'_, AppState>, kind: String) {
 #[tauri::command]
 fn list_open_programs() -> Vec<open_programs::OpenProgram> {
     open_programs::list_open_programs()
+}
+
+#[tauri::command]
+fn program_icons(paths: Vec<String>) -> std::collections::HashMap<String, String> {
+    open_programs::program_icons(&paths)
 }
 
 #[tauri::command]
@@ -1155,7 +1153,6 @@ pub fn run() {
             rename_profile,
             select_profile,
             delete_profile,
-            clear_manual_profile_override,
             set_auto_switch_blocked,
             profile_program_conflicts,
             reorder_profiles,
@@ -1187,6 +1184,7 @@ pub fn run() {
             set_sound_settings,
             test_sound,
             list_open_programs,
+            program_icons,
             set_ui_language,
             updater::get_app_version,
             updater::check_for_update,

@@ -175,7 +175,7 @@ function testPageHtml() {
     }
     if (command === "set_ui_language") return null;
     if (command === "set_settings") {
-      return { closeToTray: Boolean(args.closeToTray), startWithWindows: Boolean(args.startWithWindows) };
+      return { closeToTray: Boolean(args.closeToTray), startWithWindows: Boolean(args.startWithWindows), autoSwitchProfiles: args.autoSwitchProfiles !== false };
     }
     if (command === "pause_hotkey_status") return { failed: false, shortcut: null, error: null };
     if (command === "set_pause_shortcut_focus" || command === "open_data_folder") return null;

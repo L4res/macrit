@@ -130,6 +130,10 @@ fn default_sound_volume() -> u8 {
     DEFAULT_SOUND_VOLUME
 }
 
+fn default_auto_switch_profiles() -> bool {
+    true
+}
+
 /// `soundVolume` accepted range is 0..=100; anything else falls back to the
 /// default instead of corrupting the settings index.
 pub fn normalize_sound_volume(value: i64) -> u8 {
@@ -474,6 +478,8 @@ pub struct AppData {
     pub close_to_tray: bool,
     #[serde(default)]
     pub start_with_windows: bool,
+    #[serde(default = "default_auto_switch_profiles")]
+    pub auto_switch_profiles: bool,
     #[serde(default)]
     pub tray_notice_shown: bool,
     #[serde(default = "default_pause_shortcut")]
@@ -510,6 +516,8 @@ pub struct SettingsFile {
     pub close_to_tray: bool,
     #[serde(default)]
     pub start_with_windows: bool,
+    #[serde(default = "default_auto_switch_profiles")]
+    pub auto_switch_profiles: bool,
     #[serde(default)]
     pub tray_notice_shown: bool,
     #[serde(
@@ -567,6 +575,7 @@ impl Default for SettingsFile {
             language: default_language(),
             close_to_tray: false,
             start_with_windows: false,
+            auto_switch_profiles: true,
             tray_notice_shown: false,
             pause_shortcut: None,
             sound_volume: None,
@@ -646,6 +655,7 @@ impl AppData {
             language,
             close_to_tray: false,
             start_with_windows: false,
+            auto_switch_profiles: true,
             tray_notice_shown: false,
             pause_shortcut: default_pause_shortcut(),
             sound_volume: DEFAULT_SOUND_VOLUME,
@@ -863,15 +873,6 @@ impl AppData {
     }
 }
 
-/// Runtime-only manual override: while the linked program stays open, its
-/// automatically chosen profile is replaced by the one chosen by hand.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
-pub struct ManualOverride {
-    pub program: String,
-    pub profile_id: String,
-}
-
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PublicState {
@@ -884,6 +885,7 @@ pub struct PublicState {
     pub language: String,
     pub close_to_tray: bool,
     pub start_with_windows: bool,
+    pub auto_switch_profiles: bool,
     pub pause_shortcut: PauseShortcut,
     pub sound_volume: u8,
     pub sound_last_volume: u8,
@@ -892,7 +894,6 @@ pub struct PublicState {
     pub profile_sound_volume: u8,
     pub profile_sound_last_volume: u8,
     pub manual_profile_id: String,
-    pub manual_profile_override: Option<ManualOverride>,
     #[serde(default)]
     pub warnings: Vec<StartupWarning>,
 }

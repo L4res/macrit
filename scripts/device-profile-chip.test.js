@@ -134,7 +134,8 @@ function testPageHtml() {
     if (command === "set_settings") {
       state.closeToTray = Boolean(args.closeToTray);
       state.startWithWindows = Boolean(args.startWithWindows);
-      return { closeToTray: state.closeToTray, startWithWindows: state.startWithWindows };
+      state.autoSwitchProfiles = args.autoSwitchProfiles !== false;
+      return { closeToTray: state.closeToTray, startWithWindows: state.startWithWindows, autoSwitchProfiles: state.autoSwitchProfiles };
     }
     throw new Error("unhandled test command: " + command);
   }

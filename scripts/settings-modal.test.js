@@ -75,6 +75,7 @@ function initialState() {
     recording: false,
     closeToTray: false,
     startWithWindows: false,
+    autoSwitchProfiles: true,
     soundVolume: 50,
     soundLastVolume: 50,
     macroSoundVolume: 50,
@@ -97,7 +98,7 @@ function testPageHtml() {
     if (command === "get_app_version") return "1.0.10";
     if (command === "check_for_update") return null;
     if (command === "set_ui_language") return null;
-    if (command === "set_settings") return { closeToTray: Boolean(args.closeToTray), startWithWindows: Boolean(args.startWithWindows) };
+    if (command === "set_settings") return { closeToTray: Boolean(args.closeToTray), startWithWindows: Boolean(args.startWithWindows), autoSwitchProfiles: args.autoSwitchProfiles !== false };
     if (command === "set_sound_settings") {
       for (const key of ["soundVolume", "soundLastVolume", "macroSoundVolume", "macroSoundLastVolume", "profileSoundVolume", "profileSoundLastVolume"]) {
         if (key in args) state[key] = args[key];
@@ -470,10 +471,22 @@ test("settings dialog uses the two-column layout with fixed height, tiles, segme
     );
     assert.equal(general.visible, true);
     assert.equal(general.appearanceHidden, true);
-    assert.equal(general.toggles, 2);
-    assert.deepEqual(general.texts, ["Abrir junto com o Windows", "Ir para a bandeja ao clicar em fechar", "Pasta de dados"]);
+    assert.equal(general.toggles, 3);
+    assert.deepEqual(general.texts, ["Troca automática de perfis", "Abrir junto com o Windows", "Ir para a bandeja ao clicar em fechar", "Pasta de dados"]);
     assert.equal(general.dataButton, "Abrir");
     assert.equal(general.dataButtonLabel, "Pasta de dados");
+    await clickSelector(cdp, '[data-setting-toggle="autoSwitchProfiles"]');
+    await waitFor(
+      cdp,
+      `document.querySelector('[data-setting-toggle="autoSwitchProfiles"]')?.getAttribute("aria-checked") === "false"`,
+      "automatic profile switching toggled off",
+    );
+    await clickSelector(cdp, '[data-setting-toggle="autoSwitchProfiles"]');
+    await waitFor(
+      cdp,
+      `document.querySelector('[data-setting-toggle="autoSwitchProfiles"]')?.getAttribute("aria-checked") === "true"`,
+      "automatic profile switching toggled on",
+    );
     const generalLayout = await evaluate(cdp, layoutSnapshot());
     assert.ok(Math.abs(generalLayout.height - fixedHeight) < 0.5, "height must not jump between areas");
     assert.equal(generalLayout.panelOverflowX, 0);

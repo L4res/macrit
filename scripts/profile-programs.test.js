@@ -126,23 +126,22 @@ test("frontend app wires the linked-program dialogs and automatic switch events"
   assert.ok(app.includes('invoke("list_open_programs"'));
   assert.ok(app.includes('t("profileDialog.openPrograms")'));
   assert.ok(app.includes('ProfilePrograms.filterOpenPrograms'));
-  assert.ok(app.includes('api("clear_manual_profile_override")'));
+  assert.ok(app.includes('invoke("program_icons"'));
+  assert.ok(!app.includes("clear_manual_profile_override"));
+  assert.ok(!app.includes("manualProfileOverride"));
   assert.ok(app.includes('invoke("set_auto_switch_blocked"'));
   assert.ok(app.includes('listenEnginePaused("profile-switched"'));
   assert.ok(app.includes('t("profileDialog.programsLabel")'));
-  assert.ok(app.includes('t("device.autoSwitch")'));
+  assert.ok(app.includes('toggle("autoSwitchProfiles", "settings.autoSwitchProfiles.title"'));
   assert.ok(app.includes('t("import.programConflictItem"'));
   assert.ok(app.includes('t("export.privacyIntroBoth"'));
 });
 
 test("all linked-program texts exist in the three languages", () => {
   const keys = [
-    "device.manualBadge",
-    "device.manualOverrideTooltip",
-    "device.autoSwitch",
-    "device.autoSwitchTooltip",
-    "device.autoSwitchRestored",
     "device.autoSwitched",
+    "settings.autoSwitchProfiles.title",
+    "settings.autoSwitchProfiles.desc",
     "profile.renameTitle",
     "profile.updatedToast",
     "profileDialog.programsLabel",
@@ -177,6 +176,15 @@ test("all linked-program texts exist in the three languages", () => {
     for (const key of keys) {
       assert.equal(typeof messages[key], "string", `${lang}: missing ${key}`);
       assert.ok(messages[key].length > 0, `${lang}: empty ${key}`);
+    }
+    for (const key of [
+      "device.manualBadge",
+      "device.manualOverrideTooltip",
+      "device.autoSwitch",
+      "device.autoSwitchTooltip",
+      "device.autoSwitchRestored",
+    ]) {
+      assert.equal(messages[key], undefined, `${lang}: stale key ${key}`);
     }
   }
 });

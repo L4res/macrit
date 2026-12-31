@@ -98,7 +98,7 @@ function testPageHtml() {
     if (command === "check_for_update") return null;
     if (command === "set_ui_language" || command === "set_pause_shortcut_focus" || command === "open_data_folder") return null;
     if (command === "set_settings") {
-      return { closeToTray: Boolean(args.closeToTray), startWithWindows: Boolean(args.startWithWindows) };
+      return { closeToTray: Boolean(args.closeToTray), startWithWindows: Boolean(args.startWithWindows), autoSwitchProfiles: args.autoSwitchProfiles !== false };
     }
     if (command === "set_sound_settings" || command === "test_sound") return null;
     if (command === "pause_hotkey_status") return { failed: false, shortcut: null, error: null };

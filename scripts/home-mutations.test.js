@@ -148,7 +148,7 @@ function testPageHtml(scenario) {
     if (command === "get_app_version") return "1.0.8";
     if (command === "check_for_update") return null;
     if (command === "set_ui_language") return null;
-    if (command === "set_settings") return { closeToTray: false, startWithWindows: false };
+    if (command === "set_settings") return { closeToTray: false, startWithWindows: false, autoSwitchProfiles: args.autoSwitchProfiles !== false };
     if (command === "select_profile") {
       if (!state.profiles.some((profile) => profile.id === args.profileId)) {
         throw new Error("unknown profile");

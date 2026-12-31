@@ -508,6 +508,7 @@ fn load_new_format(root: &Path, warnings: &mut Vec<StartupWarning>) -> Result<Ap
         language: settings.language,
         close_to_tray: settings.close_to_tray,
         start_with_windows: settings.start_with_windows,
+        auto_switch_profiles: settings.auto_switch_profiles,
         tray_notice_shown: settings.tray_notice_shown,
         pause_shortcut: settings
             .pause_shortcut
@@ -879,6 +880,7 @@ fn save_to(
         language: data.language.clone(),
         close_to_tray: data.close_to_tray,
         start_with_windows: data.start_with_windows,
+        auto_switch_profiles: data.auto_switch_profiles,
         tray_notice_shown: data.tray_notice_shown,
         pause_shortcut: Some(data.pause_shortcut.clone()),
         sound_volume: Some(data.sound_volume),
@@ -1037,6 +1039,7 @@ fn save_imported_profile_to(root: &Path, data: &AppData, profile: &Profile) -> R
         language: data.language.clone(),
         close_to_tray: data.close_to_tray,
         start_with_windows: data.start_with_windows,
+        auto_switch_profiles: data.auto_switch_profiles,
         tray_notice_shown: data.tray_notice_shown,
         pause_shortcut: Some(data.pause_shortcut.clone()),
         sound_volume: Some(data.sound_volume),
@@ -1786,6 +1789,30 @@ mod tests {
         .unwrap();
         let (loaded, _) = load_from(&root);
         assert_eq!(loaded.pause_shortcut, crate::model::default_pause_shortcut());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn auto_switch_profiles_round_trips_and_defaults_to_true() {
+        let root = temp_root();
+        let mut data = AppData::default();
+        assert!(data.auto_switch_profiles);
+        data.auto_switch_profiles = false;
+        save_to(&root, &data, true).unwrap();
+
+        let raw = fs::read_to_string(settings_file(&root)).unwrap();
+        assert!(raw.contains("autoSwitchProfiles"));
+        let (loaded, warnings) = load_from(&root);
+        assert!(warnings.is_empty());
+        assert!(!loaded.auto_switch_profiles);
+
+        fs::write(
+            settings_file(&root),
+            r#"{"version":1,"activeProfileId":"default"}"#,
+        )
+        .unwrap();
+        let (loaded, _) = load_from(&root);
+        assert!(loaded.auto_switch_profiles);
         fs::remove_dir_all(root).unwrap();
     }
 
