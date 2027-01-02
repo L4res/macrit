@@ -5974,7 +5974,7 @@
         stepMarkup(
           action,
           index,
-          firstInfinite !== -1 && index > firstInfinite && action.kind !== "delayInfinite",
+          readOnly || (firstInfinite !== -1 && index > firstInfinite && action.kind !== "delayInfinite"),
           readOnly,
         ),
       )
@@ -6596,8 +6596,6 @@
 
     if (timeline && changed) {
       const minLength = Math.min(previous.length, next.length);
-      const all = editor.actions.concat(next);
-      const firstInfinite = all.findIndex((action) => action && action.kind === "delayInfinite");
       // Remove only the surplus preview rows at the end (for example when the
       // trailing stop click is filtered out).
       for (let index = previous.length - 1; index >= next.length; index -= 1) {
@@ -6610,9 +6608,7 @@
         const absoluteIndex = offset + index;
         const row = timeline.querySelector(`.step[data-step-index="${absoluteIndex}"]`);
         if (!row) continue;
-        const blocked =
-          firstInfinite !== -1 && absoluteIndex > firstInfinite && next[index].kind !== "delayInfinite";
-        row.outerHTML = stepMarkup(next[index], absoluteIndex, blocked, true);
+        row.outerHTML = stepMarkup(next[index], absoluteIndex, true, true);
       }
       // Append new steps in a single batch.
       if (next.length > minLength) {
@@ -6622,11 +6618,7 @@
           .slice(minLength)
           .map((action, itemIndex) => {
             const absoluteIndex = offset + minLength + itemIndex;
-            const blocked =
-              firstInfinite !== -1 &&
-              absoluteIndex > firstInfinite &&
-              action.kind !== "delayInfinite";
-            return stepMarkup(action, absoluteIndex, blocked, true);
+            return stepMarkup(action, absoluteIndex, true, true);
           })
           .join("");
         timeline.insertAdjacentHTML("beforeend", markup);
