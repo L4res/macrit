@@ -114,6 +114,26 @@ pub fn default_pause_shortcut() -> PauseShortcut {
     }
 }
 
+pub fn default_recording_shortcut() -> PauseShortcut {
+    PauseShortcut {
+        ctrl: true,
+        alt: false,
+        shift: true,
+        key: "KeyG".to_string(),
+    }
+}
+
+/// Alternate recording shortcut used only when a manually edited file made the
+/// pause shortcut equal to the recording default. The two must never collide.
+pub fn alternate_recording_shortcut() -> PauseShortcut {
+    PauseShortcut {
+        ctrl: true,
+        alt: false,
+        shift: true,
+        key: "KeyR".to_string(),
+    }
+}
+
 pub fn deserialize_optional_pause_shortcut<'de, D>(
     deserializer: D,
 ) -> Result<Option<PauseShortcut>, D::Error>
@@ -253,6 +273,38 @@ pub fn validate_pause_shortcut(shortcut: &PauseShortcut) -> Result<(), &'static 
     Ok(())
 }
 
+pub fn validate_recording_shortcut(
+    shortcut: &PauseShortcut,
+    pause: &PauseShortcut,
+) -> Result<(), &'static str> {
+    validate_pause_shortcut(shortcut).map_err(|code| match code {
+        "pauseShortcut.errorModifierOnly" => "recordingShortcut.errorModifierOnly",
+        "pauseShortcut.errorForbiddenEnter" => "recordingShortcut.errorForbiddenEnter",
+        "pauseShortcut.errorForbiddenWin" => "recordingShortcut.errorForbiddenWin",
+        "pauseShortcut.errorForbiddenEsc" => "recordingShortcut.errorForbiddenEsc",
+        "pauseShortcut.errorForbiddenM1" => "recordingShortcut.errorForbiddenM1",
+        "pauseShortcut.errorForbiddenF9" => "recordingShortcut.errorForbiddenF9",
+        "pauseShortcut.errorM2NeedsModifier" => "recordingShortcut.errorM2NeedsModifier",
+        "pauseShortcut.errorUnknownKey" => "recordingShortcut.errorUnknownKey",
+        other => other,
+    })?;
+    if shortcut == pause {
+        return Err("recordingShortcut.errorSameAsPause");
+    }
+    Ok(())
+}
+
+pub fn validate_pause_shortcut_against_recording(
+    shortcut: &PauseShortcut,
+    recording: &PauseShortcut,
+) -> Result<(), &'static str> {
+    validate_pause_shortcut(shortcut)?;
+    if shortcut == recording {
+        return Err("pauseShortcut.errorSameAsRecording");
+    }
+    Ok(())
+}
+
 pub fn pause_shortcut_warnings(shortcut: &PauseShortcut) -> Vec<&'static str> {
     let mut warnings = Vec::new();
     if !shortcut.has_modifiers() && is_printable_shortcut_key(&shortcut.key) {
@@ -260,6 +312,17 @@ pub fn pause_shortcut_warnings(shortcut: &PauseShortcut) -> Vec<&'static str> {
     }
     if is_system_warning_combo(shortcut) {
         warnings.push("pauseShortcut.warningSystemCombo");
+    }
+    warnings
+}
+
+pub fn recording_shortcut_warnings(shortcut: &PauseShortcut) -> Vec<&'static str> {
+    let mut warnings = Vec::new();
+    if !shortcut.has_modifiers() && is_printable_shortcut_key(&shortcut.key) {
+        warnings.push("recordingShortcut.warningPrintable");
+    }
+    if is_system_warning_combo(shortcut) {
+        warnings.push("recordingShortcut.warningSystemCombo");
     }
     warnings
 }
@@ -484,6 +547,8 @@ pub struct AppData {
     pub tray_notice_shown: bool,
     #[serde(default = "default_pause_shortcut")]
     pub pause_shortcut: PauseShortcut,
+    #[serde(default = "default_recording_shortcut")]
+    pub recording_shortcut: PauseShortcut,
     #[serde(default = "default_sound_volume")]
     pub sound_volume: u8,
     #[serde(default = "default_sound_volume")]
@@ -496,6 +561,10 @@ pub struct AppData {
     pub profile_sound_volume: u8,
     #[serde(default = "default_sound_volume")]
     pub profile_sound_last_volume: u8,
+    #[serde(default = "default_sound_volume")]
+    pub recording_sound_volume: u8,
+    #[serde(default = "default_sound_volume")]
+    pub recording_sound_last_volume: u8,
     /// Last profile chosen by hand (never changed by automatic switching).
     #[serde(default)]
     pub manual_profile_id: String,
@@ -526,6 +595,12 @@ pub struct SettingsFile {
         skip_serializing_if = "Option::is_none"
     )]
     pub pause_shortcut: Option<PauseShortcut>,
+    #[serde(
+        default,
+        deserialize_with = "deserialize_optional_pause_shortcut",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub recording_shortcut: Option<PauseShortcut>,
     #[serde(
         default,
         deserialize_with = "deserialize_optional_sound_volume",
@@ -562,6 +637,18 @@ pub struct SettingsFile {
         skip_serializing_if = "Option::is_none"
     )]
     pub profile_sound_last_volume: Option<u8>,
+    #[serde(
+        default,
+        deserialize_with = "deserialize_optional_sound_volume",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub recording_sound_volume: Option<u8>,
+    #[serde(
+        default,
+        deserialize_with = "deserialize_optional_sound_last_volume",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub recording_sound_last_volume: Option<u8>,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub manual_profile_id: String,
 }
@@ -578,12 +665,15 @@ impl Default for SettingsFile {
             auto_switch_profiles: true,
             tray_notice_shown: false,
             pause_shortcut: None,
+            recording_shortcut: None,
             sound_volume: None,
             sound_last_volume: None,
             macro_sound_volume: None,
             macro_sound_last_volume: None,
             profile_sound_volume: None,
             profile_sound_last_volume: None,
+            recording_sound_volume: None,
+            recording_sound_last_volume: None,
             manual_profile_id: String::new(),
         }
     }
@@ -658,12 +748,15 @@ impl AppData {
             auto_switch_profiles: true,
             tray_notice_shown: false,
             pause_shortcut: default_pause_shortcut(),
+            recording_shortcut: default_recording_shortcut(),
             sound_volume: DEFAULT_SOUND_VOLUME,
             sound_last_volume: DEFAULT_SOUND_VOLUME,
             macro_sound_volume: DEFAULT_SOUND_VOLUME,
             macro_sound_last_volume: DEFAULT_SOUND_VOLUME,
             profile_sound_volume: DEFAULT_SOUND_VOLUME,
             profile_sound_last_volume: DEFAULT_SOUND_VOLUME,
+            recording_sound_volume: DEFAULT_SOUND_VOLUME,
+            recording_sound_last_volume: DEFAULT_SOUND_VOLUME,
             manual_profile_id: String::new(),
         }
     }
@@ -774,6 +867,16 @@ impl AppData {
         self.language = normalize_language(&self.language);
         if validate_pause_shortcut(&self.pause_shortcut).is_err() {
             self.pause_shortcut = default_pause_shortcut();
+        }
+        if validate_pause_shortcut(&self.recording_shortcut).is_err()
+            || self.recording_shortcut == self.pause_shortcut
+        {
+            let fallback = default_recording_shortcut();
+            self.recording_shortcut = if fallback != self.pause_shortcut {
+                fallback
+            } else {
+                alternate_recording_shortcut()
+            };
         }
 
         // IDs are referenced by the index and by profile files, so remap
@@ -887,12 +990,15 @@ pub struct PublicState {
     pub start_with_windows: bool,
     pub auto_switch_profiles: bool,
     pub pause_shortcut: PauseShortcut,
+    pub recording_shortcut: PauseShortcut,
     pub sound_volume: u8,
     pub sound_last_volume: u8,
     pub macro_sound_volume: u8,
     pub macro_sound_last_volume: u8,
     pub profile_sound_volume: u8,
     pub profile_sound_last_volume: u8,
+    pub recording_sound_volume: u8,
+    pub recording_sound_last_volume: u8,
     pub manual_profile_id: String,
     #[serde(default)]
     pub warnings: Vec<StartupWarning>,
@@ -1443,6 +1549,61 @@ mod tests {
         assert_eq!(default, shortcut(true, false, true, "KeyM"));
         assert!(validate_pause_shortcut(&default).is_ok());
         assert!(pause_shortcut_warnings(&default).is_empty());
+    }
+
+    #[test]
+    fn recording_shortcut_default_validation_and_conflict_with_pause() {
+        let default = default_recording_shortcut();
+        assert_eq!(default, shortcut(true, false, true, "KeyG"));
+        assert!(validate_recording_shortcut(&default, &default_pause_shortcut()).is_ok());
+        assert!(recording_shortcut_warnings(&default).is_empty());
+
+        // Same rules as pause, with the recording-specific error codes.
+        assert_eq!(
+            validate_recording_shortcut(&shortcut(false, false, false, "F9"), &default),
+            Err("recordingShortcut.errorForbiddenF9")
+        );
+        assert_eq!(
+            validate_recording_shortcut(&shortcut(false, false, false, "M2"), &default),
+            Err("recordingShortcut.errorM2NeedsModifier")
+        );
+        assert_eq!(
+            validate_recording_shortcut(
+                &shortcut(true, false, true, "KeyM"),
+                &shortcut(true, false, true, "KeyM")
+            ),
+            Err("recordingShortcut.errorSameAsPause")
+        );
+        assert_eq!(
+            validate_pause_shortcut_against_recording(
+                &shortcut(true, false, false, "KeyM"),
+                &shortcut(true, false, false, "KeyM")
+            ),
+            Err("pauseShortcut.errorSameAsRecording")
+        );
+        assert_eq!(
+            recording_shortcut_warnings(&shortcut(false, false, false, "KeyA")),
+            vec!["recordingShortcut.warningPrintable"]
+        );
+        assert_eq!(
+            recording_shortcut_warnings(&shortcut(true, false, false, "KeyC")),
+            vec!["recordingShortcut.warningSystemCombo"]
+        );
+
+        // Fallback: a missing or equal-to-pause value normalizes to the default
+        // (or the alternate when pause itself uses it).
+        let mut data = AppData::default();
+        data.recording_shortcut = shortcut(false, false, false, "M1");
+        data.normalize();
+        assert_eq!(data.recording_shortcut, default_recording_shortcut());
+
+        let mut data = AppData::default();
+        data.pause_shortcut = default_recording_shortcut();
+        data.recording_shortcut = default_recording_shortcut();
+        data.normalize();
+        assert_eq!(data.pause_shortcut, default_recording_shortcut());
+        assert_eq!(data.recording_shortcut, alternate_recording_shortcut());
+        assert_ne!(data.recording_shortcut, data.pause_shortcut);
     }
 
     #[test]

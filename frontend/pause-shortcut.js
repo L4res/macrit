@@ -12,10 +12,11 @@
   }
 })(typeof globalThis !== "undefined" ? globalThis : this, function () {
   const DEFAULT = { ctrl: true, alt: false, shift: true, key: "KeyM" };
+  const DEFAULT_RECORDING = { ctrl: true, alt: false, shift: true, key: "KeyG" };
   const MOUSE_BUTTONS = new Set(["M1", "M2", "M3", "M4", "M5"]);
-  function normalize(value) {
-    if (!value || typeof value !== "object") return { ...DEFAULT };
-    const key = typeof value.key === "string" && value.key ? value.key : DEFAULT.key;
+  function normalize(value, fallback = DEFAULT) {
+    if (!value || typeof value !== "object") return { ...fallback };
+    const key = typeof value.key === "string" && value.key ? value.key : fallback.key;
     return {
       ctrl: value.ctrl === true,
       alt: value.alt === true,
@@ -24,13 +25,13 @@
     };
   }
 
-  function isDefault(shortcut) {
-    const value = normalize(shortcut);
+  function isDefault(shortcut, fallback = DEFAULT) {
+    const value = normalize(shortcut, fallback);
     return (
-      value.ctrl === DEFAULT.ctrl &&
-      value.alt === DEFAULT.alt &&
-      value.shift === DEFAULT.shift &&
-      value.key === DEFAULT.key
+      value.ctrl === fallback.ctrl &&
+      value.alt === fallback.alt &&
+      value.shift === fallback.shift &&
+      value.key === fallback.key
     );
   }
 
@@ -85,6 +86,7 @@
 
   return {
     DEFAULT,
+    DEFAULT_RECORDING,
     normalize,
     isDefault,
     hasModifiers,

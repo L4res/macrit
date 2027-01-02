@@ -25,7 +25,8 @@ const MACRO_AMPLITUDE_FACTOR: f32 = 0.7;
 /// pausar/retomar ainda em andamento.
 const PRIORITY_MACRO: u8 = 1;
 const PRIORITY_PROFILE: u8 = 2;
-const PRIORITY_CONTROL: u8 = 3;
+const PRIORITY_RECORD: u8 = 3;
+const PRIORITY_CONTROL: u8 = 4;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Cue {
@@ -39,12 +40,19 @@ pub enum Cue {
     MacroDeactivate,
     /// Trocar perfil: três notas rápidas ascendentes em onda triangular.
     ProfileSwitch,
+    /// Iniciar gravação: dois bipes curtos ascendentes.
+    RecordingStart,
+    /// Parar gravação: bipe duplo descendente.
+    RecordingStop,
+    /// Erro ao iniciar gravação (sem perfil ou bloqueado).
+    RecordingError,
 }
 
 impl Cue {
     fn priority(self) -> u8 {
         match self {
             Cue::Resume | Cue::Pause => PRIORITY_CONTROL,
+            Cue::RecordingStart | Cue::RecordingStop | Cue::RecordingError => PRIORITY_RECORD,
             Cue::ProfileSwitch => PRIORITY_PROFILE,
             Cue::MacroActivate | Cue::MacroDeactivate => PRIORITY_MACRO,
         }
@@ -53,6 +61,7 @@ impl Cue {
     fn amplitude_factor(self) -> f32 {
         match self {
             Cue::Resume | Cue::Pause | Cue::ProfileSwitch => 1.0,
+            Cue::RecordingStart | Cue::RecordingStop | Cue::RecordingError => 0.85,
             Cue::MacroActivate | Cue::MacroDeactivate => MACRO_AMPLITUDE_FACTOR,
         }
     }
@@ -64,6 +73,9 @@ impl Cue {
             Cue::MacroActivate => 80,
             Cue::MacroDeactivate => 90,
             Cue::ProfileSwitch => 165,
+            Cue::RecordingStart => 90,
+            Cue::RecordingStop => 90,
+            Cue::RecordingError => 180,
         }
     }
 }
@@ -87,22 +99,35 @@ fn samples_for(seconds: f32) -> usize {
 
 /// Uma nota (ou deslize de frequência) com ataque linear de 5 ms e
 /// decaimento suave até zero, para não estalar no início nem no fim.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Waveform {
+    Sine,
+    Triangle,
+    Square,
+}
+
 fn tone(start_hz: f32, end_hz: f32, duration_ms: u32, release_ms: u32) -> Vec<f32> {
-    tone_with_shape(start_hz, end_hz, duration_ms, release_ms, false)
+    tone_with_shape(Waveform::Sine, start_hz, end_hz, duration_ms, release_ms)
 }
 
 /// Onda triangular com o mesmo envelope de `tone`; usada no som de troca de
 /// perfil para ter um timbre claramente diferente dos sons senoidais.
 fn triangle_tone(start_hz: f32, end_hz: f32, duration_ms: u32, release_ms: u32) -> Vec<f32> {
-    tone_with_shape(start_hz, end_hz, duration_ms, release_ms, true)
+    tone_with_shape(Waveform::Triangle, start_hz, end_hz, duration_ms, release_ms)
+}
+
+/// Onda quadrada (bipe) com o mesmo envelope; usada nos sons de gravação para
+/// soar claramente distinta dos avisos senoidais e triangulares existentes.
+fn square_tone(start_hz: f32, end_hz: f32, duration_ms: u32, release_ms: u32) -> Vec<f32> {
+    tone_with_shape(Waveform::Square, start_hz, end_hz, duration_ms, release_ms)
 }
 
 fn tone_with_shape(
+    waveform: Waveform,
     start_hz: f32,
     end_hz: f32,
     duration_ms: u32,
     release_ms: u32,
-    triangle: bool,
 ) -> Vec<f32> {
     let total = samples_for(duration_ms as f32 / 1000.0);
     let attack = ((ATTACK_SECONDS * SAMPLE_RATE as f32).round() as usize)
@@ -121,10 +146,16 @@ fn tone_with_shape(
         } else {
             1.0
         };
-        let oscillator = if triangle {
-            (2.0 / std::f32::consts::PI) * phase.sin().asin()
-        } else {
-            phase.sin()
+        let oscillator = match waveform {
+            Waveform::Sine => phase.sin(),
+            Waveform::Triangle => (2.0 / std::f32::consts::PI) * phase.sin().asin(),
+            Waveform::Square => {
+                if phase < std::f32::consts::PI {
+                    1.0
+                } else {
+                    -1.0
+                }
+            }
         };
         out.push(oscillator * envelope);
         phase += std::f32::consts::TAU * frequency / SAMPLE_RATE as f32;
@@ -156,6 +187,20 @@ fn cue_wave(cue: Cue) -> Vec<f32> {
             wave.extend(triangle_tone(783.99, 783.99, 55, 15));
             wave
         }
+        // Dois bipes curtos ascendentes (Ré5 → Lá5), 45 ms cada.
+        Cue::RecordingStart => {
+            let mut wave = square_tone(587.33, 587.33, 45, 10);
+            wave.extend(square_tone(880.0, 880.0, 45, 15));
+            wave
+        }
+        // Bipe duplo descendente (Lá5 → Ré5), 45 ms cada.
+        Cue::RecordingStop => {
+            let mut wave = square_tone(880.0, 880.0, 45, 10);
+            wave.extend(square_tone(587.33, 587.33, 45, 15));
+            wave
+        }
+        // Erro: bipe grave descendente (Mi4 → Lá3), 180 ms.
+        Cue::RecordingError => square_tone(329.63, 220.0, 180, 50),
     }
 }
 
@@ -310,6 +355,11 @@ pub fn stop_profile_async() {
     stop_priority_async(PRIORITY_PROFILE);
 }
 
+/// Interrompe apenas um som de gravação em reprodução.
+pub fn stop_recording_async() {
+    stop_priority_async(PRIORITY_RECORD);
+}
+
 fn stop_priority_async(priority: u8) {
     let mut current = PRIORITY.lock().unwrap_or_else(|error| error.into_inner());
     let matches = current
@@ -397,6 +447,9 @@ mod tests {
             Cue::MacroActivate,
             Cue::MacroDeactivate,
             Cue::ProfileSwitch,
+            Cue::RecordingStart,
+            Cue::RecordingStop,
+            Cue::RecordingError,
         ] {
             assert!(samples(cue, 0).is_empty());
             assert!(wav_bytes(cue, 0).len() == 44);
@@ -447,9 +500,73 @@ mod tests {
             Cue::Pause,
             Cue::MacroActivate,
             Cue::MacroDeactivate,
+            Cue::RecordingStart,
+            Cue::RecordingStop,
+            Cue::RecordingError,
         ] {
             assert_ne!(pcm, samples(cue, 100));
         }
+    }
+
+    #[test]
+    fn recording_cues_are_square_short_and_distinct_from_every_other_cue() {
+        let all = [
+            Cue::Resume,
+            Cue::Pause,
+            Cue::MacroActivate,
+            Cue::MacroDeactivate,
+            Cue::ProfileSwitch,
+            Cue::RecordingStart,
+            Cue::RecordingStop,
+            Cue::RecordingError,
+        ];
+        for (index, cue) in all.iter().enumerate() {
+            for other in &all[index + 1..] {
+                assert_ne!(samples(*cue, 100), samples(*other, 100), "{cue:?} vs {other:?}");
+            }
+        }
+        // Ascending double beep (Ré5 → Lá5) and descending double beep
+        // (Lá5 → Ré5), 90 ms each.
+        for cue in [Cue::RecordingStart, Cue::RecordingStop] {
+            let pcm = samples(cue, 100);
+            let duration_ms = pcm.len() as f32 * 1000.0 / SAMPLE_RATE as f32;
+            assert!((88.0..=95.0).contains(&duration_ms), "{cue:?}: {duration_ms}");
+            assert_eq!(pcm.first(), Some(&0));
+            assert_eq!(pcm.last(), Some(&0));
+        }
+        let mut start_wave = square_tone(587.33, 587.33, 45, 10);
+        start_wave.extend(square_tone(880.0, 880.0, 45, 15));
+        let mut stop_wave = square_tone(880.0, 880.0, 45, 10);
+        stop_wave.extend(square_tone(587.33, 587.33, 45, 15));
+        assert_ne!(start_wave, stop_wave);
+        assert_ne!(stop_wave, square_tone(329.63, 220.0, 180, 50));
+    }
+
+    #[test]
+    fn recording_priority_sits_above_profile_and_below_control() {
+        let now = Instant::now();
+        let control = Some(PlaybackPriority {
+            priority: PRIORITY_CONTROL,
+            until: now + Duration::from_millis(140),
+        });
+        let record = Some(PlaybackPriority {
+            priority: PRIORITY_RECORD,
+            until: now + Duration::from_millis(90),
+        });
+        let profile = Some(PlaybackPriority {
+            priority: PRIORITY_PROFILE,
+            until: now + Duration::from_millis(165),
+        });
+        let macro_state = Some(PlaybackPriority {
+            priority: PRIORITY_MACRO,
+            until: now + Duration::from_millis(80),
+        });
+        assert!(!should_start(PRIORITY_RECORD, control, now));
+        assert!(should_start(PRIORITY_RECORD, profile, now));
+        assert!(should_start(PRIORITY_RECORD, macro_state, now));
+        assert!(!should_start(PRIORITY_PROFILE, record, now));
+        assert!(!should_start(PRIORITY_MACRO, record, now));
+        assert!(should_start(PRIORITY_CONTROL, record, now));
     }
 
     #[test]

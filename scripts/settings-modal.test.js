@@ -1,6 +1,6 @@
 ﻿/*
  * Headless regression test for the redesigned Settings dialog:
- * sidebar navigation + Aparência / Geral / Atalho e sons areas, fixed height,
+ * sidebar navigation + Aparência / Geral / Atalhos e sons areas, fixed height,
  * theme tiles in a 5-column grid, segmented language selector, sound lines,
  * shortcut capture cancellation, Esc behavior and narrow layout.
  *
@@ -82,7 +82,10 @@ function initialState() {
     macroSoundLastVolume: 50,
     profileSoundVolume: 50,
     profileSoundLastVolume: 50,
+    recordingSoundVolume: 50,
+    recordingSoundLastVolume: 50,
     pauseShortcut: { ctrl: true, alt: false, shift: true, key: "KeyM" },
+    recordingShortcut: { ctrl: true, alt: false, shift: true, key: "KeyG" },
     warnings: [],
   };
 }
@@ -100,13 +103,13 @@ function testPageHtml() {
     if (command === "set_ui_language") return null;
     if (command === "set_settings") return { closeToTray: Boolean(args.closeToTray), startWithWindows: Boolean(args.startWithWindows), autoSwitchProfiles: args.autoSwitchProfiles !== false };
     if (command === "set_sound_settings") {
-      for (const key of ["soundVolume", "soundLastVolume", "macroSoundVolume", "macroSoundLastVolume", "profileSoundVolume", "profileSoundLastVolume"]) {
+      for (const key of ["soundVolume", "soundLastVolume", "macroSoundVolume", "macroSoundLastVolume", "profileSoundVolume", "profileSoundLastVolume", "recordingSoundVolume", "recordingSoundLastVolume"]) {
         if (key in args) state[key] = args[key];
       }
       return null;
     }
-    if (command === "test_sound" || command === "open_data_folder" || command === "set_pause_shortcut_focus" || command === "record_ui_key" || command === "record_ui_mouse") return null;
-    if (command === "pause_hotkey_status") return { failed: false, shortcut: null, error: null };
+    if (command === "test_sound" || command === "open_data_folder" || command === "set_pause_shortcut_focus" || command === "record_ui_key" || command === "record_ui_mouse" || command === "set_recording_context" || command === "set_auto_switch_blocked" || command === "set_pause_shortcut_focus") return null;
+    if (command === "pause_hotkey_status" || command === "recording_hotkey_status") return { failed: false, shortcut: null, error: null };
     if (command === "start_pause_shortcut_capture") return { active: true, pressed: null, error: null };
     if (command === "pause_shortcut_capture_status") return { active: true, pressed: null, error: null };
     if (command === "cancel_pause_shortcut_capture") return null;
@@ -406,7 +409,7 @@ test("settings dialog uses the two-column layout with fixed height, tiles, segme
       })()`,
     );
     assert.deepEqual(initial.tabs, ["appearance", "general", "shortcutSound"]);
-    assert.deepEqual(initial.tabTexts, ["Aparência", "Geral", "Atalho e sons"]);
+    assert.deepEqual(initial.tabTexts, ["Aparência", "Geral", "Atalhos e sons"]);
     assert.equal(initial.themeCount, 15);
     assert.deepEqual(initial.names, [
       "Padrão", "Rubro-negro", "Brasa", "Madrugada", "Oceano",
@@ -492,9 +495,9 @@ test("settings dialog uses the two-column layout with fixed height, tiles, segme
     assert.equal(generalLayout.panelOverflowX, 0);
     assert.deepEqual(generalLayout.clipped, []);
 
-    // Atalho e sons area.
+    // Atalhos e sons area.
     await clickSelector(cdp, '[data-settings-area="shortcutSound"]');
-    await waitFor(cdp, `document.getElementById("settings-area-title").textContent === "Atalho e sons"`, "shortcut/sound area");
+    await waitFor(cdp, `document.getElementById("settings-area-title").textContent === "Atalhos e sons"`, "shortcut/sound area");
     const shortcutSound = await evaluate(
       cdp,
       `(() => {
@@ -503,6 +506,9 @@ test("settings dialog uses the two-column layout with fixed height, tiles, segme
         const testButtons = Array.from(panel.querySelectorAll('[id$="-test"]'));
         return {
           keycaps: Array.from(panel.querySelectorAll("#pause-shortcut-value .shortcut-keycap")).map((e) => e.textContent.trim()),
+          recordingKeycaps: Array.from(panel.querySelectorAll("#recording-shortcut-value .shortcut-keycap")).map((e) => e.textContent.trim()),
+          recordingResetHidden: panel.querySelector("#recording-shortcut-reset").hidden,
+          shortcutsTitle: panel.querySelector("#settings-shortcuts-section .settings-block-title").textContent.trim(),
           resetHidden: reset.hidden,
           soundSectionTitle: panel.querySelector("#settings-sound-section .settings-block-title").textContent.trim(),
           lineTitles: Array.from(panel.querySelectorAll(".settings-sound-line .settings-toggle-title")).map((e) => e.textContent.trim()),
@@ -513,12 +519,15 @@ test("settings dialog uses the two-column layout with fixed height, tiles, segme
       })()`,
     );
     assert.deepEqual(shortcutSound.keycaps, ["Ctrl", "Shift", "M"]);
+    assert.deepEqual(shortcutSound.recordingKeycaps, ["Ctrl", "Shift", "G"]);
+    assert.equal(shortcutSound.recordingResetHidden, true, "reset only shows when shortcut is not default");
+    assert.equal(shortcutSound.shortcutsTitle, "Atalhos");
     assert.equal(shortcutSound.resetHidden, true, "reset only shows when shortcut is not default");
     assert.equal(shortcutSound.soundSectionTitle, "Sons");
-    assert.deepEqual(shortcutSound.lineTitles, ["Pausar e retomar", "Ativar macro", "Trocar perfil"]);
-    assert.equal(shortcutSound.lineCount, 3);
-    assert.deepEqual(shortcutSound.testIcons, [1, 1, 1]);
-    assert.deepEqual(shortcutSound.testTexts, ["", "", ""]);
+    assert.deepEqual(shortcutSound.lineTitles, ["Pausar e retomar", "Ativar macro", "Trocar perfil", "Gravação"]);
+    assert.equal(shortcutSound.lineCount, 4);
+    assert.deepEqual(shortcutSound.testIcons, [1, 1, 1, 1]);
+    assert.deepEqual(shortcutSound.testTexts, ["", "", "", ""]);
     const shortcutLayout = await evaluate(cdp, layoutSnapshot());
     assert.ok(Math.abs(shortcutLayout.height - fixedHeight) < 0.5, "height must not jump between areas");
     assert.equal(shortcutLayout.panelOverflowX, 0);
@@ -530,7 +539,7 @@ test("settings dialog uses the two-column layout with fixed height, tiles, segme
     await waitFor(cdp, `document.getElementById("settings-area-title").textContent === "Aparência"`, "arrow wrap to appearance");
     assert.equal(await evaluate(cdp, `document.activeElement?.dataset.settingsArea`), "appearance");
     await pressKey(cdp, "End", "End", 35);
-    await waitFor(cdp, `document.getElementById("settings-area-title").textContent === "Atalho e sons"`, "End to last area");
+    await waitFor(cdp, `document.getElementById("settings-area-title").textContent === "Atalhos e sons"`, "End to last area");
     await pressKey(cdp, "Home", "Home", 36);
     await waitFor(cdp, `document.getElementById("settings-area-title").textContent === "Aparência"`, "Home to first area");
     const tabState = await evaluate(
@@ -562,7 +571,7 @@ test("settings dialog uses the two-column layout with fixed height, tiles, segme
         buyCoffeeTitle: document.querySelector("#settings-buy-coffee")?.getAttribute("title"),
       })`,
     );
-    assert.deepEqual(english.tabs, ["Appearance", "General", "Shortcut and sounds"]);
+    assert.deepEqual(english.tabs, ["Appearance", "General", "Shortcuts and sounds"]);
     assert.equal(english.reportBug, "Report a bug");
     assert.equal(english.buyCoffeeText, "Buy Me a Coffee");
     assert.equal(english.buyCoffeeTitle, "Support Macrit");
@@ -580,7 +589,7 @@ test("settings dialog uses the two-column layout with fixed height, tiles, segme
       }
     };
     await delay(400);
-    await cleanByArea({ appearance: "Appearance", general: "General", shortcutSound: "Shortcut and sounds" });
+    await cleanByArea({ appearance: "Appearance", general: "General", shortcutSound: "Shortcuts and sounds" });
     await evaluate(cdp, `document.querySelector('[data-language-id="es"]').click()`);
     await waitFor(cdp, `document.querySelector("#settings-area-title")?.textContent === "Apariencia"`, "settings reopened in Spanish");
     const spanish = await evaluate(
@@ -593,16 +602,16 @@ test("settings dialog uses the two-column layout with fixed height, tiles, segme
         buyCoffeeTitle: document.querySelector("#settings-buy-coffee")?.getAttribute("title"),
       })`,
     );
-    assert.deepEqual(spanish.tabs, ["Apariencia", "General", "Atajo y sonidos"]);
+    assert.deepEqual(spanish.tabs, ["Apariencia", "General", "Atajos y sonidos"]);
     assert.equal(spanish.reportBug, "Reportar un error");
     assert.equal(spanish.buyCoffeeText, "Buy Me a Coffee");
     assert.equal(spanish.buyCoffeeTitle, "Apoya a Macrit");
     await delay(400);
-    await cleanByArea({ appearance: "Apariencia", general: "General", shortcutSound: "Atajo y sonidos" });
+    await cleanByArea({ appearance: "Apariencia", general: "General", shortcutSound: "Atajos y sonidos" });
     await evaluate(cdp, `document.querySelector('[data-language-id="pt-BR"]').click()`);
     await waitFor(cdp, `document.querySelector("#settings-area-title")?.textContent === "Aparência"`, "settings back in Portuguese");
     await delay(400);
-    await cleanByArea({ appearance: "Aparência", general: "Geral", shortcutSound: "Atalho e sons" });
+    await cleanByArea({ appearance: "Aparência", general: "Geral", shortcutSound: "Atalhos e sons" });
 
     // Every theme tile applies the theme and keeps the modal stable.
     const themeIds = await evaluate(cdp, `Array.from(document.querySelectorAll("[data-theme-id]")).map((t) => t.dataset.themeId)`);
@@ -652,13 +661,13 @@ test("settings dialog uses the two-column layout with fixed height, tiles, segme
 
     // Shortcut capture: Esc alone cancels capture and keeps the dialog, switching area cancels too.
     await clickSelector(cdp, '[data-settings-area="shortcutSound"]');
-    await waitFor(cdp, `document.getElementById("settings-area-title").textContent === "Atalho e sons"`, "shortcut area for capture");
+    await waitFor(cdp, `document.getElementById("settings-area-title").textContent === "Atalhos e sons"`, "shortcut area for capture");
     await clickSelector(cdp, "#pause-shortcut-change");
     await waitFor(cdp, `document.getElementById("pause-shortcut-value").classList.contains("is-capturing")`, "capture active");
     await pressKey(cdp, "Escape", "Escape", 27);
     await waitFor(cdp, `!document.getElementById("pause-shortcut-value")?.classList.contains("is-capturing")`, "capture cancelled by Esc");
     assert.equal(await evaluate(cdp, `Boolean(document.querySelector(".settings-modal"))`), true, "Esc during capture must not close the dialog");
-    assert.equal(await evaluate(cdp, `document.getElementById("settings-area-title").textContent`), "Atalho e sons");
+    assert.equal(await evaluate(cdp, `document.getElementById("settings-area-title").textContent`), "Atalhos e sons");
     await clickSelector(cdp, "#pause-shortcut-change");
     await waitFor(cdp, `document.getElementById("pause-shortcut-value").classList.contains("is-capturing")`, "capture active again");
     await clickSelector(cdp, '[data-settings-area="general"]');
@@ -744,6 +753,13 @@ test("settings dialog uses the two-column layout with fixed height, tiles, segme
     browser.kill();
     server.close();
     await delay(150);
-    fs.rmSync(userDir, { recursive: true, force: true });
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+      try {
+        fs.rmSync(userDir, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
+        break;
+      } catch {
+        await delay(150);
+      }
+    }
   }
 });

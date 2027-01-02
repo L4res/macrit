@@ -25,13 +25,21 @@ const i18n = Object.fromEntries(
 
 const shortcut = (ctrl, alt, shift, key) => ({ ctrl, alt, shift, key });
 
-test("default shortcut is Ctrl + Shift + M", () => {
+test("default shortcut is Ctrl + Shift + M and recording is Ctrl + Shift + G", () => {
   assert.deepEqual(PauseShortcut.DEFAULT, {
     ctrl: true,
     alt: false,
     shift: true,
     key: "KeyM",
   });
+  assert.deepEqual(PauseShortcut.DEFAULT_RECORDING, {
+    ctrl: true,
+    alt: false,
+    shift: true,
+    key: "KeyG",
+  });
+  assert.equal(PauseShortcut.isDefault(PauseShortcut.DEFAULT_RECORDING, PauseShortcut.DEFAULT_RECORDING), true);
+  assert.equal(PauseShortcut.isDefault(PauseShortcut.DEFAULT, PauseShortcut.DEFAULT_RECORDING), false);
   assert.equal(PauseShortcut.isDefault(PauseShortcut.DEFAULT), true);
   assert.equal(PauseShortcut.isDefault(shortcut(false, false, false, "KeyM")), false);
   assert.equal(PauseShortcut.isDefault(shortcut(true, false, false, "KeyM")), false);
@@ -99,6 +107,7 @@ test("device and reserved binding rules match the backend contract", () => {
 
 test("all interface languages define the shortcut strings and dynamic placeholders", () => {
   const required = [
+    "settings.shortcutsAndSounds",
     "settings.shortcuts",
     "settings.pauseShortcut.title",
     "settings.pauseShortcut.desc",
@@ -116,12 +125,42 @@ test("all interface languages define the shortcut strings and dynamic placeholde
     "pauseShortcut.errorForbiddenF9",
     "pauseShortcut.errorM2NeedsModifier",
     "pauseShortcut.errorUnknownKey",
+    "pauseShortcut.errorSameAsRecording",
     "pauseShortcut.errorBindingReserved",
     "pauseShortcut.errorRegisterFailed",
     "pauseShortcut.warningPrintable",
     "pauseShortcut.warningSystemCombo",
     "pauseShortcut.conflictIntro",
     "pauseShortcut.conflictLine",
+    "settings.recordingShortcut.title",
+    "settings.recordingShortcut.desc",
+    "settings.recordingShortcut.change",
+    "settings.recordingShortcut.reset",
+    "settings.recordingShortcut.capturing",
+    "settings.recordingShortcut.saved",
+    "settings.recordingShortcut.resetSaved",
+    "settings.recordingShortcut.confirmTitle",
+    "recordingShortcut.errorModifierOnly",
+    "recordingShortcut.errorForbiddenEnter",
+    "recordingShortcut.errorForbiddenWin",
+    "recordingShortcut.errorForbiddenEsc",
+    "recordingShortcut.errorForbiddenM1",
+    "recordingShortcut.errorForbiddenF9",
+    "recordingShortcut.errorM2NeedsModifier",
+    "recordingShortcut.errorUnknownKey",
+    "recordingShortcut.errorSameAsPause",
+    "recordingShortcut.errorBindingReserved",
+    "recordingShortcut.errorRegisterFailed",
+    "recordingShortcut.warningPrintable",
+    "recordingShortcut.warningSystemCombo",
+    "recordingShortcut.conflictIntro",
+    "recording.autoName",
+    "recording.started",
+    "recording.saved",
+    "recording.nothingCaptured",
+    "recording.error.noProfile",
+    "recording.error.blocked",
+    "recording.profileLocked",
   ];
   for (const language of languages) {
     const dict = i18n[language];
@@ -138,9 +177,12 @@ test("all interface languages define the shortcut strings and dynamic placeholde
       assert.match(dict[key], /\{shortcut\}/, `${language}: ${key}`);
     }
   }
-  assert.equal(i18n["pt-BR"]["settings.shortcuts"], "Atalho");
-  assert.equal(i18n.es["settings.shortcuts"], "Atajo");
-  assert.equal(i18n.en["settings.shortcuts"], "Shortcut");
+  assert.equal(i18n["pt-BR"]["settings.shortcutsAndSounds"], "Atalhos e sons");
+  assert.equal(i18n.es["settings.shortcutsAndSounds"], "Atajos y sonidos");
+  assert.equal(i18n.en["settings.shortcutsAndSounds"], "Shortcuts and sounds");
+  assert.equal(i18n["pt-BR"]["settings.shortcuts"], "Atalhos");
+  assert.equal(i18n.es["settings.shortcuts"], "Atajos");
+  assert.equal(i18n.en["settings.shortcuts"], "Shortcuts");
   assert.equal(i18n["pt-BR"]["settings.pauseShortcut.title"], "Pausar / Retomar");
   assert.equal(i18n.es["settings.pauseShortcut.title"], "Pausar / Reanudar");
   assert.equal(i18n.en["settings.pauseShortcut.title"], "Pause / Resume");
@@ -158,6 +200,8 @@ test("all interface languages define the shortcut strings and dynamic placeholde
   );
   for (const language of languages) {
     assert.match(i18n[language]["pauseShortcut.errorRegisterFailed"], /\{shortcut\}/);
+    assert.match(i18n[language]["recordingShortcut.errorRegisterFailed"], /\{shortcut\}/);
+    assert.match(i18n[language]["recording.autoName"], /\{n\}/);
   }
   assert.doesNotMatch(appJs, /Ctrl\+Shift\+M/);
   assert.doesNotMatch(
@@ -175,26 +219,34 @@ test("settings load the helper before app.js and wire the Atalho section", () =>
     "pause-shortcut.js must load before app.js",
   );
   assert.ok(appJs.includes("pauseShortcutSettingMarkup"));
+  assert.ok(appJs.includes("recordingShortcutSettingMarkup"));
   assert.ok(appJs.includes("start_pause_shortcut_capture"));
   assert.ok(appJs.includes("pause_shortcut_capture_status"));
-  assert.ok(appJs.includes("apply_pause_shortcut"));
-  assert.ok(appJs.includes("reset_pause_shortcut"));
+  assert.ok(appJs.includes('applyCommand: "apply_pause_shortcut"'));
+  assert.ok(appJs.includes('resetCommand: "reset_pause_shortcut"'));
+  assert.ok(appJs.includes('applyCommand: "apply_recording_shortcut"'));
+  assert.ok(appJs.includes('resetCommand: "reset_recording_shortcut"'));
+  assert.ok(appJs.includes('statusCommand: "pause_hotkey_status"'));
+  assert.ok(appJs.includes('statusCommand: "recording_hotkey_status"'));
   assert.ok(appJs.includes("pauseShortcutBlocksBinding"));
+  assert.ok(appJs.includes("recordingShortcutBlocksBinding"));
+  assert.ok(appJs.includes("recordingShortcutLabel"));
   assert.ok(appJs.includes("refreshPauseShortcutLabels"));
   // Focus/text-field reporting and registration-failure warning replace the
   // old normal-shortcut webview fallback.
   assert.ok(appJs.includes('invoke("set_pause_shortcut_focus"'));
-  assert.ok(appJs.includes('invoke("pause_hotkey_status"'));
   assert.ok(appJs.includes("reportPauseShortcutFocus"));
   assert.ok(appJs.includes("schedulePauseHotkeyStatusRefresh"));
+  assert.ok(appJs.includes("scheduleHotkeyStatusRefresh"));
   assert.ok(appJs.includes("isTextInputElement"));
   assert.ok(!appJs.includes("PauseShortcut.classifyEvent"));
   assert.ok(!appJs.includes("onPauseShortcutMouseFallback"));
   assert.ok(!appJs.includes("SHORTCUT_MODIFIER_CODES"));
 });
 
-test("Atalho uses a single card with separate keycaps and aligned actions", () => {
+test("Atalhos uses cards with separate keycaps and aligned actions", () => {
   assert.ok(appJs.includes('class="settings-shortcut-card"'));
+  assert.ok(appJs.includes('class="settings-shortcut-item"'));
   assert.ok(appJs.includes('class="settings-shortcut-row"'));
   assert.ok(appJs.includes("shortcutKeycapsMarkup"));
   assert.ok(appJs.includes('class="shortcut-keycap"'));
@@ -205,12 +257,13 @@ test("Atalho uses a single card with separate keycaps and aligned actions", () =
   assert.ok(stylesCss.includes("@media (prefers-reduced-motion: reduce)"));
 });
 
-test("pause shortcut capture listeners report keys, mouse and blur cancellation", () => {
+test("shortcut capture listeners report keys, mouse and blur cancellation", () => {
   assert.ok(appJs.includes('invoke("record_ui_key", { id: event.code, down: true })'));
   assert.ok(appJs.includes('invoke("record_ui_key", { id: event.code, down: false })'));
   assert.ok(appJs.includes('invoke("record_ui_mouse"'));
   assert.ok(appJs.includes('window.addEventListener("blur"'));
-  assert.ok(appJs.includes('t(capturing ? "common.cancel" : "settings.pauseShortcut.change")'));
+  assert.ok(appJs.includes('t(capturing ? "common.cancel" :'));
+  assert.ok(appJs.includes("cancelActiveShortcutCaptureFromUi"));
   assert.ok(appJs.includes("cancelActivePauseShortcutCaptureFromUi"));
   assert.ok(appJs.includes('event.key === "Escape" || event.code === "Escape"'));
   assert.ok(appJs.includes('event.target.closest("[data-close-dialog]")'));

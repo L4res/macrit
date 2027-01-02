@@ -15,12 +15,14 @@ mod window_state;
 use engine::Engine;
 use crate::export::export_profile;
 use model::{
-    default_pause_shortcut, default_profile_name, keyboard_binding_forbidden,
-    normalize_keyboard_layout, normalize_keyboard_size, normalize_language,
-    pause_shortcut_blocks_binding, pause_shortcut_conflicts, pause_shortcut_warnings,
-    validate_actions_for_type, validate_pause_shortcut, Action, AppData, Binding, Device, Macro,
-    MacroType, PauseShortcut, PauseShortcutApplyResult, PauseShortcutCaptureStatus, Profile,
-    PublicState, RecordingStatus, StartupWarning, DEFAULT_KEYBOARD_LAYOUT, DEFAULT_KEYBOARD_SIZE,
+    default_pause_shortcut, default_profile_name, default_recording_shortcut,
+    keyboard_binding_forbidden, normalize_keyboard_layout, normalize_keyboard_size,
+    normalize_language, pause_shortcut_blocks_binding, pause_shortcut_conflicts,
+    pause_shortcut_warnings, recording_shortcut_warnings, validate_actions_for_type,
+    validate_pause_shortcut_against_recording,
+    validate_recording_shortcut, Action, AppData, Binding, Device, Macro, MacroType,
+    PauseShortcut, PauseShortcutApplyResult, PauseShortcutCaptureStatus, Profile, PublicState,
+    RecordingStatus, StartupWarning, DEFAULT_KEYBOARD_LAYOUT, DEFAULT_KEYBOARD_SIZE,
 };
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -74,12 +76,15 @@ fn snapshot(state: &AppState) -> PublicState {
         start_with_windows: data.start_with_windows,
         auto_switch_profiles: data.auto_switch_profiles,
         pause_shortcut: data.pause_shortcut.clone(),
+        recording_shortcut: data.recording_shortcut.clone(),
         sound_volume: data.sound_volume,
         sound_last_volume: data.sound_last_volume,
         macro_sound_volume: data.macro_sound_volume,
         macro_sound_last_volume: data.macro_sound_last_volume,
         profile_sound_volume: data.profile_sound_volume,
         profile_sound_last_volume: data.profile_sound_last_volume,
+        recording_sound_volume: data.recording_sound_volume,
+        recording_sound_last_volume: data.recording_sound_last_volume,
         manual_profile_id: data.manual_profile_id.clone(),
         warnings: state.warnings.lock().unwrap().clone(),
     }
@@ -89,6 +94,13 @@ fn save_locked(state: &AppState, data: &AppData) -> Result<(), String> {
     let warnings = store::save_with_warnings(data)?;
     if !warnings.is_empty() {
         state.warnings.lock().unwrap().extend(warnings);
+    }
+    Ok(())
+}
+
+fn ensure_not_recording(state: &AppState) -> Result<(), String> {
+    if state.engine.is_recording() {
+        return Err("i18n:recording.profileLocked".into());
     }
     Ok(())
 }
@@ -112,6 +124,7 @@ fn create_profile(
     keyboard_layout: Option<String>,
     programs: Option<Vec<String>>,
 ) -> Result<Profile, String> {
+    ensure_not_recording(&state)?;
     let name = name.trim().to_string();
     if name.is_empty() {
         return Err("Informe um nome para o perfil.".into());
@@ -169,6 +182,7 @@ fn update_profile(
     name: String,
     programs: Option<Vec<String>>,
 ) -> Result<Profile, String> {
+    ensure_not_recording(&state)?;
     let name = name.trim().to_string();
     if name.is_empty() {
         return Err("Informe um nome para o perfil.".into());
@@ -265,6 +279,7 @@ fn select_profile(
     state: tauri::State<'_, AppState>,
     profile_id: String,
 ) -> Result<PublicState, String> {
+    ensure_not_recording(&state)?;
     let mut data = state.data.lock().unwrap();
     if !data.profiles.iter().any(|p| p.id == profile_id) {
         return Err("Perfil não encontrado.".into());
@@ -303,6 +318,7 @@ fn delete_profile(
     state: tauri::State<'_, AppState>,
     profile_id: String,
 ) -> Result<PublicState, String> {
+    ensure_not_recording(&state)?;
     // Stop any running macro before touching the active profile so a deleted
     // profile cannot keep executing in the background.
     state.engine.stop_all();
@@ -502,6 +518,9 @@ fn set_binding(
     if pause_shortcut_blocks_binding(&data.pause_shortcut, &device, &button_id) {
         return Err("i18n:pauseShortcut.errorBindingReserved".into());
     }
+    if pause_shortcut_blocks_binding(&data.recording_shortcut, &device, &button_id) {
+        return Err("i18n:recordingShortcut.errorBindingReserved".into());
+    }
     let profile_id = data.active_profile_id.clone();
     let valid = data
         .macros
@@ -627,7 +646,8 @@ fn apply_pause_shortcut_locked(
     shortcut: PauseShortcut,
     confirm: bool,
 ) -> Result<PauseShortcutApplyResult, String> {
-    if let Err(code) = validate_pause_shortcut(&shortcut) {
+    let recording = state.data.lock().unwrap().recording_shortcut.clone();
+    if let Err(code) = validate_pause_shortcut_against_recording(&shortcut, &recording) {
         return Err(format!("i18n:{code}"));
     }
     let warnings: Vec<String> = pause_shortcut_warnings(&shortcut)
@@ -677,6 +697,82 @@ fn reset_pause_shortcut(
     confirm: Option<bool>,
 ) -> Result<PauseShortcutApplyResult, String> {
     apply_pause_shortcut_locked(&state, default_pause_shortcut(), confirm.unwrap_or(false))
+}
+
+fn apply_recording_shortcut_locked(
+    state: &AppState,
+    shortcut: PauseShortcut,
+    confirm: bool,
+) -> Result<PauseShortcutApplyResult, String> {
+    let pause = state.data.lock().unwrap().pause_shortcut.clone();
+    if let Err(code) = validate_recording_shortcut(&shortcut, &pause) {
+        return Err(format!("i18n:{code}"));
+    }
+    let warnings: Vec<String> = recording_shortcut_warnings(&shortcut)
+        .into_iter()
+        .map(str::to_string)
+        .collect();
+    let conflicts;
+    {
+        let data = state.data.lock().unwrap();
+        conflicts = pause_shortcut_conflicts(&data, &shortcut);
+    }
+    if (!warnings.is_empty() || !conflicts.is_empty()) && !confirm {
+        state.engine.clear_recording_shortcut_capture();
+        return Ok(PauseShortcutApplyResult {
+            saved: false,
+            shortcut,
+            warnings,
+            conflicts,
+        });
+    }
+    let mut data = state.data.lock().unwrap();
+    data.recording_shortcut = shortcut.clone();
+    save_locked(state, &data)?;
+    drop(data);
+    state.engine.set_recording_shortcut(shortcut.clone());
+    state.engine.clear_recording_shortcut_capture();
+    Ok(PauseShortcutApplyResult {
+        saved: true,
+        shortcut,
+        warnings,
+        conflicts,
+    })
+}
+
+#[tauri::command]
+fn apply_recording_shortcut(
+    state: tauri::State<'_, AppState>,
+    shortcut: PauseShortcut,
+    confirm: Option<bool>,
+) -> Result<PauseShortcutApplyResult, String> {
+    apply_recording_shortcut_locked(&state, shortcut, confirm.unwrap_or(false))
+}
+
+#[tauri::command]
+fn reset_recording_shortcut(
+    state: tauri::State<'_, AppState>,
+    confirm: Option<bool>,
+) -> Result<PauseShortcutApplyResult, String> {
+    apply_recording_shortcut_locked(
+        &state,
+        default_recording_shortcut(),
+        confirm.unwrap_or(false),
+    )
+}
+
+#[tauri::command]
+fn recording_hotkey_status(state: tauri::State<'_, AppState>) -> model::PauseHotkeyStatus {
+    state.engine.recording_hotkey_status()
+}
+
+#[tauri::command]
+fn set_recording_context(
+    state: tauri::State<'_, AppState>,
+    editor_open: bool,
+    modal_open: bool,
+) {
+    state.engine.set_recording_context(editor_open, modal_open);
 }
 
 /// Fallback used by the webview to report keys while the Macrit window is
@@ -769,6 +865,7 @@ fn confirm_import_profile(
     token: String,
     name: String,
 ) -> Result<Profile, String> {
+    ensure_not_recording(&state)?;
     let pending = state
         .pending_imports
         .lock()
@@ -855,6 +952,8 @@ fn set_sound_settings(
     macro_sound_last_volume: i64,
     profile_sound_volume: i64,
     profile_sound_last_volume: i64,
+    recording_sound_volume: i64,
+    recording_sound_last_volume: i64,
 ) -> Result<PublicState, String> {
     let sound_volume = model::normalize_sound_volume(sound_volume);
     let sound_last_volume = model::normalize_sound_last_volume(sound_last_volume);
@@ -862,6 +961,9 @@ fn set_sound_settings(
     let macro_sound_last_volume = model::normalize_sound_last_volume(macro_sound_last_volume);
     let profile_sound_volume = model::normalize_sound_volume(profile_sound_volume);
     let profile_sound_last_volume = model::normalize_sound_last_volume(profile_sound_last_volume);
+    let recording_sound_volume = model::normalize_sound_volume(recording_sound_volume);
+    let recording_sound_last_volume =
+        model::normalize_sound_last_volume(recording_sound_last_volume);
     {
         let mut data = state.data.lock().unwrap();
         if data.sound_volume == sound_volume
@@ -870,6 +972,8 @@ fn set_sound_settings(
             && data.macro_sound_last_volume == macro_sound_last_volume
             && data.profile_sound_volume == profile_sound_volume
             && data.profile_sound_last_volume == profile_sound_last_volume
+            && data.recording_sound_volume == recording_sound_volume
+            && data.recording_sound_last_volume == recording_sound_last_volume
         {
             return Ok(snapshot(&state));
         }
@@ -879,6 +983,8 @@ fn set_sound_settings(
         data.macro_sound_last_volume = macro_sound_last_volume;
         data.profile_sound_volume = profile_sound_volume;
         data.profile_sound_last_volume = profile_sound_last_volume;
+        data.recording_sound_volume = recording_sound_volume;
+        data.recording_sound_last_volume = recording_sound_last_volume;
         save_locked(&state, &data)?;
     }
     // Mutar (volume 0) interrompe na hora o som daquela linha; a linha de
@@ -889,6 +995,8 @@ fn set_sound_settings(
         state.engine.stop_profile_sound();
     } else if macro_sound_volume == 0 {
         state.engine.stop_macro_sound();
+    } else if recording_sound_volume == 0 {
+        state.engine.stop_recording_sound();
     }
     Ok(snapshot(&state))
 }
@@ -901,6 +1009,9 @@ fn test_sound(state: tauri::State<'_, AppState>, kind: String) {
         "macro_activate" => sound::Cue::MacroActivate,
         "macro_deactivate" => sound::Cue::MacroDeactivate,
         "profile_switch" => sound::Cue::ProfileSwitch,
+        "recording_start" => sound::Cue::RecordingStart,
+        "recording_stop" => sound::Cue::RecordingStop,
+        "recording_error" => sound::Cue::RecordingError,
         _ => return,
     };
     state.engine.play_test_sound(cue);
@@ -1128,6 +1239,7 @@ pub fn run() {
             if let tauri::WindowEvent::Focused(_) = event {
                 let state = window.app_handle().state::<AppState>();
                 state.engine.refresh_pause_hotkey();
+                state.engine.refresh_recording_hotkey();
                 return;
             }
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
@@ -1181,6 +1293,10 @@ pub fn run() {
             reset_pause_shortcut,
             set_pause_shortcut_focus,
             pause_hotkey_status,
+            apply_recording_shortcut,
+            reset_recording_shortcut,
+            recording_hotkey_status,
+            set_recording_context,
             record_ui_key,
             record_ui_mouse,
             pick_executable,

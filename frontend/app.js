@@ -189,12 +189,17 @@
     pauseShortcut: { ctrl: true, alt: false, shift: true, key: "KeyM" },
     pauseHotkeyStatus: { failed: false, shortcut: null, error: null, signature: "" },
     pauseHotkeyToastSignature: "",
+    recordingShortcut: { ctrl: true, alt: false, shift: true, key: "KeyG" },
+    recordingHotkeyStatus: { failed: false, shortcut: null, error: null, signature: "" },
+    recordingHotkeyToastSignature: "",
     soundVolume: 50,
     soundLastVolume: 50,
     macroSoundVolume: 50,
     macroSoundLastVolume: 50,
     profileSoundVolume: 50,
     profileSoundLastVolume: 50,
+    recordingSoundVolume: 50,
+    recordingSoundLastVolume: 50,
     shownWarnings: new Set(),
     appVersion: "",
     updateDialogOpen: false,
@@ -202,10 +207,11 @@
   };
 
   let recordingTimer = null;
+  let editorRecordingStopPending = false;
   let pauseCommandPending = false;
   let pauseShortcutCaptureTimer = null;
   let pauseShortcutUiToken = 0;
-  let pauseShortcutUi = {
+  const emptyShortcutUi = () => ({
     mode: "idle",
     pressed: null,
     error: null,
@@ -213,7 +219,9 @@
     warnings: [],
     conflicts: [],
     pendingReset: false,
-  };
+  });
+  let pauseShortcutUi = emptyShortcutUi();
+  let recordingShortcutUi = emptyShortcutUi();
   let updateProgressListening = false;
   let viewTransitionActive = null;
   let pendingUpdate = null;
@@ -268,6 +276,16 @@
         const name = payload.profileName || profileDisplayName();
         toast(t("device.autoSwitched", { name }));
       }
+    }).catch(() => {});
+    listenEnginePaused("recording-shortcut-started", (event) => {
+      handleShortcutRecordingStarted(event?.payload || {});
+    }).catch(() => {});
+    listenEnginePaused("recording-shortcut-stopped", (event) => {
+      handleShortcutRecordingStopped(event?.payload || {});
+    }).catch(() => {});
+    listenEnginePaused("recording-shortcut-error", (event) => {
+      const reason = event?.payload?.reason;
+      toast(t(reason === "noProfile" ? "recording.error.noProfile" : "recording.error.blocked"), "error");
     }).catch(() => {});
   }
 
@@ -356,11 +374,25 @@
   // or the macro editor is open (recording and shortcut capture are already
   // tracked by the engine itself).
   let autoSwitchBlockedSent = null;
+  let recordingContextSent = null;
   function autoSwitchShouldBlock() {
     const hash = location.hash || "#/home";
     return isAnyModalOpen() || hash.startsWith("#/editor");
   }
+  function syncRecordingContext() {
+    const hash = location.hash || "#/home";
+    const editorOpen = hash.startsWith("#/editor");
+    const modalOpen = isAnyModalOpen();
+    const signature = `${editorOpen ? 1 : 0}:${modalOpen ? 1 : 0}`;
+    if (signature === recordingContextSent) return;
+    recordingContextSent = signature;
+    invoke("set_recording_context", {
+      editorOpen,
+      modalOpen,
+    }).catch(() => {});
+  }
   function syncAutoSwitchBlocked() {
+    syncRecordingContext();
     const blocked = autoSwitchShouldBlock();
     if (blocked === autoSwitchBlockedSent) return;
     autoSwitchBlockedSent = blocked;
@@ -659,19 +691,33 @@
       : { ctrl: true, alt: false, shift: true, key: "KeyM" };
   }
 
-  function normalizePauseShortcut(value) {
-    if (PauseShortcut) return PauseShortcut.normalize(value);
+  function defaultRecordingShortcut() {
+    return PauseShortcut && PauseShortcut.DEFAULT_RECORDING
+      ? { ...PauseShortcut.DEFAULT_RECORDING }
+      : { ctrl: true, alt: false, shift: true, key: "KeyG" };
+  }
+
+  function normalizeShortcutWith(value, fallback) {
+    if (PauseShortcut) return PauseShortcut.normalize(value, fallback);
     const source = value && typeof value === "object" ? value : {};
     return {
       ctrl: source.ctrl === true,
       alt: source.alt === true,
       shift: source.shift === true,
-      key: typeof source.key === "string" && source.key ? source.key : "KeyM",
+      key: typeof source.key === "string" && source.key ? source.key : fallback.key,
     };
   }
 
+  function normalizePauseShortcut(value) {
+    return normalizeShortcutWith(value, defaultPauseShortcut());
+  }
+
+  function normalizeRecordingShortcut(value) {
+    return normalizeShortcutWith(value, defaultRecordingShortcut());
+  }
+
   function isDefaultPauseShortcut(value) {
-    if (PauseShortcut) return PauseShortcut.isDefault(value);
+    if (PauseShortcut) return PauseShortcut.isDefault(value, defaultPauseShortcut());
     const normalized = normalizePauseShortcut(value);
     const fallback = defaultPauseShortcut();
     return (
@@ -682,32 +728,61 @@
     );
   }
 
-  function pauseShortcutKeyLabel(id) {
+  function isDefaultRecordingShortcut(value) {
+    if (PauseShortcut) return PauseShortcut.isDefault(value, defaultRecordingShortcut());
+    const normalized = normalizeRecordingShortcut(value);
+    const fallback = defaultRecordingShortcut();
+    return (
+      normalized.ctrl === fallback.ctrl &&
+      normalized.alt === fallback.alt &&
+      normalized.shift === fallback.shift &&
+      normalized.key === fallback.key
+    );
+  }
+
+  function shortcutKeyLabel(id) {
     if (!id) return "";
     if (PauseShortcut && PauseShortcut.isMouseButton(id)) return mouseKeyLabel(id);
     return keyLabel(id);
   }
+  const pauseShortcutKeyLabel = shortcutKeyLabel;
 
-  function formatPauseShortcut(value) {
-    const shortcut = normalizePauseShortcut(value);
-    if (PauseShortcut) return PauseShortcut.format(shortcut, pauseShortcutKeyLabel);
+  function formatShortcut(value, normalize) {
+    const shortcut = normalize(value);
+    if (PauseShortcut) return PauseShortcut.format(shortcut, shortcutKeyLabel);
     const parts = [];
     if (shortcut.ctrl) parts.push("Ctrl");
     if (shortcut.alt) parts.push("Alt");
     if (shortcut.shift) parts.push("Shift");
-    if (shortcut.key) parts.push(pauseShortcutKeyLabel(shortcut.key));
+    if (shortcut.key) parts.push(shortcutKeyLabel(shortcut.key));
     return parts.join(" + ");
   }
 
-  function pauseShortcutParts(value) {
-    const shortcut = normalizePauseShortcut(value);
-    if (PauseShortcut) return PauseShortcut.parts(shortcut, pauseShortcutKeyLabel);
+  function shortcutPartsFor(value, normalize) {
+    const shortcut = normalize(value);
+    if (PauseShortcut) return PauseShortcut.parts(shortcut, shortcutKeyLabel);
     const parts = [];
     if (shortcut.ctrl) parts.push("Ctrl");
     if (shortcut.alt) parts.push("Alt");
     if (shortcut.shift) parts.push("Shift");
-    if (shortcut.key) parts.push(pauseShortcutKeyLabel(shortcut.key));
+    if (shortcut.key) parts.push(shortcutKeyLabel(shortcut.key));
     return parts;
+  }
+
+  function formatPauseShortcut(value) {
+    return formatShortcut(value, normalizePauseShortcut);
+  }
+
+  function formatRecordingShortcut(value) {
+    return formatShortcut(value, normalizeRecordingShortcut);
+  }
+
+  function pauseShortcutParts(value) {
+    return shortcutPartsFor(value, normalizePauseShortcut);
+  }
+
+  function recordingShortcutParts(value) {
+    return shortcutPartsFor(value, normalizeRecordingShortcut);
   }
 
   function shortcutKeycapsMarkup(parts) {
@@ -723,26 +798,51 @@
     return formatPauseShortcut(S.pauseShortcut);
   }
 
-  function pauseShortcutBlocksBinding(device, buttonId) {
-    const shortcut = normalizePauseShortcut(S.pauseShortcut);
-    if (PauseShortcut) return PauseShortcut.blocksBinding(shortcut, device, buttonId);
-    const shortcutDevice = PauseShortcut && PauseShortcut.isMouseButton(shortcut.key)
-      ? "mouse"
-      : /^M[1-5]$/.test(shortcut.key)
-        ? "mouse"
-        : "keyboard";
-    return shortcutDevice === device && shortcut.key === buttonId;
+  function recordingShortcutLabel() {
+    return formatRecordingShortcut(S.recordingShortcut);
   }
 
-  function translatePauseShortcutMessage(message) {
+  function shortcutBlocksBindingValue(shortcut, normalize, device, buttonId) {
+    const value = normalize(shortcut);
+    if (PauseShortcut) return PauseShortcut.blocksBinding(value, device, buttonId);
+    const shortcutDevice = /^M[1-5]$/.test(value.key) ? "mouse" : "keyboard";
+    return shortcutDevice === device && value.key === buttonId;
+  }
+
+  function pauseShortcutBlocksBinding(device, buttonId) {
+    return shortcutBlocksBindingValue(S.pauseShortcut, normalizePauseShortcut, device, buttonId);
+  }
+
+  function recordingShortcutBlocksBinding(device, buttonId) {
+    return shortcutBlocksBindingValue(
+      S.recordingShortcut,
+      normalizeRecordingShortcut,
+      device,
+      buttonId,
+    );
+  }
+
+  function shortcutBlockedBindingKind(device, buttonId) {
+    if (pauseShortcutBlocksBinding(device, buttonId)) return "pause";
+    if (recordingShortcutBlocksBinding(device, buttonId)) return "recording";
+    return null;
+  }
+
+  function translateShortcutMessage(message) {
     if (!message) return "";
     const raw = typeof message === "string" ? message : message?.message || "";
     if (raw.startsWith("i18n:")) return t(raw.slice(5));
-    if (raw.startsWith("pauseShortcut.") || raw.startsWith("error.") || raw.startsWith("settings.")) {
+    if (
+      raw.startsWith("pauseShortcut.") ||
+      raw.startsWith("recordingShortcut.") ||
+      raw.startsWith("error.") ||
+      raw.startsWith("settings.")
+    ) {
       return t(raw);
     }
     return raw || t("error.unexpected");
   }
+  const translatePauseShortcutMessage = translateShortcutMessage;
 
   function refreshPauseShortcutLabels() {
     const shortcut = pauseShortcutLabel();
@@ -754,18 +854,59 @@
     });
   }
 
-  function pauseHotkeyStatusFromBackend(status) {
+  function hotkeyStatusFromBackend(status, normalize, errorKey) {
     if (status && status.failed && status.shortcut) {
-      const shortcut = normalizePauseShortcut(status.shortcut);
+      const shortcut = normalize(status.shortcut);
       return {
         failed: true,
         shortcut,
-        error: status.error || "pauseShortcut.errorRegisterFailed",
+        error: status.error || errorKey,
         signature: `${shortcut.ctrl ? 1 : 0}${shortcut.alt ? 1 : 0}${shortcut.shift ? 1 : 0}:${shortcut.key}`,
       };
     }
     return { failed: false, shortcut: null, error: null, signature: "" };
   }
+
+  const SHORTCUT_KINDS = {
+    pause: {
+      id: "pause",
+      stateField: "pauseShortcut",
+      statusField: "pauseHotkeyStatus",
+      toastField: "pauseHotkeyToastSignature",
+      normalize: normalizePauseShortcut,
+      defaultShortcut: defaultPauseShortcut,
+      isDefault: isDefaultPauseShortcut,
+      format: formatPauseShortcut,
+      parts: pauseShortcutParts,
+      applyCommand: "apply_pause_shortcut",
+      resetCommand: "reset_pause_shortcut",
+      statusCommand: "pause_hotkey_status",
+      errorKey: "pauseShortcut.errorRegisterFailed",
+      savedKey: "settings.pauseShortcut.saved",
+      resetSavedKey: "settings.pauseShortcut.resetSaved",
+      confirmTitleKey: "settings.pauseShortcut.confirmTitle",
+      conflictIntroKey: "pauseShortcut.conflictIntro",
+    },
+    recording: {
+      id: "recording",
+      stateField: "recordingShortcut",
+      statusField: "recordingHotkeyStatus",
+      toastField: "recordingHotkeyToastSignature",
+      normalize: normalizeRecordingShortcut,
+      defaultShortcut: defaultRecordingShortcut,
+      isDefault: isDefaultRecordingShortcut,
+      format: formatRecordingShortcut,
+      parts: recordingShortcutParts,
+      applyCommand: "apply_recording_shortcut",
+      resetCommand: "reset_recording_shortcut",
+      statusCommand: "recording_hotkey_status",
+      errorKey: "recordingShortcut.errorRegisterFailed",
+      savedKey: "settings.recordingShortcut.saved",
+      resetSavedKey: "settings.recordingShortcut.resetSaved",
+      confirmTitleKey: "settings.recordingShortcut.confirmTitle",
+      conflictIntroKey: "recordingShortcut.conflictIntro",
+    },
+  };
 
   function pauseHotkeyFailureMessage(status) {
     return t(status.error || "pauseShortcut.errorRegisterFailed", {
@@ -773,47 +914,76 @@
     });
   }
 
-  function applyPauseHotkeyStatus(status, toastOnFailure) {
-    const next = pauseHotkeyStatusFromBackend(status);
-    S.pauseHotkeyStatus = next;
-    if (next.failed && toastOnFailure && next.signature !== S.pauseHotkeyToastSignature) {
-      S.pauseHotkeyToastSignature = next.signature;
-      toast(pauseHotkeyFailureMessage(next), "error");
-    } else if (!next.failed) {
-      S.pauseHotkeyToastSignature = "";
-    }
-    renderPauseShortcutUi();
+  function recordingHotkeyFailureMessage(status) {
+    return t(status.error || "recordingShortcut.errorRegisterFailed", {
+      shortcut: formatRecordingShortcut(status.shortcut),
+    });
   }
 
-  async function fetchPauseHotkeyStatus() {
+  function hotkeyFailureMessage(kind, status) {
+    return kind === "recording"
+      ? recordingHotkeyFailureMessage(status)
+      : pauseHotkeyFailureMessage(status);
+  }
+
+  function applyHotkeyStatus(kind, status, toastOnFailure) {
+    const meta = SHORTCUT_KINDS[kind];
+    const next = hotkeyStatusFromBackend(status, meta.normalize, meta.errorKey);
+    S[meta.statusField] = next;
+    if (next.failed && toastOnFailure && next.signature !== S[meta.toastField]) {
+      S[meta.toastField] = next.signature;
+      toast(hotkeyFailureMessage(kind, next), "error");
+    } else if (!next.failed) {
+      S[meta.toastField] = "";
+    }
+    renderShortcutUi(kind);
+  }
+
+  function applyPauseHotkeyStatus(status, toastOnFailure) {
+    applyHotkeyStatus("pause", status, toastOnFailure);
+  }
+
+  async function fetchHotkeyStatus(kind) {
     try {
-      return await invoke("pause_hotkey_status");
+      return await invoke(SHORTCUT_KINDS[kind].statusCommand);
     } catch {
       return null;
     }
   }
 
-  async function refreshPauseHotkeyStatus(options = {}) {
-    const status = await fetchPauseHotkeyStatus();
-    if (!status) return;
-    applyPauseHotkeyStatus(status, Boolean(options.toastOnFailure));
+  async function fetchPauseHotkeyStatus() {
+    return fetchHotkeyStatus("pause");
   }
 
-  function schedulePauseHotkeyStatusRefresh(attempts = 6) {
+  async function refreshHotkeyStatus(kind, options = {}) {
+    const status = await fetchHotkeyStatus(kind);
+    if (!status) return;
+    applyHotkeyStatus(kind, status, Boolean(options.toastOnFailure));
+  }
+
+  async function refreshPauseHotkeyStatus(options = {}) {
+    await refreshHotkeyStatus("pause", options);
+  }
+
+  function scheduleHotkeyStatusRefresh(kind, attempts = 6) {
     const check = async (remaining) => {
-      const status = await fetchPauseHotkeyStatus();
+      const status = await fetchHotkeyStatus(kind);
       if (!status) return;
       if (status.failed) {
-        applyPauseHotkeyStatus(status, true);
+        applyHotkeyStatus(kind, status, true);
         return;
       }
       if (remaining > 1) {
         setTimeout(() => check(remaining - 1), 50);
         return;
       }
-      applyPauseHotkeyStatus(status, false);
+      applyHotkeyStatus(kind, status, false);
     };
     setTimeout(() => check(attempts), 50);
+  }
+
+  function schedulePauseHotkeyStatusRefresh(attempts = 6) {
+    scheduleHotkeyStatusRefresh("pause", attempts);
   }
 
   function basename(path) {
@@ -1019,25 +1189,43 @@
     </button>`;
   }
 
-  function pauseShortcutSettingMarkup() {
-    const shortcut = normalizePauseShortcut(S.pauseShortcut);
-    const isDefault = isDefaultPauseShortcut(shortcut);
-    const valueLabel = formatPauseShortcut(shortcut);
-    return `<section class="settings-block" id="settings-shortcuts-section">
+  function shortcutSettingCardMarkup(kind) {
+    const meta = SHORTCUT_KINDS[kind];
+    const prefix = kind === "pause" ? "pause" : "recording";
+    const shortcut = meta.normalize(S[meta.stateField]);
+    const isDefault = meta.isDefault(shortcut);
+    const valueLabel = meta.format(shortcut);
+    return `<div class="settings-shortcut-item" data-shortcut-item="${kind}">
       <div class="settings-shortcut-card">
         <div class="settings-shortcut-copy">
-          <span class="settings-toggle-title">${esc(t("settings.pauseShortcut.title"))}</span>
-          <span class="settings-toggle-desc">${esc(t("settings.pauseShortcut.desc"))}</span>
+          <span class="settings-toggle-title">${esc(t(`settings.${kind === "pause" ? "pauseShortcut" : "recordingShortcut"}.title`))}</span>
+          <span class="settings-toggle-desc">${esc(t(`settings.${kind === "pause" ? "pauseShortcut" : "recordingShortcut"}.desc`))}</span>
         </div>
         <div class="settings-shortcut-row">
-          <div class="settings-shortcut-value" id="pause-shortcut-value" aria-label="${esc(valueLabel)}">${shortcutKeycapsMarkup(pauseShortcutParts(shortcut))}</div>
+          <div class="settings-shortcut-value" id="${prefix}-shortcut-value" aria-label="${esc(valueLabel)}">${shortcutKeycapsMarkup(meta.parts(shortcut))}</div>
           <div class="settings-shortcut-actions">
-            <button type="button" class="btn btn-sm" id="pause-shortcut-change">${esc(t("settings.pauseShortcut.change"))}</button>
-            <button type="button" class="btn btn-sm btn-ghost" id="pause-shortcut-reset" ${isDefault ? "hidden" : ""}>${esc(t("settings.pauseShortcut.reset"))}</button>
+            <button type="button" class="btn btn-sm" id="${prefix}-shortcut-change" data-shortcut-cancel="${kind}">${esc(t(`settings.${kind === "pause" ? "pauseShortcut" : "recordingShortcut"}.change`))}</button>
+            <button type="button" class="btn btn-sm btn-ghost" id="${prefix}-shortcut-reset" ${isDefault ? "hidden" : ""}>${esc(t(`settings.${kind === "pause" ? "pauseShortcut" : "recordingShortcut"}.reset`))}</button>
           </div>
         </div>
       </div>
-      <div class="settings-shortcut-feedback" id="pause-shortcut-feedback" aria-live="polite" hidden></div>
+      <div class="settings-shortcut-feedback" id="${prefix}-shortcut-feedback" aria-live="polite" hidden></div>
+    </div>`;
+  }
+
+  function pauseShortcutSettingMarkup() {
+    return shortcutSettingCardMarkup("pause");
+  }
+
+  function recordingShortcutSettingMarkup() {
+    return shortcutSettingCardMarkup("recording");
+  }
+
+  function shortcutsSettingMarkup() {
+    return `<section class="settings-block" id="settings-shortcuts-section">
+      <h3 class="settings-block-title">${esc(t("settings.shortcuts"))}</h3>
+      ${pauseShortcutSettingMarkup()}
+      ${recordingShortcutSettingMarkup()}
     </section>`;
   }
 
@@ -1050,10 +1238,10 @@
 
   const SOUND_DEFAULT_VOLUME = 50;
   let soundSaveTimer = null;
-  const soundTestTimers = { pause: null, macro: null, profile: null };
-  const soundTestIndices = { pause: 0, macro: 0, profile: 0 };
+  const soundTestTimers = { pause: null, macro: null, profile: null, recording: null };
+  const soundTestIndices = { pause: 0, macro: 0, profile: 0, recording: 0 };
 
-  // As três linhas independentes de Notificações usam o mesmo componente.
+  // As linhas independentes de Notificações usam o mesmo componente.
   const SOUND_LINES = [
     {
       id: "pause",
@@ -1080,6 +1268,15 @@
       volumeField: "profileSoundVolume",
       lastField: "profileSoundLastVolume",
       testKinds: ["profile_switch"],
+      testMs: 450,
+    },
+    {
+      id: "recording",
+      titleKey: "settings.sound.recording.title",
+      descKey: "settings.sound.recording.desc",
+      volumeField: "recordingSoundVolume",
+      lastField: "recordingSoundLastVolume",
+      testKinds: ["recording_start", "recording_stop"],
       testMs: 450,
     },
   ];
@@ -1132,6 +1329,8 @@
       macroSoundLastVolume: S.macroSoundLastVolume,
       profileSoundVolume: S.profileSoundVolume,
       profileSoundLastVolume: S.profileSoundLastVolume,
+      recordingSoundVolume: S.recordingSoundVolume,
+      recordingSoundLastVolume: S.recordingSoundLastVolume,
     }).catch(() => {});
   }
 
@@ -1247,7 +1446,7 @@
     return `<div class="settings-panel" id="settings-panels">
       ${panel(SETTINGS_AREAS[0], appearanceSettingsMarkup())}
       ${panel(SETTINGS_AREAS[1], generalSettingsMarkup())}
-      ${panel(SETTINGS_AREAS[2], pauseShortcutSettingMarkup() + soundSettingMarkup())}
+      ${panel(SETTINGS_AREAS[2], shortcutsSettingMarkup() + soundSettingMarkup())}
     </div>`;
   }
 
@@ -1312,7 +1511,7 @@
   function setSettingsArea(areaId, modal = modalRoot.querySelector(".modal.settings-modal"), { focusTab = false } = {}) {
     const next = SETTINGS_AREAS.find((area) => area.id === areaId);
     if (!next || !modal) return;
-    if (pauseShortcutUi.mode === "capturing") cancelActivePauseShortcutCaptureFromUi();
+    if (activeShortcutCaptureKind()) cancelActiveShortcutCaptureFromUi();
     settingsArea = next.id;
     modal.querySelectorAll("[data-settings-area]").forEach((tab) => {
       const active = tab.dataset.settingsArea === next.id;
@@ -1385,9 +1584,10 @@
   }
 
   function openSettingsDialog() {
-    stopPauseShortcutPolling();
+    stopShortcutPolling();
     cleanupSoundUiOnClose();
     resetPauseShortcutUi();
+    resetRecordingShortcutUi();
     settingsArea = "appearance";
     dialogReturnFocus = document.activeElement;
     cancelActiveViewTransition();
@@ -1435,6 +1635,7 @@
     const modal = modalRoot.querySelector(".modal.settings-modal");
     bindSettingsDialog(modal);
     refreshPauseHotkeyStatus({ toastOnFailure: false });
+    refreshHotkeyStatus("recording", { toastOnFailure: false });
     const activeTab = modal.querySelector('[data-settings-area][aria-selected="true"]');
     if (activeTab) activeTab.focus({ preventScroll: true });
   }
@@ -1493,64 +1694,96 @@
     bindSoundSettings(modal);
   }
 
-  function resetPauseShortcutUi() {
-    pauseShortcutUi = {
-      mode: "idle",
-      pressed: null,
-      error: null,
-      candidate: null,
-      warnings: [],
-      conflicts: [],
-      pendingReset: false,
-    };
+  function getShortcutUi(kind) {
+    return kind === "recording" ? recordingShortcutUi : pauseShortcutUi;
   }
 
-  function stopPauseShortcutPolling() {
+  function setShortcutUi(kind, value) {
+    if (kind === "recording") recordingShortcutUi = value;
+    else pauseShortcutUi = value;
+  }
+
+  function resetShortcutUi(kind) {
+    setShortcutUi(kind, emptyShortcutUi());
+  }
+
+  function resetPauseShortcutUi() {
+    resetShortcutUi("pause");
+  }
+
+  function resetRecordingShortcutUi() {
+    resetShortcutUi("recording");
+  }
+
+  function activeShortcutCaptureKind() {
+    if (pauseShortcutUi.mode === "capturing") return "pause";
+    if (recordingShortcutUi.mode === "capturing") return "recording";
+    return null;
+  }
+
+  function stopShortcutPolling() {
     pauseShortcutUiToken += 1;
     if (pauseShortcutCaptureTimer !== null) {
       clearTimeout(pauseShortcutCaptureTimer);
       pauseShortcutCaptureTimer = null;
     }
   }
+  const stopPauseShortcutPolling = stopShortcutPolling;
 
-  function cleanupPauseShortcutUiOnClose() {
-    const wasCapturing = pauseShortcutUi.mode === "capturing";
-    stopPauseShortcutPolling();
+  function cleanupShortcutUiOnClose() {
+    const capturingKind = activeShortcutCaptureKind();
+    stopShortcutPolling();
     resetPauseShortcutUi();
-    if (wasCapturing) {
+    resetRecordingShortcutUi();
+    if (capturingKind) {
       invoke("cancel_pause_shortcut_capture").catch(() => {});
     }
   }
+  const cleanupPauseShortcutUiOnClose = cleanupShortcutUiOnClose;
 
-  function bindPauseShortcutSettings(modal) {
-    stopPauseShortcutPolling();
-    resetPauseShortcutUi();
-    renderPauseShortcutUi();
-    const change = modal.querySelector("#pause-shortcut-change");
+  function bindShortcutKindSettings(modal, kind) {
+    const meta = SHORTCUT_KINDS[kind];
+    const prefix = kind === "pause" ? "pause" : "recording";
+    const change = modal.querySelector(`#${prefix}-shortcut-change`);
     if (change) {
       change.addEventListener("click", () => {
-        if (pauseShortcutUi.mode === "capturing") cancelActivePauseShortcutCaptureFromUi();
-        else startPauseShortcutCapture();
+        if (getShortcutUi(kind).mode === "capturing") cancelActiveShortcutCaptureFromUi();
+        else startShortcutCapture(kind);
       });
     }
-    const reset = modal.querySelector("#pause-shortcut-reset");
-    if (reset) reset.addEventListener("click", resetPauseShortcut);
-    const feedback = modal.querySelector("#pause-shortcut-feedback");
+    const reset = modal.querySelector(`#${prefix}-shortcut-reset`);
+    if (reset) reset.addEventListener("click", () => resetShortcut(kind));
+    const feedback = modal.querySelector(`#${prefix}-shortcut-feedback`);
     if (feedback) {
       feedback.addEventListener("click", (event) => {
-        const button = event.target.closest("[data-pause-action]");
+        const button = event.target.closest("[data-shortcut-action]");
         if (!button) return;
-        if (button.dataset.pauseAction === "confirm") confirmPauseShortcut();
-        else if (button.dataset.pauseAction === "cancel") cancelPauseShortcutConfirmation();
+        if (button.dataset.shortcutAction === "confirm") confirmShortcut(kind);
+        else if (button.dataset.shortcutAction === "cancel") cancelShortcutConfirmation(kind);
       });
     }
+    void meta;
   }
 
-  function pauseShortcutConfirmationMarkup() {
-    const warningItems = (pauseShortcutUi.warnings || [])
-      .map((code) => `<li>${esc(t(code))}</li>`)
-      .join("");
-    const conflictItems = (pauseShortcutUi.conflicts || [])
+  function bindShortcutSettings(modal) {
+    stopShortcutPolling();
+    resetPauseShortcutUi();
+    resetRecordingShortcutUi();
+    renderShortcutUi("pause");
+    renderShortcutUi("recording");
+    bindShortcutKindSettings(modal, "pause");
+    bindShortcutKindSettings(modal, "recording");
+  }
+
+  function bindPauseShortcutSettings(modal) {
+    bindShortcutSettings(modal);
+  }
+
+  function shortcutConfirmationMarkup(kind) {
+    const meta = SHORTCUT_KINDS[kind];
+    const ui = getShortcutUi(kind);
+    const warningItems = (ui.warnings || []).map((code) => `<li>${esc(t(code))}</li>`).join("");
+    const conflictItems = (ui.conflicts || [])
       .map((conflict) =>
         `<li>${esc(
           t("pauseShortcut.conflictLine", {
@@ -1560,239 +1793,282 @@
         )}</li>`,
       )
       .join("");
-    return `<div class="settings-shortcut-confirm" role="group" aria-label="${esc(t("settings.pauseShortcut.confirmTitle"))}">
-      <span class="settings-shortcut-confirm-title">${esc(t("settings.pauseShortcut.confirmTitle"))}</span>
+    const title = esc(t(meta.confirmTitleKey));
+    return `<div class="settings-shortcut-confirm" role="group" aria-label="${title}">
+      <span class="settings-shortcut-confirm-title">${title}</span>
       ${warningItems ? `<ul class="settings-shortcut-warning-list">${warningItems}</ul>` : ""}
-      ${conflictItems ? `<p class="settings-shortcut-conflict-intro">${esc(t("pauseShortcut.conflictIntro"))}</p><ul class="settings-shortcut-warning-list">${conflictItems}</ul>` : ""}
+      ${conflictItems ? `<p class="settings-shortcut-conflict-intro">${esc(t(meta.conflictIntroKey))}</p><ul class="settings-shortcut-warning-list">${conflictItems}</ul>` : ""}
       <div class="settings-shortcut-confirm-actions">
-        <button type="button" class="btn btn-sm btn-secondary" data-pause-action="cancel">${esc(t("common.cancel"))}</button>
-        <button type="button" class="btn btn-sm btn-primary" data-pause-action="confirm">${esc(t("common.confirm"))}</button>
+        <button type="button" class="btn btn-sm btn-secondary" data-shortcut-action="cancel">${esc(t("common.cancel"))}</button>
+        <button type="button" class="btn btn-sm btn-primary" data-shortcut-action="confirm">${esc(t("common.confirm"))}</button>
       </div>
     </div>`;
   }
 
-  function renderPauseShortcutUi() {
-    const valueEl = document.getElementById("pause-shortcut-value");
+  function renderShortcutUi(kind) {
+    const meta = SHORTCUT_KINDS[kind];
+    const prefix = kind === "pause" ? "pause" : "recording";
+    const ui = getShortcutUi(kind);
+    const valueEl = document.getElementById(`${prefix}-shortcut-value`);
     if (!valueEl) return;
-    const shortcut = normalizePauseShortcut(S.pauseShortcut);
-    const mode = pauseShortcutUi.mode;
+    const shortcut = meta.normalize(S[meta.stateField]);
+    const mode = ui.mode;
     const capturing = mode === "capturing";
     const busy = mode === "busy";
     const confirming = mode === "confirm";
     const pressedParts =
       capturing && PauseShortcut
-        ? PauseShortcut.pressedParts(pauseShortcutUi.pressed, pauseShortcutKeyLabel)
+        ? PauseShortcut.pressedParts(ui.pressed, shortcutKeyLabel)
         : [];
     const valueHtml = capturing
-      ? `<span class="shortcut-capture-hint">${esc(t("settings.pauseShortcut.capturing"))}</span>
+      ? `<span class="shortcut-capture-hint">${esc(t(`settings.${kind === "pause" ? "pauseShortcut" : "recordingShortcut"}.capturing`))}</span>
          <span class="shortcut-capture-pressed">${pressedParts.length ? shortcutKeycapsMarkup(pressedParts) : `<span class="shortcut-capture-empty">…</span>`}</span>`
-      : shortcutKeycapsMarkup(pauseShortcutParts(shortcut));
+      : shortcutKeycapsMarkup(meta.parts(shortcut));
     const valueSignature = `${capturing ? "capture" : "idle"}:${valueHtml}`;
     valueEl.classList.toggle("is-capturing", capturing);
-    if (valueEl.dataset.pauseHtml !== valueSignature) {
-      valueEl.dataset.pauseHtml = valueSignature;
+    if (valueEl.dataset.shortcutHtml !== valueSignature) {
+      valueEl.dataset.shortcutHtml = valueSignature;
       valueEl.innerHTML = valueHtml;
     }
+    const capturingLabel = t(`settings.${kind === "pause" ? "pauseShortcut" : "recordingShortcut"}.capturing`);
     const valueLabel = capturing
-      ? `${t("settings.pauseShortcut.capturing")} ${pressedParts.join(" + ")}`.trim()
-      : formatPauseShortcut(shortcut);
+      ? `${capturingLabel} ${pressedParts.join(" + ")}`.trim()
+      : meta.format(shortcut);
     setAttrIfChanged(valueEl, "aria-label", valueLabel);
     if (capturing) setAttrIfChanged(valueEl, "role", "status");
     else valueEl.removeAttribute("role");
-    const change = document.getElementById("pause-shortcut-change");
-    const reset = document.getElementById("pause-shortcut-reset");
+    const change = document.getElementById(`${prefix}-shortcut-change`);
+    const reset = document.getElementById(`${prefix}-shortcut-reset`);
     if (change) {
       change.disabled = busy || confirming;
-      setTextIfChanged(change, t(capturing ? "common.cancel" : "settings.pauseShortcut.change"));
+      setTextIfChanged(
+        change,
+        t(capturing ? "common.cancel" : `settings.${kind === "pause" ? "pauseShortcut" : "recordingShortcut"}.change`),
+      );
       setAttrIfChanged(change, "aria-pressed", capturing ? "true" : "false");
     }
     if (reset) {
-      reset.disabled = capturing || busy || confirming || isDefaultPauseShortcut(shortcut);
-      reset.hidden = isDefaultPauseShortcut(shortcut);
+      reset.disabled = capturing || busy || confirming || meta.isDefault(shortcut);
+      reset.hidden = meta.isDefault(shortcut);
     }
-    const feedback = document.getElementById("pause-shortcut-feedback");
+    const feedback = document.getElementById(`${prefix}-shortcut-feedback`);
     if (!feedback) return;
     let html = "";
     if (confirming) {
-      html = pauseShortcutConfirmationMarkup();
-    } else if (!busy && pauseShortcutUi.error) {
-      html = `<p class="shortcut-inline-error" role="alert">${esc(translatePauseShortcutMessage(pauseShortcutUi.error))}</p>`;
-    } else if (!busy && S.pauseHotkeyStatus?.failed) {
-      html = `<p class="shortcut-inline-error" role="alert">${esc(pauseHotkeyFailureMessage(S.pauseHotkeyStatus))}</p>`;
+      html = shortcutConfirmationMarkup(kind);
+    } else if (!busy && ui.error) {
+      html = `<p class="shortcut-inline-error" role="alert">${esc(translateShortcutMessage(ui.error))}</p>`;
+    } else if (!busy && S[meta.statusField]?.failed) {
+      html = `<p class="shortcut-inline-error" role="alert">${esc(hotkeyFailureMessage(kind, S[meta.statusField]))}</p>`;
     }
     feedback.hidden = !html;
-    if (feedback.dataset.pauseHtml !== html) {
-      feedback.dataset.pauseHtml = html;
+    if (feedback.dataset.shortcutHtml !== html) {
+      feedback.dataset.shortcutHtml = html;
       feedback.innerHTML = html;
     }
   }
 
-  function schedulePauseShortcutPoll(token) {
+  function renderPauseShortcutUi() {
+    renderShortcutUi("pause");
+  }
+
+  function scheduleShortcutPoll(token) {
     if (pauseShortcutCaptureTimer !== null) clearTimeout(pauseShortcutCaptureTimer);
     pauseShortcutCaptureTimer = setTimeout(async () => {
       pauseShortcutCaptureTimer = null;
-      if (token !== pauseShortcutUiToken || pauseShortcutUi.mode !== "capturing") return;
+      if (token !== pauseShortcutUiToken) return;
+      const kind = activeShortcutCaptureKind();
+      if (!kind) return;
       let status;
       try {
         status = await invoke("pause_shortcut_capture_status");
       } catch {
-        if (token === pauseShortcutUiToken && pauseShortcutUi.mode === "capturing") {
-          schedulePauseShortcutPoll(token);
+        if (token === pauseShortcutUiToken && activeShortcutCaptureKind()) {
+          scheduleShortcutPoll(token);
         }
         return;
       }
-      await processPauseShortcutCaptureStatus(status, token);
+      await processShortcutCaptureStatus(kind, status, token);
     }, 40);
   }
+  const schedulePauseShortcutPoll = scheduleShortcutPoll;
 
-  async function processPauseShortcutCaptureStatus(status, token) {
-    if (token !== pauseShortcutUiToken || pauseShortcutUi.mode !== "capturing") return;
+  async function processShortcutCaptureStatus(kind, status, token) {
+    if (token !== pauseShortcutUiToken) return;
+    const ui = getShortcutUi(kind);
+    if (ui.mode !== "capturing") return;
     if (!status) {
-      schedulePauseShortcutPoll(token);
+      scheduleShortcutPoll(token);
       return;
     }
-    pauseShortcutUi.pressed = status.pressed || null;
+    ui.pressed = status.pressed || null;
     if (status.active) {
-      pauseShortcutUi.error = status.error || null;
-      renderPauseShortcutUi();
-      schedulePauseShortcutPoll(token);
+      ui.error = status.error || null;
+      renderShortcutUi(kind);
+      scheduleShortcutPoll(token);
       return;
     }
     if (status.error && !status.candidate) {
       // Defensive: a validation error should keep capture active, but never
       // leave the UI spinning if the backend reports one after it ended.
-      pauseShortcutUi.error = status.error;
-      renderPauseShortcutUi();
-      schedulePauseShortcutPoll(token);
+      ui.error = status.error;
+      renderShortcutUi(kind);
+      scheduleShortcutPoll(token);
       return;
     }
     if (status.ended === "captured" && status.candidate) {
-      pauseShortcutUi.pressed = null;
-      pauseShortcutUi.error = null;
-      await submitPauseShortcutCandidate(status.candidate, false, false, token);
+      ui.pressed = null;
+      ui.error = null;
+      await submitShortcutCandidate(kind, status.candidate, false, false, token);
       return;
     }
-    resetPauseShortcutUi();
-    renderPauseShortcutUi();
+    resetShortcutUi(kind);
+    renderShortcutUi(kind);
   }
 
-  async function startPauseShortcutCapture() {
-    if (pauseShortcutUi.mode === "capturing" || pauseShortcutUi.mode === "busy") return;
-    stopPauseShortcutPolling();
+  async function startShortcutCapture(kind) {
+    const ui = getShortcutUi(kind);
+    if (ui.mode === "capturing" || ui.mode === "busy" || activeShortcutCaptureKind()) return;
+    stopShortcutPolling();
     const token = pauseShortcutUiToken;
-    pauseShortcutUi = {
+    setShortcutUi(kind, {
+      ...emptyShortcutUi(),
       mode: "capturing",
-      pressed: null,
-      error: null,
-      candidate: null,
-      warnings: [],
-      conflicts: [],
-      pendingReset: false,
-    };
-    renderPauseShortcutUi();
+    });
+    renderShortcutUi(kind);
     let status;
     try {
       status = await invoke("start_pause_shortcut_capture");
     } catch (error) {
       if (token !== pauseShortcutUiToken) return;
-      pauseShortcutUi.mode = "idle";
-      pauseShortcutUi.error = error?.message || String(error || "error.unexpected");
-      renderPauseShortcutUi();
+      const current = getShortcutUi(kind);
+      current.mode = "idle";
+      current.error = error?.message || String(error || "error.unexpected");
+      renderShortcutUi(kind);
       return;
     }
-    if (token !== pauseShortcutUiToken || pauseShortcutUi.mode !== "capturing") return;
-    await processPauseShortcutCaptureStatus(status, token);
+    if (token !== pauseShortcutUiToken || getShortcutUi(kind).mode !== "capturing") return;
+    await processShortcutCaptureStatus(kind, status, token);
   }
 
-  function cancelActivePauseShortcutCaptureFromUi() {
-    if (pauseShortcutUi.mode !== "capturing") return;
-    stopPauseShortcutPolling();
-    resetPauseShortcutUi();
-    renderPauseShortcutUi();
+  function startPauseShortcutCapture() {
+    return startShortcutCapture("pause");
+  }
+
+  function cancelActiveShortcutCaptureFromUi() {
+    const kind = activeShortcutCaptureKind();
+    if (!kind) return;
+    stopShortcutPolling();
+    resetShortcutUi(kind);
+    renderShortcutUi(kind);
     invoke("cancel_pause_shortcut_capture").catch(() => {});
   }
 
-  async function submitPauseShortcutCandidate(shortcut, confirm, isReset, token) {
-    pauseShortcutUi.mode = "busy";
-    pauseShortcutUi.error = null;
-    pauseShortcutUi.candidate = normalizePauseShortcut(shortcut);
-    renderPauseShortcutUi();
+  function cancelActivePauseShortcutCaptureFromUi() {
+    cancelActiveShortcutCaptureFromUi();
+  }
+
+  async function submitShortcutCandidate(kind, shortcut, confirm, isReset, token) {
+    const meta = SHORTCUT_KINDS[kind];
+    const ui = getShortcutUi(kind);
+    ui.mode = "busy";
+    ui.error = null;
+    ui.candidate = meta.normalize(shortcut);
+    renderShortcutUi(kind);
     let result;
     try {
       result = isReset
-        ? await api("reset_pause_shortcut", { confirm: Boolean(confirm) })
-        : await api("apply_pause_shortcut", { shortcut: pauseShortcutUi.candidate, confirm: Boolean(confirm) });
+        ? await api(meta.resetCommand, { confirm: Boolean(confirm) })
+        : await api(meta.applyCommand, { shortcut: ui.candidate, confirm: Boolean(confirm) });
     } catch (error) {
       if (token === pauseShortcutUiToken) {
-        pauseShortcutUi.mode = "idle";
-        pauseShortcutUi.error = error?.message || (typeof error === "string" ? error : "error.unexpected");
-        pauseShortcutUi.candidate = null;
-        pauseShortcutUi.warnings = [];
-        pauseShortcutUi.conflicts = [];
-        renderPauseShortcutUi();
+        const current = getShortcutUi(kind);
+        current.mode = "idle";
+        current.error =
+          error?.message || (typeof error === "string" ? error : "error.unexpected");
+        current.candidate = null;
+        current.warnings = [];
+        current.conflicts = [];
+        renderShortcutUi(kind);
       }
       return;
     }
     if (result && result.saved) {
-      S.pauseShortcut = normalizePauseShortcut(result.shortcut);
-      S.pauseHotkeyStatus = { failed: false, shortcut: null, error: null, signature: "" };
-      S.pauseHotkeyToastSignature = "";
-      refreshPauseShortcutLabels();
+      S[meta.stateField] = meta.normalize(result.shortcut);
+      S[meta.statusField] = { failed: false, shortcut: null, error: null, signature: "" };
+      S[meta.toastField] = "";
+      if (kind === "pause") refreshPauseShortcutLabels();
     }
     if (token !== pauseShortcutUiToken) return;
     if (!result) {
-      resetPauseShortcutUi();
-      renderPauseShortcutUi();
+      resetShortcutUi(kind);
+      renderShortcutUi(kind);
       return;
     }
     if (!result.saved) {
-      pauseShortcutUi.mode = "confirm";
-      pauseShortcutUi.candidate = normalizePauseShortcut(result.shortcut);
-      pauseShortcutUi.warnings = result.warnings || [];
-      pauseShortcutUi.conflicts = result.conflicts || [];
-      pauseShortcutUi.pendingReset = Boolean(isReset);
-      pauseShortcutUi.pressed = null;
-      pauseShortcutUi.error = null;
-      renderPauseShortcutUi();
+      const current = getShortcutUi(kind);
+      current.mode = "confirm";
+      current.candidate = meta.normalize(result.shortcut);
+      current.warnings = result.warnings || [];
+      current.conflicts = result.conflicts || [];
+      current.pendingReset = Boolean(isReset);
+      current.pressed = null;
+      current.error = null;
+      renderShortcutUi(kind);
       return;
     }
-    resetPauseShortcutUi();
-    renderPauseShortcutUi();
-    toast(t(isReset ? "settings.pauseShortcut.resetSaved" : "settings.pauseShortcut.saved"));
-    schedulePauseHotkeyStatusRefresh();
+    resetShortcutUi(kind);
+    renderShortcutUi(kind);
+    toast(t(isReset ? meta.resetSavedKey : meta.savedKey));
+    scheduleHotkeyStatusRefresh(kind);
+  }
+
+  async function submitPauseShortcutCandidate(shortcut, confirm, isReset, token) {
+    return submitShortcutCandidate("pause", shortcut, confirm, isReset, token);
+  }
+
+  async function resetShortcut(kind) {
+    const meta = SHORTCUT_KINDS[kind];
+    const ui = getShortcutUi(kind);
+    if (ui.mode === "capturing" || ui.mode === "busy" || ui.mode === "confirm") return;
+    stopShortcutPolling();
+    const token = pauseShortcutUiToken;
+    setShortcutUi(kind, {
+      ...emptyShortcutUi(),
+      mode: "busy",
+      candidate: meta.defaultShortcut(),
+      pendingReset: true,
+    });
+    renderShortcutUi(kind);
+    await submitShortcutCandidate(kind, meta.defaultShortcut(), false, true, token);
   }
 
   async function resetPauseShortcut() {
-    if (pauseShortcutUi.mode === "capturing" || pauseShortcutUi.mode === "busy" || pauseShortcutUi.mode === "confirm") {
-      return;
-    }
-    stopPauseShortcutPolling();
+    return resetShortcut("pause");
+  }
+
+  function confirmShortcut(kind) {
+    const meta = SHORTCUT_KINDS[kind];
+    const ui = getShortcutUi(kind);
+    if (ui.mode !== "confirm") return;
     const token = pauseShortcutUiToken;
-    pauseShortcutUi = {
-      mode: "busy",
-      pressed: null,
-      error: null,
-      candidate: defaultPauseShortcut(),
-      warnings: [],
-      conflicts: [],
-      pendingReset: true,
-    };
-    renderPauseShortcutUi();
-    await submitPauseShortcutCandidate(defaultPauseShortcut(), false, true, token);
+    const shortcut = ui.candidate || meta.normalize(S[meta.stateField]);
+    const isReset = ui.pendingReset;
+    submitShortcutCandidate(kind, shortcut, true, isReset, token);
   }
 
   function confirmPauseShortcut() {
-    if (pauseShortcutUi.mode !== "confirm") return;
-    const token = pauseShortcutUiToken;
-    const shortcut = pauseShortcutUi.candidate || normalizePauseShortcut(S.pauseShortcut);
-    const isReset = pauseShortcutUi.pendingReset;
-    submitPauseShortcutCandidate(shortcut, true, isReset, token);
+    confirmShortcut("pause");
+  }
+
+  function cancelShortcutConfirmation(kind) {
+    if (getShortcutUi(kind).mode !== "confirm") return;
+    resetShortcutUi(kind);
+    renderShortcutUi(kind);
   }
 
   function cancelPauseShortcutConfirmation() {
-    if (pauseShortcutUi.mode !== "confirm") return;
-    resetPauseShortcutUi();
-    renderPauseShortcutUi();
+    cancelShortcutConfirmation("pause");
   }
 
   function updateProgressElements(modal) {
@@ -2023,12 +2299,15 @@
     S.startWithWindows = !!state.startWithWindows;
     S.autoSwitchProfiles = state.autoSwitchProfiles !== false;
     S.pauseShortcut = normalizePauseShortcut(state.pauseShortcut);
+    S.recordingShortcut = normalizeRecordingShortcut(state.recordingShortcut);
     S.soundVolume = normalizeSoundVolume(state.soundVolume);
     S.soundLastVolume = normalizeSoundLastVolume(state.soundLastVolume);
     S.macroSoundVolume = normalizeSoundVolume(state.macroSoundVolume);
     S.macroSoundLastVolume = normalizeSoundLastVolume(state.macroSoundLastVolume);
     S.profileSoundVolume = normalizeSoundVolume(state.profileSoundVolume);
     S.profileSoundLastVolume = normalizeSoundLastVolume(state.profileSoundLastVolume);
+    S.recordingSoundVolume = normalizeSoundVolume(state.recordingSoundVolume);
+    S.recordingSoundLastVolume = normalizeSoundLastVolume(state.recordingSoundLastVolume);
     (state.warnings || []).forEach((warning) => {
       const key = `${warning.code}:${warning.name || ""}`;
       if (S.shownWarnings.has(key)) return;
@@ -4545,8 +4824,16 @@
       toast(lockedKeyTooltip(), "error");
       return;
     }
-    if (pauseShortcutBlocksBinding(S.device, buttonId)) {
-      toast(t("pauseShortcut.errorBindingReserved"), "error");
+    const reservedKind = shortcutBlockedBindingKind(S.device, buttonId);
+    if (reservedKind) {
+      toast(
+        t(
+          reservedKind === "recording"
+            ? "recordingShortcut.errorBindingReserved"
+            : "pauseShortcut.errorBindingReserved",
+        ),
+        "error",
+      );
       return;
     }
     const macro = macroById(macroId);
@@ -4637,8 +4924,16 @@
       toast(lockedKeyTooltip(), "error");
       return;
     }
-    if (pauseShortcutBlocksBinding(S.device, buttonId)) {
-      toast(t("pauseShortcut.errorBindingReserved"), "error");
+    const reservedKind = shortcutBlockedBindingKind(S.device, buttonId);
+    if (reservedKind) {
+      toast(
+        t(
+          reservedKind === "recording"
+            ? "recordingShortcut.errorBindingReserved"
+            : "pauseShortcut.errorBindingReserved",
+        ),
+        "error",
+      );
       return;
     }
     const macros = macrosForCurrent();
@@ -6371,45 +6666,53 @@
     }, 150);
   }
 
+  function beginEditorRecordingUi(showStartedToast = true) {
+    if (!S.editor) return;
+    S.editor.recording = true;
+    S.editor.recordingPreview = [];
+    S.editor.followRecording = true;
+    S.editor.capture = null;
+    // Remove o foco do botão que iniciou a gravação (que agora é "Parar"),
+    // para que Espaço/Enter não encerrem a captura sem querer.
+    focusRecordingSurface();
+    setTimeout(focusRecordingSurface, 0);
+    renderSteps();
+    renderRecordingBanner();
+    const btn = document.getElementById("record-btn");
+    if (btn) {
+      btn.classList.add("recording");
+      const label = btn.querySelector("span:last-child");
+      if (label) label.textContent = t("editor.stop");
+    }
+    startRecordingPoll();
+    if (showStartedToast) toast(t("editor.recordingStarted"));
+  }
+
   async function startRecording() {
     if (!S.editor || S.editor.recording) return;
     try {
       await api("start_recording");
-      S.editor.recording = true;
-      S.editor.recordingPreview = [];
-      S.editor.followRecording = true;
-      S.editor.capture = null;
-      // Remove o foco do botão que iniciou a gravação (que agora é "Parar"),
-      // para que Espaço/Enter não encerrem a captura sem querer.
-      focusRecordingSurface();
-      setTimeout(focusRecordingSurface, 0);
-      renderSteps();
-      renderRecordingBanner();
-      const btn = document.getElementById("record-btn");
-      if (btn) {
-        btn.classList.add("recording");
-        btn.querySelector("span:last-child").textContent = t("editor.stop");
-      }
-      startRecordingPoll();
-      toast(t("editor.recordingStarted"));
+      beginEditorRecordingUi(true);
     } catch {
       /* toast já exibido */
     }
   }
 
   async function stopRecording(dropStopClick = false) {
-    if (!S.editor?.recording) return;
-    if (dropStopClick) {
-      // Give the webview mouse fallback time to deliver the final mouseup
-      // before the backend closes the recording.
-      await new Promise((resolve) => setTimeout(resolve, 50));
-    }
+    if (!S.editor?.recording || editorRecordingStopPending) return;
+    editorRecordingStopPending = true;
     try {
+      if (dropStopClick) {
+        // Give the webview mouse fallback time to deliver the final mouseup
+        // before the backend closes the recording.
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
       const actions = await api("stop_recording", { dropStopClick });
-      S.editor.recording = false;
+      const editor = S.editor;
+      if (!editor) return;
+      editor.recording = false;
       clearInterval(recordingTimer);
       recordingTimer = null;
-      const editor = S.editor;
       if (actions.length) {
         const incoming = RecordingPreview.normalizeRecordedActions(
           actions,
@@ -6426,7 +6729,8 @@
       const btn = document.getElementById("record-btn");
       if (btn) {
         btn.classList.remove("recording");
-        btn.querySelector("span:last-child").textContent = t("editor.record");
+        const label = btn.querySelector("span:last-child");
+        if (label) label.textContent = t("editor.record");
       }
       toast(
         actions.length
@@ -6439,7 +6743,62 @@
       );
     } catch {
       /* toast já exibido */
+    } finally {
+      editorRecordingStopPending = false;
     }
+  }
+
+  function nextAutoRecordingName() {
+    const names = new Set(S.macros.map((macro) => String(macro.name || "")));
+    for (let n = 1; n < 100000; n += 1) {
+      const name = t("recording.autoName", { n });
+      if (!names.has(name)) return name;
+    }
+    return t("recording.autoName", { n: Date.now() });
+  }
+
+  async function handleShortcutRecordingStopped(payload) {
+    if (payload && payload.editor) {
+      S.recording = false;
+      if (S.editor) {
+        await stopRecording(false);
+        return;
+      }
+    }
+    let actions = [];
+    try {
+      actions = await api("stop_recording", { dropStopClick: false });
+    } catch {
+      S.recording = false;
+      return;
+    }
+    S.recording = false;
+    if (!Array.isArray(actions) || !actions.length) {
+      toast(t("recording.nothingCaptured"), "error");
+      return;
+    }
+    const name = nextAutoRecordingName();
+    try {
+      await api("create_macro", {
+        name,
+        macroType: "once",
+        actions,
+      });
+      await loadState();
+      refreshProfileUi();
+      toast(t("recording.saved", { name }));
+    } catch {
+      /* toast já exibido */
+    }
+  }
+
+  function handleShortcutRecordingStarted(payload) {
+    if (payload && payload.editor && S.editor) {
+      beginEditorRecordingUi(true);
+      return;
+    }
+    S.recording = true;
+    toast(t("recording.started"));
   }
 
   function clearAllSteps() {
@@ -6675,7 +7034,7 @@
     return (
       event.button === 0 &&
       event.target instanceof Element &&
-      Boolean(event.target.closest("#pause-shortcut-change"))
+      Boolean(event.target.closest("[data-shortcut-cancel]"))
     );
   }
 
@@ -6701,13 +7060,13 @@
   window.addEventListener(
     "keydown",
     (event) => {
-      if (pauseShortcutUi.mode !== "capturing") return;
+      if (!activeShortcutCaptureKind()) return;
       event.preventDefault();
       event.stopImmediatePropagation();
       const alone =
         !event.ctrlKey && !event.altKey && !event.shiftKey && !event.metaKey;
       if (alone && (event.key === "Escape" || event.code === "Escape")) {
-        cancelActivePauseShortcutCaptureFromUi();
+        cancelActiveShortcutCaptureFromUi();
         return;
       }
       if (event.code) invoke("record_ui_key", { id: event.code, down: true }).catch(() => {});
@@ -6718,7 +7077,7 @@
   window.addEventListener(
     "keyup",
     (event) => {
-      if (pauseShortcutUi.mode !== "capturing") return;
+      if (!activeShortcutCaptureKind()) return;
       event.preventDefault();
       event.stopImmediatePropagation();
       if (event.code) invoke("record_ui_key", { id: event.code, down: false }).catch(() => {});
@@ -6729,7 +7088,7 @@
   window.addEventListener(
     "keypress",
     (event) => {
-      if (pauseShortcutUi.mode !== "capturing") return;
+      if (!activeShortcutCaptureKind()) return;
       event.preventDefault();
       event.stopImmediatePropagation();
     },
@@ -6740,11 +7099,11 @@
     window.addEventListener(
       type,
       (event) => {
-        if (pauseShortcutUi.mode !== "capturing") return;
+        if (!activeShortcutCaptureKind()) return;
         if (isPauseShortcutClosePointer(event) || isPauseShortcutAreaPointer(event)) {
           // Fechar o painel ou trocar de área encerra a captura e o clique
           // normal segue para o controle acionado.
-          cancelActivePauseShortcutCaptureFromUi();
+          cancelActiveShortcutCaptureFromUi();
           return;
         }
         event.preventDefault();
@@ -6753,7 +7112,7 @@
           // O clique em "Cancelar" não deve virar o atalho M1 nem reabrir a
           // captura pelo clique sintético no botão que volta a ser "Alterar".
           S.suppressClickUntil = Date.now() + 400;
-          cancelActivePauseShortcutCaptureFromUi();
+          cancelActiveShortcutCaptureFromUi();
           return;
         }
         const id = MOUSE_EVENT_BUTTONS[event.button];
@@ -6767,7 +7126,7 @@
     window.addEventListener(
       type,
       (event) => {
-        if (pauseShortcutUi.mode !== "capturing") return;
+        if (!activeShortcutCaptureKind()) return;
         event.preventDefault();
         event.stopImmediatePropagation();
         const id = MOUSE_EVENT_BUTTONS[event.button];
@@ -6781,7 +7140,7 @@
     window.addEventListener(
       type,
       (event) => {
-        if (pauseShortcutUi.mode !== "capturing") return;
+        if (!activeShortcutCaptureKind()) return;
         event.preventDefault();
         event.stopImmediatePropagation();
       },
@@ -6819,6 +7178,7 @@
   window.addEventListener("focus", () => {
     reportPauseShortcutFocus();
     schedulePauseHotkeyStatusRefresh();
+    scheduleHotkeyStatusRefresh("recording");
   });
   document.addEventListener("focusin", () => reportPauseShortcutFocus());
   document.addEventListener("focusout", () => {
@@ -6826,13 +7186,13 @@
   });
 
   window.addEventListener("blur", () => {
-    if (pauseShortcutUi.mode === "capturing") cancelActivePauseShortcutCaptureFromUi();
+    if (activeShortcutCaptureKind()) cancelActiveShortcutCaptureFromUi();
     reportPauseShortcutFocus(true);
   });
 
   document.addEventListener("visibilitychange", () => {
-    if (document.hidden && pauseShortcutUi.mode === "capturing") {
-      cancelActivePauseShortcutCaptureFromUi();
+    if (document.hidden && activeShortcutCaptureKind()) {
+      cancelActiveShortcutCaptureFromUi();
     }
   });
 

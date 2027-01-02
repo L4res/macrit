@@ -52,6 +52,8 @@ static ENGINE: OnceLock<Arc<EngineShared>> = OnceLock::new();
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 // Identificador do atalho global de pausar/retomar (a combinação é configurável).
 const PAUSE_HOTKEY_ID: i32 = 0x4D43;
+// Identificador do atalho global de iniciar/parar gravação.
+const RECORDING_HOTKEY_ID: i32 = 0x4D44;
 // Pedido para reinstalar o hook de teclado no início de cada gravação. O hook
 // do WebView2 pode ser instalado depois do nosso e consumir o key-down do
 // Print Screen antes que ele chegue ao Macrit; reinstalar coloca o nosso na
@@ -64,6 +66,8 @@ const PAUSE_HOTKEY_CHANGED_MSG: u32 = WM_APP + 0x4E;
 // hooks) ou o bloqueio da troca automática acabou.
 const FOREGROUND_CHANGED_MSG: u32 = WM_APP + 0x4F;
 const AUTO_SWITCH_RECHECK_MSG: u32 = WM_APP + 0x50;
+// Avisa a thread dos hooks que o atalho de gravação mudou.
+const RECORDING_HOTKEY_CHANGED_MSG: u32 = WM_APP + 0x51;
 // Espera antes de trocar de perfil após a mudança de foco.
 const AUTO_SWITCH_DELAY_MS: u32 = 1000;
 const WM_TIMER: u32 = 0x0113;
@@ -596,9 +600,19 @@ pub struct EngineShared {
     paused: AtomicBool,
     pause_hotkey_down: AtomicBool,
     pause_shortcut: Mutex<PauseShortcut>,
+    recording_hotkey_down: AtomicBool,
+    recording_shortcut: Mutex<PauseShortcut>,
     pause_capture: Mutex<ShortcutCaptureState>,
     text_field_focused: AtomicBool,
     pause_hotkey_failure: Mutex<Option<PauseHotkeyFailure>>,
+    recording_hotkey_failure: Mutex<Option<PauseHotkeyFailure>>,
+    last_recording_hotkey_toggle: Mutex<Option<Instant>>,
+    // Contexto de gravação reportado pelo frontend (editor aberto e modal
+    // aberto) e origem da gravação atual (atalho global ou botão do editor).
+    recording_editor_open: AtomicBool,
+    recording_modal_open: AtomicBool,
+    recording_via_shortcut: AtomicBool,
+    recording_in_editor: AtomicBool,
     // Troca automática de perfil: bloqueio reportado pela interface
     // (edição/diálogos), primeira avaliação na abertura e ID do timer da
     // thread de hooks (SetTimer com hWnd nulo devolve um ID novo).
@@ -648,7 +662,13 @@ pub struct Engine {
 
 impl Engine {
     pub fn new(data: Arc<Mutex<AppData>>, app_hwnd: isize, app: tauri::AppHandle) -> Self {
-        let initial_shortcut = data.lock().unwrap().pause_shortcut.clone();
+        let (initial_shortcut, initial_recording_shortcut) = {
+            let data = data.lock().unwrap();
+            (
+                data.pause_shortcut.clone(),
+                data.recording_shortcut.clone(),
+            )
+        };
         let shared = Arc::new(EngineShared {
             data,
             recording: Mutex::new(RecordingState::new()),
@@ -658,9 +678,17 @@ impl Engine {
             paused: AtomicBool::new(false),
             pause_hotkey_down: AtomicBool::new(false),
             pause_shortcut: Mutex::new(initial_shortcut),
+            recording_hotkey_down: AtomicBool::new(false),
+            recording_shortcut: Mutex::new(initial_recording_shortcut),
             pause_capture: Mutex::new(ShortcutCaptureState::default()),
             text_field_focused: AtomicBool::new(false),
             pause_hotkey_failure: Mutex::new(None),
+            recording_hotkey_failure: Mutex::new(None),
+            last_recording_hotkey_toggle: Mutex::new(None),
+            recording_editor_open: AtomicBool::new(false),
+            recording_modal_open: AtomicBool::new(false),
+            recording_via_shortcut: AtomicBool::new(false),
+            recording_in_editor: AtomicBool::new(false),
             auto_switch_blocked: AtomicBool::new(false),
             initial_auto_switch: AtomicBool::new(false),
             auto_switch_timer_id: AtomicUsize::new(0),
@@ -716,6 +744,9 @@ impl Engine {
                 Cue::Resume | Cue::Pause => data.sound_volume,
                 Cue::MacroActivate | Cue::MacroDeactivate => data.macro_sound_volume,
                 Cue::ProfileSwitch => data.profile_sound_volume,
+                Cue::RecordingStart | Cue::RecordingStop | Cue::RecordingError => {
+                    data.recording_sound_volume
+                }
             }
         };
         sound::play_async(cue, volume);
@@ -734,6 +765,11 @@ impl Engine {
     /// Interrompe apenas o som de troca de perfil em reprodução.
     pub fn stop_profile_sound(&self) {
         sound::stop_profile_async();
+    }
+
+    /// Interrompe apenas o som de gravação em reprodução.
+    pub fn stop_recording_sound(&self) {
+        sound::stop_recording_async();
     }
 
     /// Toca o som de troca de perfil quando o ID ativo realmente mudou. O
@@ -777,6 +813,10 @@ impl Engine {
 
     pub fn stop_recording(&self, drop_stop_click: bool) -> Vec<Action> {
         let actions = self.shared.finish_recording(drop_stop_click);
+        self.shared
+            .recording_via_shortcut
+            .store(false, Ordering::SeqCst);
+        self.shared.recording_in_editor.store(false, Ordering::SeqCst);
         self.shared.post_hook_message(AUTO_SWITCH_RECHECK_MSG);
         actions
     }
@@ -818,6 +858,10 @@ impl Engine {
         self.shared.set_pause_shortcut(shortcut);
     }
 
+    pub fn set_recording_shortcut(&self, shortcut: PauseShortcut) {
+        self.shared.set_recording_shortcut(shortcut);
+    }
+
     pub fn set_pause_shortcut_focus(&self, text_field_focused: bool) {
         self.shared.set_text_field_focused(text_field_focused);
     }
@@ -826,8 +870,29 @@ impl Engine {
         self.shared.request_pause_hotkey_sync();
     }
 
+    pub fn refresh_recording_hotkey(&self) {
+        self.shared.request_recording_hotkey_sync();
+    }
+
     pub fn pause_hotkey_status(&self) -> crate::model::PauseHotkeyStatus {
         self.shared.pause_hotkey_status()
+    }
+
+    pub fn recording_hotkey_status(&self) -> crate::model::PauseHotkeyStatus {
+        self.shared.recording_hotkey_status()
+    }
+
+    pub fn is_recording(&self) -> bool {
+        self.shared.recording.lock().unwrap().active
+    }
+
+    pub fn set_recording_context(&self, editor_open: bool, modal_open: bool) {
+        self.shared
+            .recording_editor_open
+            .store(editor_open, Ordering::SeqCst);
+        self.shared
+            .recording_modal_open
+            .store(modal_open, Ordering::SeqCst);
     }
 
     pub fn start_pause_shortcut_capture(&self) -> PauseShortcutCaptureStatus {
@@ -847,6 +912,10 @@ impl Engine {
     pub fn clear_pause_shortcut_capture(&self) {
         self.shared.clear_pause_shortcut_capture();
         self.shared.post_hook_message(AUTO_SWITCH_RECHECK_MSG);
+    }
+
+    pub fn clear_recording_shortcut_capture(&self) {
+        self.clear_pause_shortcut_capture();
     }
 
     pub fn pause_shortcut_capture_status(&self) -> PauseShortcutCaptureStatus {
@@ -900,6 +969,73 @@ impl EngineShared {
         if volume > 0 {
             self.sound.play(Cue::ProfileSwitch, volume);
         }
+    }
+
+    fn play_recording_sound(&self, cue: Cue) {
+        let volume = self.data.lock().unwrap().recording_sound_volume;
+        if volume > 0 {
+            self.sound.play(cue, volume);
+        }
+    }
+
+    fn emit_recording_event(&self, event: &str, payload: serde_json::Value) {
+        let Some(app) = &self.app else {
+            return;
+        };
+        let _ = app.emit(event, payload);
+    }
+
+    fn toggle_recording_from_shortcut(&self) {
+        if self.recording.lock().unwrap().active {
+            self.stop_recording_from_shortcut();
+        } else {
+            self.start_recording_from_shortcut();
+        }
+    }
+
+    fn start_recording_from_shortcut(&self) {
+        let has_profile = {
+            let data = self.data.lock().unwrap();
+            data.profiles
+                .iter()
+                .any(|profile| profile.id == data.active_profile_id)
+        };
+        if !has_profile {
+            self.play_recording_sound(Cue::RecordingError);
+            self.emit_recording_event(
+                "recording-shortcut-error",
+                serde_json::json!({ "reason": "noProfile" }),
+            );
+            return;
+        }
+        if self.capture_active() || self.recording_modal_open.load(Ordering::SeqCst) {
+            self.play_recording_sound(Cue::RecordingError);
+            self.emit_recording_event(
+                "recording-shortcut-error",
+                serde_json::json!({ "reason": "blocked" }),
+            );
+            return;
+        }
+        let editor = self.recording_editor_open.load(Ordering::SeqCst);
+        self.start_recording();
+        self.recording_via_shortcut.store(true, Ordering::SeqCst);
+        self.recording_in_editor.store(editor, Ordering::SeqCst);
+        self.play_recording_sound(Cue::RecordingStart);
+        self.emit_recording_event(
+            "recording-shortcut-started",
+            serde_json::json!({ "editor": editor }),
+        );
+    }
+
+    fn stop_recording_from_shortcut(&self) {
+        let editor = self.recording_in_editor.load(Ordering::SeqCst);
+        self.recording_via_shortcut.store(false, Ordering::SeqCst);
+        self.halt_recording_inner(false);
+        self.play_recording_sound(Cue::RecordingStop);
+        self.emit_recording_event(
+            "recording-shortcut-stopped",
+            serde_json::json!({ "editor": editor }),
+        );
     }
 
     pub(crate) fn activate_profile_after_link(&self, previous_id: &str) {
@@ -1009,6 +1145,10 @@ impl EngineShared {
         let mut rec = self.recording.lock().unwrap();
         *rec = RecordingState::new();
         rec.active = true;
+        drop(rec);
+        self.recording_via_shortcut.store(false, Ordering::SeqCst);
+        self.recording_in_editor
+            .store(self.recording_editor_open.load(Ordering::SeqCst), Ordering::SeqCst);
     }
 
     fn recording_status(&self) -> (bool, usize, Vec<Action>) {
@@ -1107,13 +1247,31 @@ impl EngineShared {
         self.pause_shortcut.lock().unwrap().clone()
     }
 
+    fn recording_shortcut_value(&self) -> PauseShortcut {
+        self.recording_shortcut.lock().unwrap().clone()
+    }
+
     fn pause_hotkey_status(&self) -> crate::model::PauseHotkeyStatus {
-        let failure = self.pause_hotkey_failure.lock().unwrap();
+        Self::hotkey_status_from(&self.pause_hotkey_failure, "pauseShortcut.errorRegisterFailed")
+    }
+
+    fn recording_hotkey_status(&self) -> crate::model::PauseHotkeyStatus {
+        Self::hotkey_status_from(
+            &self.recording_hotkey_failure,
+            "recordingShortcut.errorRegisterFailed",
+        )
+    }
+
+    fn hotkey_status_from(
+        failure: &Mutex<Option<PauseHotkeyFailure>>,
+        error_key: &str,
+    ) -> crate::model::PauseHotkeyStatus {
+        let failure = failure.lock().unwrap();
         match failure.as_ref() {
             Some(failure) => crate::model::PauseHotkeyStatus {
                 failed: true,
                 shortcut: Some(failure.shortcut.clone()),
-                error: Some("pauseShortcut.errorRegisterFailed".to_string()),
+                error: Some(error_key.to_string()),
             },
             None => crate::model::PauseHotkeyStatus {
                 failed: false,
@@ -1124,17 +1282,11 @@ impl EngineShared {
     }
 
     fn request_pause_hotkey_sync(&self) {
-        let thread_id = self.hook_thread_id.load(Ordering::Relaxed);
-        if thread_id != 0 {
-            unsafe {
-                let _ = PostThreadMessageW(
-                    thread_id,
-                    PAUSE_HOTKEY_CHANGED_MSG,
-                    WPARAM(0),
-                    LPARAM(0),
-                );
-            }
-        }
+        self.post_hook_message(PAUSE_HOTKEY_CHANGED_MSG);
+    }
+
+    fn request_recording_hotkey_sync(&self) {
+        self.post_hook_message(RECORDING_HOTKEY_CHANGED_MSG);
     }
 
     fn set_text_field_focused(&self, focused: bool) {
@@ -1142,6 +1294,7 @@ impl EngineShared {
         // Window focus/blur also calls this with the same text-field value:
         // the actual foreground state is read when the hook thread syncs.
         self.request_pause_hotkey_sync();
+        self.request_recording_hotkey_sync();
     }
 
     fn set_pause_shortcut(&self, shortcut: PauseShortcut) {
@@ -1155,6 +1308,19 @@ impl EngineShared {
         self.pause_hotkey_failure.lock().unwrap().take();
         self.pause_hotkey_down.store(false, Ordering::Relaxed);
         self.request_pause_hotkey_sync();
+    }
+
+    fn set_recording_shortcut(&self, shortcut: PauseShortcut) {
+        {
+            let mut current = self.recording_shortcut.lock().unwrap();
+            if *current == shortcut {
+                return;
+            }
+            *current = shortcut;
+        }
+        self.recording_hotkey_failure.lock().unwrap().take();
+        self.recording_hotkey_down.store(false, Ordering::Relaxed);
+        self.request_recording_hotkey_sync();
     }
 
     fn capture_active(&self) -> bool {
@@ -1252,6 +1418,104 @@ impl EngineShared {
         Some(false)
     }
 
+    fn handle_recording_shortcut_key(
+        &self,
+        _vk: u16,
+        id: &str,
+        down: bool,
+        recording: bool,
+        from_hook: bool,
+    ) -> Option<bool> {
+        let shortcut = self.recording_shortcut_value();
+        if keys::is_mouse_button(&shortcut.key) || id != shortcut.key {
+            return None;
+        }
+        if from_hook
+            && pause_shortcut_passes_through_text_field(
+                &shortcut,
+                id,
+                self.app_is_foreground(),
+                self.text_field_focused.load(Ordering::Relaxed),
+            )
+        {
+            if !down {
+                self.recording_hotkey_down.store(false, Ordering::Relaxed);
+            }
+            return Some(false);
+        }
+        let mut hit = false;
+        if down {
+            if self.pause_shortcut_modifiers_match(&shortcut) {
+                hit = true;
+                if !self.recording_hotkey_down.swap(true, Ordering::Relaxed) {
+                    if recording {
+                        self.drop_hotkey_modifier_actions();
+                    }
+                    self.request_recording_toggle();
+                }
+            }
+        } else if self.recording_hotkey_down.swap(false, Ordering::Relaxed) {
+            hit = true;
+        }
+        if !hit {
+            return None;
+        }
+        if shortcut.has_modifiers() {
+            return Some(true);
+        }
+        Some(false)
+    }
+
+    fn handle_recording_shortcut_mouse(
+        &self,
+        button: &str,
+        down: bool,
+        recording: bool,
+    ) -> Option<bool> {
+        let shortcut = self.recording_shortcut_value();
+        if !keys::is_mouse_button(&shortcut.key) || shortcut.key != button {
+            return None;
+        }
+        let mut hit = false;
+        if down {
+            if self.pause_shortcut_modifiers_match(&shortcut) {
+                hit = true;
+                if !self.recording_hotkey_down.swap(true, Ordering::Relaxed) {
+                    if recording {
+                        self.drop_hotkey_modifier_actions();
+                    }
+                    self.request_recording_toggle();
+                }
+            }
+        } else if self.recording_hotkey_down.swap(false, Ordering::Relaxed) {
+            hit = true;
+        }
+        if !hit {
+            return None;
+        }
+        if shortcut.has_modifiers() {
+            return Some(true);
+        }
+        Some(false)
+    }
+
+    fn request_recording_toggle(&self) {
+        if self.recording_shortcut_value().has_modifiers() {
+            self.mark_hotkey_modifiers();
+        }
+        let now = Instant::now();
+        {
+            let mut last = self.last_recording_hotkey_toggle.lock().unwrap();
+            if let Some(previous) = *last {
+                if now.duration_since(previous) < Duration::from_millis(700) {
+                    return;
+                }
+            }
+            *last = Some(now);
+        }
+        self.toggle_recording_from_shortcut();
+    }
+
     fn record_ui_key(&self, id: &str, down: bool) {
         let Some(vk) = keys::vk_from_id(id) else {
             return;
@@ -1282,6 +1546,12 @@ impl EngineShared {
         {
             return;
         }
+        if self
+            .handle_recording_shortcut_key(vk, id, down, recording, false)
+            .is_some()
+        {
+            return;
+        }
         self.record_key(vk, down);
     }
 
@@ -1299,6 +1569,12 @@ impl EngineShared {
         let recording = self.recording.lock().unwrap().active;
         if self
             .handle_pause_shortcut_mouse(button, down, recording)
+            .is_some()
+        {
+            return;
+        }
+        if self
+            .handle_recording_shortcut_mouse(button, down, recording)
             .is_some()
         {
             return;
@@ -1340,6 +1616,7 @@ impl EngineShared {
         let status = self.capture_status_locked(&cap);
         drop(cap);
         self.request_pause_hotkey_sync();
+        self.request_recording_hotkey_sync();
         status
     }
 
@@ -1361,12 +1638,14 @@ impl EngineShared {
         let status = self.capture_status_locked(&cap);
         drop(cap);
         self.request_pause_hotkey_sync();
+        self.request_recording_hotkey_sync();
         status
     }
 
     fn clear_pause_shortcut_capture(&self) {
         *self.pause_capture.lock().unwrap() = ShortcutCaptureState::default();
         self.request_pause_hotkey_sync();
+        self.request_recording_hotkey_sync();
     }
 
     fn pause_shortcut_capture_status(&self) -> PauseShortcutCaptureStatus {
@@ -1722,6 +2001,7 @@ impl EngineShared {
         // already recognised Ctrl+Shift+M. Never let them into the macro.
         if Self::is_hotkey_modifier_key(vk)
             && (self.pause_hotkey_down.load(Ordering::Relaxed)
+                || self.recording_hotkey_down.load(Ordering::Relaxed)
                 || self.hotkey_modifiers_suppressed())
         {
             if !down {
@@ -1840,6 +2120,9 @@ impl EngineShared {
         if let Some(swallow) = self.handle_pause_shortcut_key(vk, &id, down, recording, true) {
             return swallow;
         }
+        if let Some(swallow) = self.handle_recording_shortcut_key(vk, &id, down, recording, true) {
+            return swallow;
+        }
 
         // Keep the chord modifiers out of the recording while the main key is
         // held. They are still allowed through so applications do not get stuck
@@ -1847,6 +2130,7 @@ impl EngineShared {
         if recording
             && Self::is_hotkey_modifier_key(vk)
             && (self.pause_hotkey_down.load(Ordering::Relaxed)
+                || self.recording_hotkey_down.load(Ordering::Relaxed)
                 || self.hotkey_modifiers_suppressed())
         {
             let mut rec = self.recording.lock().unwrap();
@@ -1859,7 +2143,16 @@ impl EngineShared {
         // focused. It only halts the capture; the collected actions are
         // returned by the next `stop_recording` call from the frontend.
         if vk == 0x78 && down && recording {
+            let via_shortcut = self.recording_via_shortcut.swap(false, Ordering::SeqCst);
+            let in_editor = self.recording_in_editor.load(Ordering::SeqCst);
             self.halt_recording();
+            if via_shortcut {
+                self.play_recording_sound(Cue::RecordingStop);
+                self.emit_recording_event(
+                    "recording-shortcut-stopped",
+                    serde_json::json!({ "editor": in_editor }),
+                );
+            }
             return true;
         }
 
@@ -2034,6 +2327,9 @@ impl EngineShared {
         }
         let recording = self.recording.lock().unwrap().active;
         if let Some(swallow) = self.handle_pause_shortcut_mouse(button, down, recording) {
+            return swallow;
+        }
+        if let Some(swallow) = self.handle_recording_shortcut_mouse(button, down, recording) {
             return swallow;
         }
         if recording {
@@ -2737,6 +3033,52 @@ unsafe fn sync_pause_hotkey(shared: &EngineShared, shortcut: &PauseShortcut) {
     }
 }
 
+/// Updates the system hotkey registration for the recording shortcut, using
+/// the same foreground/capture/text-field rules as the pause shortcut.
+unsafe fn sync_recording_hotkey(shared: &EngineShared, shortcut: &PauseShortcut) {
+    let _ = UnregisterHotKey(None, RECORDING_HOTKEY_ID);
+    let app_foreground = shared.app_is_foreground();
+    let text_field_focused = shared.text_field_focused.load(Ordering::Relaxed);
+    let capture_active = shared.capture_active();
+    if !pause_hotkey_should_register(
+        shortcut,
+        app_foreground,
+        text_field_focused,
+        capture_active,
+    ) {
+        return;
+    }
+    let Some(vk) = keys::vk_from_id(&shortcut.key) else {
+        return;
+    };
+    let mut modifiers = MOD_NOREPEAT;
+    if shortcut.ctrl {
+        modifiers |= MOD_CONTROL;
+    }
+    if shortcut.alt {
+        modifiers |= MOD_ALT;
+    }
+    if shortcut.shift {
+        modifiers |= MOD_SHIFT;
+    }
+    match RegisterHotKey(None, RECORDING_HOTKEY_ID, modifiers, vk as u32) {
+        Ok(()) => {
+            shared.recording_hotkey_failure.lock().unwrap().take();
+        }
+        Err(err) => {
+            let message = format!(
+                "[macrit] nao foi possivel registrar o atalho de gravacao {}: {err}",
+                shortcut_debug_label(shortcut)
+            );
+            eprintln!("{message}");
+            log_hotkey_failure(&message);
+            *shared.recording_hotkey_failure.lock().unwrap() = Some(PauseHotkeyFailure {
+                shortcut: shortcut.clone(),
+            });
+        }
+    }
+}
+
 /// Caminho do executável do processo, quando acessível.
 pub(crate) fn process_path(pid: u32) -> Option<String> {
     unsafe {
@@ -2904,6 +3246,7 @@ fn run_hooks(shared: Arc<EngineShared>) {
             .hook_thread_id
             .store(GetCurrentThreadId(), Ordering::Relaxed);
         sync_pause_hotkey(&shared, &shared.pause_shortcut_value());
+        sync_recording_hotkey(&shared, &shared.recording_shortcut_value());
         // Evento de mudança de foco do Windows, entregue de forma passiva na
         // fila desta thread (sem polling).
         let foreground_hook = SetWinEventHook(
@@ -2959,6 +3302,10 @@ fn run_hooks(shared: Arc<EngineShared>) {
                 sync_pause_hotkey(&shared, &shared.pause_shortcut_value());
                 continue;
             }
+            if msg.message == RECORDING_HOTKEY_CHANGED_MSG {
+                sync_recording_hotkey(&shared, &shared.recording_shortcut_value());
+                continue;
+            }
             if msg.message == FOREGROUND_CHANGED_MSG {
                 // Uma mudança de foco depois da abertura já é uma troca real.
                 shared.initial_auto_switch.store(false, Ordering::SeqCst);
@@ -2995,6 +3342,20 @@ fn run_hooks(shared: Arc<EngineShared>) {
                         shared.drop_hotkey_modifier_actions();
                     }
                     shared.request_pause_toggle();
+                }
+                continue;
+            }
+            if msg.message == WM_HOTKEY && msg.wParam.0 as i32 == RECORDING_HOTKEY_ID {
+                let shortcut = shared.recording_shortcut_value();
+                if !shared.capture_active()
+                    && !shared.recording_hotkey_down.load(Ordering::Relaxed)
+                    && shared.pause_shortcut_modifiers_match(&shortcut)
+                {
+                    let recording = shared.recording.lock().unwrap().active;
+                    if recording {
+                        shared.drop_hotkey_modifier_actions();
+                    }
+                    shared.request_recording_toggle();
                 }
                 continue;
             }
@@ -3759,6 +4120,10 @@ mod tests {
         fn events(&self) -> Vec<SoundEvent> {
             self.events.lock().unwrap().clone()
         }
+
+        fn clear(&self) {
+            self.events.lock().unwrap().clear();
+        }
     }
 
     impl SoundSink for RecordingSound {
@@ -3795,6 +4160,13 @@ mod tests {
         let data = Arc::new(Mutex::new(AppData::default()));
         let input = Arc::new(RecordingInput::default());
         let sound = Arc::new(RecordingSound::default());
+        let (initial_pause, initial_recording) = {
+            let guard = data.lock().unwrap();
+            (
+                guard.pause_shortcut.clone(),
+                guard.recording_shortcut.clone(),
+            )
+        };
         let shared = Arc::new(EngineShared {
             data: data.clone(),
             recording: Mutex::new(RecordingState::new()),
@@ -3803,10 +4175,18 @@ mod tests {
             pressed: Mutex::new(HashSet::new()),
             paused: AtomicBool::new(false),
             pause_hotkey_down: AtomicBool::new(false),
-            pause_shortcut: Mutex::new(data.lock().unwrap().pause_shortcut.clone()),
+            pause_shortcut: Mutex::new(initial_pause),
+            recording_hotkey_down: AtomicBool::new(false),
+            recording_shortcut: Mutex::new(initial_recording),
             pause_capture: Mutex::new(ShortcutCaptureState::default()),
             text_field_focused: AtomicBool::new(false),
             pause_hotkey_failure: Mutex::new(None),
+            recording_hotkey_failure: Mutex::new(None),
+            last_recording_hotkey_toggle: Mutex::new(None),
+            recording_editor_open: AtomicBool::new(false),
+            recording_modal_open: AtomicBool::new(false),
+            recording_via_shortcut: AtomicBool::new(false),
+            recording_in_editor: AtomicBool::new(false),
             auto_switch_blocked: AtomicBool::new(false),
             initial_auto_switch: AtomicBool::new(false),
             auto_switch_timer_id: AtomicUsize::new(0),
@@ -5072,6 +5452,112 @@ mod tests {
         assert!(shared.handle_mouse("M2", false, false));
         shared.handle_keyboard(VK_RCONTROL.0, 0x1D, true, false);
         wait_paused(&shared, true);
+    }
+
+    fn reset_recording_clock(shared: &Arc<EngineShared>) {
+        *shared.last_recording_hotkey_toggle.lock().unwrap() = None;
+    }
+
+    fn press_recording_shortcut(shared: &Arc<EngineShared>) {
+        reset_recording_clock(shared);
+        shared.handle_keyboard(VK_LCONTROL.0, 0x1D, false, true);
+        shared.handle_keyboard(VK_LSHIFT.0, 0x2A, false, true);
+        assert!(shared.handle_keyboard(0x47, 0x22, false, true));
+        assert!(shared.handle_keyboard(0x47, 0x22, false, false));
+        shared.handle_keyboard(VK_LSHIFT.0, 0x2A, false, false);
+        shared.handle_keyboard(VK_LCONTROL.0, 0x1D, false, false);
+    }
+
+    fn recorded_key_ids(shared: &Arc<EngineShared>) -> Vec<String> {
+        shared
+            .recording
+            .lock()
+            .unwrap()
+            .actions
+            .iter()
+            .filter_map(|action| match action {
+                Action::Key { id, .. } => Some(id.clone()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn atalho_de_gravacao_inicia_para_e_nao_grava_as_teclas_do_atalho() {
+        let (shared, data, _input, sound) = test_shared_with_sound();
+        data.lock().unwrap().recording_sound_volume = 70;
+        reset_recording_clock(&shared);
+
+        press_recording_shortcut(&shared);
+        assert!(shared.recording.lock().unwrap().active);
+        assert!(shared.recording_via_shortcut.load(Ordering::SeqCst));
+        assert!(!shared.recording_in_editor.load(Ordering::SeqCst));
+        assert_eq!(sound.events(), vec![SoundEvent::Play(Cue::RecordingStart, 70)]);
+
+        // A regular key after the initial 200 ms guard is captured.
+        thread::sleep(Duration::from_millis(230));
+        shared.handle_keyboard(0x41, 0x1E, false, true);
+        shared.handle_keyboard(0x41, 0x1E, false, false);
+
+        // The second press stops and does not leave the hotkey in the actions.
+        press_recording_shortcut(&shared);
+        assert!(!shared.recording.lock().unwrap().active);
+        assert!(!shared.recording_via_shortcut.load(Ordering::SeqCst));
+        assert!(sound
+            .events()
+            .contains(&SoundEvent::Play(Cue::RecordingStop, 70)));
+        let ids = recorded_key_ids(&shared);
+        assert!(ids.iter().any(|id| id == "KeyA"), "{ids:?}");
+        for forbidden in ["KeyG", "ControlLeft", "ShiftLeft"] {
+            assert!(!ids.iter().any(|id| id == forbidden), "{ids:?}");
+        }
+    }
+
+    #[test]
+    fn atalho_de_gravacao_bloqueia_sem_perfil_ou_com_modal_ou_captura() {
+        // No active profile: error sound, no recording.
+        let (shared, data, _input, sound) = test_shared_with_sound();
+        data.lock().unwrap().profiles.clear();
+        data.lock().unwrap().active_profile_id.clear();
+        press_recording_shortcut(&shared);
+        assert!(!shared.recording.lock().unwrap().active);
+        assert_eq!(sound.events(), vec![SoundEvent::Play(Cue::RecordingError, 50)]);
+
+        // Modal/dialog open: blocked.
+        let (shared, _data, _input, sound) = test_shared_with_sound();
+        shared.recording_modal_open.store(true, Ordering::SeqCst);
+        press_recording_shortcut(&shared);
+        assert!(!shared.recording.lock().unwrap().active);
+        assert_eq!(sound.events(), vec![SoundEvent::Play(Cue::RecordingError, 50)]);
+
+        // Shortcut capture active: blocked.
+        let (shared, _data, _input, sound) = test_shared_with_sound();
+        shared.start_pause_shortcut_capture();
+        shared.toggle_recording_from_shortcut();
+        assert!(!shared.recording.lock().unwrap().active);
+        assert_eq!(sound.events(), vec![SoundEvent::Play(Cue::RecordingError, 50)]);
+
+        // Editor open is not a blocking modal and records into the edited macro.
+        let (shared, _data, _input, sound) = test_shared_with_sound();
+        shared.recording_editor_open.store(true, Ordering::SeqCst);
+        press_recording_shortcut(&shared);
+        assert!(shared.recording.lock().unwrap().active);
+        assert!(shared.recording_in_editor.load(Ordering::SeqCst));
+        assert_eq!(sound.events(), vec![SoundEvent::Play(Cue::RecordingStart, 50)]);
+    }
+
+    #[test]
+    fn f9_encerra_gravacao_iniciada_por_atalho_sem_salvar_automaticamente() {
+        let (shared, _data, _input, sound) = test_shared_with_sound();
+        press_recording_shortcut(&shared);
+        assert!(shared.recording.lock().unwrap().active);
+        sound.clear();
+        reset_recording_clock(&shared);
+
+        assert!(shared.handle_keyboard(0x78, 0x43, false, true));
+        assert!(!shared.recording.lock().unwrap().active);
+        assert!(!shared.recording_via_shortcut.load(Ordering::SeqCst));
+        assert_eq!(sound.events(), vec![SoundEvent::Play(Cue::RecordingStop, 50)]);
     }
 
     #[test]

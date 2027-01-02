@@ -1296,6 +1296,12 @@ body.profile-dragging .profile-row {
   align-items: center;
 }
 
+.settings-shortcut-item + .settings-shortcut-item {
+  margin-top: 14px;
+  padding-top: 14px;
+  border-top: 1px solid var(--outline-variant);
+}
+
 .settings-shortcut-card {
   display: flex;
   align-items: center;

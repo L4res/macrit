@@ -513,6 +513,9 @@ fn load_new_format(root: &Path, warnings: &mut Vec<StartupWarning>) -> Result<Ap
         pause_shortcut: settings
             .pause_shortcut
             .unwrap_or_else(crate::model::default_pause_shortcut),
+        recording_shortcut: settings
+            .recording_shortcut
+            .unwrap_or_else(crate::model::default_recording_shortcut),
         sound_volume: settings.sound_volume.unwrap_or(DEFAULT_SOUND_VOLUME),
         sound_last_volume: settings
             .sound_last_volume
@@ -528,6 +531,12 @@ fn load_new_format(root: &Path, warnings: &mut Vec<StartupWarning>) -> Result<Ap
             .unwrap_or(DEFAULT_SOUND_VOLUME),
         profile_sound_last_volume: settings
             .profile_sound_last_volume
+            .unwrap_or(DEFAULT_SOUND_VOLUME),
+        recording_sound_volume: settings
+            .recording_sound_volume
+            .unwrap_or(DEFAULT_SOUND_VOLUME),
+        recording_sound_last_volume: settings
+            .recording_sound_last_volume
             .unwrap_or(DEFAULT_SOUND_VOLUME),
         manual_profile_id: settings.manual_profile_id,
     };
@@ -883,12 +892,15 @@ fn save_to(
         auto_switch_profiles: data.auto_switch_profiles,
         tray_notice_shown: data.tray_notice_shown,
         pause_shortcut: Some(data.pause_shortcut.clone()),
+        recording_shortcut: Some(data.recording_shortcut.clone()),
         sound_volume: Some(data.sound_volume),
         sound_last_volume: Some(data.sound_last_volume),
         macro_sound_volume: Some(data.macro_sound_volume),
         macro_sound_last_volume: Some(data.macro_sound_last_volume),
         profile_sound_volume: Some(data.profile_sound_volume),
         profile_sound_last_volume: Some(data.profile_sound_last_volume),
+        recording_sound_volume: Some(data.recording_sound_volume),
+        recording_sound_last_volume: Some(data.recording_sound_last_volume),
         manual_profile_id: data.manual_profile_id.clone(),
     };
     write_json_atomic(&settings_file(root), &settings)?;
@@ -1042,12 +1054,15 @@ fn save_imported_profile_to(root: &Path, data: &AppData, profile: &Profile) -> R
         auto_switch_profiles: data.auto_switch_profiles,
         tray_notice_shown: data.tray_notice_shown,
         pause_shortcut: Some(data.pause_shortcut.clone()),
+        recording_shortcut: Some(data.recording_shortcut.clone()),
         sound_volume: Some(data.sound_volume),
         sound_last_volume: Some(data.sound_last_volume),
         macro_sound_volume: Some(data.macro_sound_volume),
         macro_sound_last_volume: Some(data.macro_sound_last_volume),
         profile_sound_volume: Some(data.profile_sound_volume),
         profile_sound_last_volume: Some(data.profile_sound_last_volume),
+        recording_sound_volume: Some(data.recording_sound_volume),
+        recording_sound_last_volume: Some(data.recording_sound_last_volume),
         manual_profile_id: data.manual_profile_id.clone(),
     };
     if let Err(error) = write_json_atomic(&settings_file(root), &settings) {
@@ -1793,6 +1808,52 @@ mod tests {
     }
 
     #[test]
+    fn recording_shortcut_round_trips_and_falls_back_to_default() {
+        let root = temp_root();
+        let mut data = AppData::default();
+        let custom = crate::model::PauseShortcut {
+            ctrl: true,
+            alt: true,
+            shift: false,
+            key: "KeyR".into(),
+        };
+        data.recording_shortcut = custom.clone();
+        save_to(&root, &data, true).unwrap();
+
+        let raw = fs::read_to_string(settings_file(&root)).unwrap();
+        assert!(raw.contains("recordingShortcut"));
+        let (loaded, warnings) = load_from(&root);
+        assert!(warnings.is_empty());
+        assert_eq!(loaded.recording_shortcut, custom);
+
+        // Missing field: default.
+        fs::write(
+            settings_file(&root),
+            r#"{"version":1,"activeProfileId":"default"}"#,
+        )
+        .unwrap();
+        let (loaded, _) = load_from(&root);
+        assert_eq!(
+            loaded.recording_shortcut,
+            crate::model::default_recording_shortcut()
+        );
+
+        // Equal to the pause shortcut: falls back without breaking the index.
+        fs::write(
+            settings_file(&root),
+            r#"{"version":1,"activeProfileId":"default","pauseShortcut":{"ctrl":true,"alt":false,"shift":true,"key":"KeyM"},"recordingShortcut":{"ctrl":true,"alt":false,"shift":true,"key":"KeyM"}}"#,
+        )
+        .unwrap();
+        let (loaded, warnings) = load_from(&root);
+        assert!(!warnings.iter().any(|w| w.code == "settingsCorrupted"));
+        assert_eq!(
+            loaded.recording_shortcut,
+            crate::model::default_recording_shortcut()
+        );
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn auto_switch_profiles_round_trips_and_defaults_to_true() {
         let root = temp_root();
         let mut data = AppData::default();
@@ -1826,12 +1887,16 @@ mod tests {
         assert_eq!(data.macro_sound_last_volume, DEFAULT_SOUND_VOLUME);
         assert_eq!(data.profile_sound_volume, DEFAULT_SOUND_VOLUME);
         assert_eq!(data.profile_sound_last_volume, DEFAULT_SOUND_VOLUME);
+        assert_eq!(data.recording_sound_volume, DEFAULT_SOUND_VOLUME);
+        assert_eq!(data.recording_sound_last_volume, DEFAULT_SOUND_VOLUME);
         data.sound_volume = 80;
         data.sound_last_volume = 65;
         data.macro_sound_volume = 35;
         data.macro_sound_last_volume = 45;
         data.profile_sound_volume = 70;
         data.profile_sound_last_volume = 55;
+        data.recording_sound_volume = 25;
+        data.recording_sound_last_volume = 60;
         save_to(&root, &data, true).unwrap();
 
         // The optional fields live in settings.json, not in profiles.
@@ -1842,6 +1907,8 @@ mod tests {
         assert!(raw.contains("macroSoundLastVolume"));
         assert!(raw.contains("profileSoundVolume"));
         assert!(raw.contains("profileSoundLastVolume"));
+        assert!(raw.contains("recordingSoundVolume"));
+        assert!(raw.contains("recordingSoundLastVolume"));
         assert!(!fs::read_to_string(profile_path(&root, DEFAULT_PROFILE_ID))
             .unwrap()
             .contains("soundVolume"));
@@ -1854,6 +1921,8 @@ mod tests {
         assert_eq!(loaded.macro_sound_last_volume, 45);
         assert_eq!(loaded.profile_sound_volume, 70);
         assert_eq!(loaded.profile_sound_last_volume, 55);
+        assert_eq!(loaded.recording_sound_volume, 25);
+        assert_eq!(loaded.recording_sound_last_volume, 60);
 
         // Missing fields: defaults without bumping the file version.
         fs::write(
@@ -1868,11 +1937,13 @@ mod tests {
         assert_eq!(loaded.macro_sound_last_volume, DEFAULT_SOUND_VOLUME);
         assert_eq!(loaded.profile_sound_volume, DEFAULT_SOUND_VOLUME);
         assert_eq!(loaded.profile_sound_last_volume, DEFAULT_SOUND_VOLUME);
+        assert_eq!(loaded.recording_sound_volume, DEFAULT_SOUND_VOLUME);
+        assert_eq!(loaded.recording_sound_last_volume, DEFAULT_SOUND_VOLUME);
 
         // Invalid values: fall back to default without corrupting the index.
         fs::write(
             settings_file(&root),
-            r#"{"version":1,"activeProfileId":"default","soundVolume":500,"soundLastVolume":-3,"macroSoundVolume":500,"macroSoundLastVolume":0,"profileSoundVolume":500,"profileSoundLastVolume":0}"#,
+            r#"{"version":1,"activeProfileId":"default","soundVolume":500,"soundLastVolume":-3,"macroSoundVolume":500,"macroSoundLastVolume":0,"profileSoundVolume":500,"profileSoundLastVolume":0,"recordingSoundVolume":500,"recordingSoundLastVolume":-1}"#,
         )
         .unwrap();
         let (loaded, warnings) = load_from(&root);
@@ -1883,6 +1954,8 @@ mod tests {
         assert_eq!(loaded.macro_sound_last_volume, DEFAULT_SOUND_VOLUME);
         assert_eq!(loaded.profile_sound_volume, DEFAULT_SOUND_VOLUME);
         assert_eq!(loaded.profile_sound_last_volume, DEFAULT_SOUND_VOLUME);
+        assert_eq!(loaded.recording_sound_volume, DEFAULT_SOUND_VOLUME);
+        assert_eq!(loaded.recording_sound_last_volume, DEFAULT_SOUND_VOLUME);
         fs::remove_dir_all(root).unwrap();
     }
 
